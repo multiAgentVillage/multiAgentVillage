@@ -41,6 +41,7 @@ class Experiment(Timestamps, Base):
     experiment_id: Mapped[str] = mapped_column(String(128), primary_key=True)
     name: Mapped[str] = mapped_column(String(200), nullable=False)
     description: Mapped[str] = mapped_column(Text, server_default="", nullable=False)
+    creation_intent_hash: Mapped[str | None] = mapped_column(String(64))
     config: Mapped[dict[str, Any]] = mapped_column(
         JSONB, server_default=text("'{}'::jsonb"), nullable=False,
     )
@@ -218,6 +219,7 @@ class AgentState(Base):
 # String + CHECK keeps the baseline inspectable and avoids PostgreSQL ENUM
 # lifecycle changes when an event is added. Tests keep these equal to contracts.
 EVENT_TYPES = (
+    "ConfigValidated",
     "RunStarted", "RunPaused", "RunResumed", "RunStopped", "NoticePublished",
     "LocationClosed", "ActivityTimeChanged", "AgentObserved", "DecisionRequested",
     "DecisionRecorded", "ActionStarted", "AgentArrived", "MessageDelivered",

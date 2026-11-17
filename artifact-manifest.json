@@ -1,5 +1,5 @@
 {
-  "description": "W1 notice walking skeleton, W2 construction plans, source, tests and editable design artifacts",
+  "description": "W1 notice walking skeleton and W2 A runtime implementation, construction contracts, tests and editable design artifacts",
   "files": [
     {
       "path": ".env.example",
@@ -18,8 +18,8 @@
     },
     {
       "path": "README.md",
-      "bytes": 12853,
-      "sha256": "dabfdfd269567e463b9411998f2eeadfffcf6b742db4ffc011bfe2d2bb0a427e"
+      "bytes": 13420,
+      "sha256": "3a84d7dc9e40e7e875b1dc60d867bff192cef435b3b9d376d09f473f8b9a85ae"
     },
     {
       "path": "backend/.dockerignore",
@@ -55,6 +55,11 @@
       "path": "backend/alembic/versions/0002_core_schema.py",
       "bytes": 23632,
       "sha256": "318540d3212091e326e00a8080a0af1ef2268887a0fca84ea74fc6e26c688716"
+    },
+    {
+      "path": "backend/alembic/versions/0003_w2_runtime.py",
+      "bytes": 1241,
+      "sha256": "8a7ad5da120c913acf7678b0803df954aee00d595a9e50f90291cc9e8b6a796c"
     },
     {
       "path": "backend/alembic/versions/README.md",
@@ -93,8 +98,8 @@
     },
     {
       "path": "backend/app/application/command_processor.py",
-      "bytes": 2898,
-      "sha256": "bc0cc2fb08cd93d044883b4360ca47bf4b34e4324eef82932a6b44f22a2e0d0c"
+      "bytes": 5013,
+      "sha256": "c973f5165507e65fe10bab803d4dbcc513840585c5487a0df44bdd8c7bf53431"
     },
     {
       "path": "backend/app/application/decision_service.py",
@@ -107,6 +112,11 @@
       "sha256": "4a042ca066df1af0cdcec35084247320e2107f2e6d75b9df483db8ebc7b9f0c5"
     },
     {
+      "path": "backend/app/application/experiments.py",
+      "bytes": 1853,
+      "sha256": "5d2829db2524a4fa42bcebb46c650eb0a1671c94f3f6f4347b3afc20be0b76c5"
+    },
+    {
       "path": "backend/app/application/outbox_dispatcher.py",
       "bytes": 1142,
       "sha256": "28ff6c6571c36122ab01613c3f06ef0b5e599c41e648b82c81bcdc8694ccc37e"
@@ -117,9 +127,19 @@
       "sha256": "95095ff05ae763c258a83199a9ab2200f87499c40d823a664a2661cf2097fa4c"
     },
     {
+      "path": "backend/app/application/runs.py",
+      "bytes": 875,
+      "sha256": "52b017eaaa2e0ae6b24855d10c44e83d34bcb80ce7ada2c9f1d0e354c7ae7d21"
+    },
+    {
+      "path": "backend/app/application/scheduler.py",
+      "bytes": 6329,
+      "sha256": "1569f83498d8e23cab5b80521f831470f82f5718d60515aae876477927add3f2"
+    },
+    {
       "path": "backend/app/application/simulation_facade.py",
-      "bytes": 603,
-      "sha256": "2d8ef06af7827b53609729fa65b1db33a9c5ae25cfeafd9898c7377f4ac49312"
+      "bytes": 760,
+      "sha256": "a28ea92cd48acd950db6d83702f372eded6b495f8362349152a4cc2ec85d2699"
     },
     {
       "path": "backend/app/application/workbench.py",
@@ -168,13 +188,18 @@
     },
     {
       "path": "backend/app/domain/campus_world.py",
-      "bytes": 6095,
-      "sha256": "46d4ba1aa5bae3ee2f9f83818566eb8e6f9ea09208ffccb11ce278b4e49e0b7e"
+      "bytes": 19484,
+      "sha256": "c2be27fb2cde217a5a8caa3c7a4ee203396697b8b8ec9f7fbc09db6a99f96dc6"
     },
     {
       "path": "backend/app/domain/commands.py",
-      "bytes": 4445,
-      "sha256": "b7a2d88b65411fc74a554a7b6abda628ae50a4cf6c2cf85a51c0069fc6e2bf2e"
+      "bytes": 4487,
+      "sha256": "3cf4582a98195fe6245f3b1ef2eb24b66cf826b56cfbddf2e93f8cf61edbe269"
+    },
+    {
+      "path": "backend/app/domain/configuration.py",
+      "bytes": 12444,
+      "sha256": "4987ddc6e667aead63ca885e7f5b64a3d024d73bcebeacd4b4542715166de20e"
     },
     {
       "path": "backend/app/domain/contract_types.py",
@@ -193,8 +218,8 @@
     },
     {
       "path": "backend/app/domain/events.py",
-      "bytes": 1601,
-      "sha256": "b01916af454c006b1b6182dad0bf25790109c82fd0f7cf4f5256bf4b8bf65f95"
+      "bytes": 1642,
+      "sha256": "d6e773127e826ac4305408c6a5ea39e56294b44baed5de42bbfb6df694306c6c"
     },
     {
       "path": "backend/app/domain/memento.py",
@@ -202,9 +227,19 @@
       "sha256": "d24c55e7d0b1eb00a5fc8ec063ab705370f1efe0a800309efca7fd25bd0eb725"
     },
     {
+      "path": "backend/app/domain/movement.py",
+      "bytes": 2672,
+      "sha256": "5baa8bcb569d80907333b2c84b5578e3f3835e14f88cc7fa108d0088e847342d"
+    },
+    {
+      "path": "backend/app/domain/rule_context.py",
+      "bytes": 1849,
+      "sha256": "baf1355594ee743e909c5b45c4d0c151dcc5cf5801f9b6690c43f2bdb76a2537"
+    },
+    {
       "path": "backend/app/domain/run_states.py",
-      "bytes": 627,
-      "sha256": "50f2da81c1db7dfac488f9ff11e2c17f39917d640177502a72424b7c7ab201f9"
+      "bytes": 3185,
+      "sha256": "ee2a387732ab68892ce9aace3c0f880695119c781f0c685a9486bc557269566a"
     },
     {
       "path": "backend/app/domain/strategies.py",
@@ -213,8 +248,8 @@
     },
     {
       "path": "backend/app/domain/world.py",
-      "bytes": 2195,
-      "sha256": "3b564a99dc683f412605e2354509f0f911b0bd1fe263db2686c15060528818b5"
+      "bytes": 3782,
+      "sha256": "13969484eba0fc770606811e0f15bde9e56ae9d53177db2042744922544e010e"
     },
     {
       "path": "backend/app/infrastructure/__init__.py",
@@ -237,9 +272,19 @@
       "sha256": "16c474201f0270e5e05fc97988bb709050e6cb5265bbb0119caf346f0d8dceff"
     },
     {
+      "path": "backend/app/infrastructure/postgres/experiments.py",
+      "bytes": 6698,
+      "sha256": "f79c01788721a33e53f733fe576e2f6d2146a5e97f3898fe6e3224e9000bd9f5"
+    },
+    {
+      "path": "backend/app/infrastructure/postgres/factories.py",
+      "bytes": 1144,
+      "sha256": "4a370dded8e0df90c258642176465d15e8472fb69861d11f5c8aa430c1ef9e5b"
+    },
+    {
       "path": "backend/app/infrastructure/postgres/models.py",
-      "bytes": 24232,
-      "sha256": "3a96ac83bcb95966ec3aea54ab79cb0211b93e5767f1bfc24a017649d224fd5b"
+      "bytes": 24328,
+      "sha256": "eae0e44ee690cfce0df09454a5db853e78550e4bd0768f6a31a5c7664c1478b0"
     },
     {
       "path": "backend/app/infrastructure/postgres/observations.py",
@@ -248,8 +293,23 @@
     },
     {
       "path": "backend/app/infrastructure/postgres/repositories.py",
-      "bytes": 14752,
-      "sha256": "14c055cd0a48077d715cea0c7f2fd6130771dd327b25dd87a3f6344b3635f087"
+      "bytes": 20251,
+      "sha256": "967bbb7fdbf4865f3fba47d4fff7f559c997c4bfa452938bac4b11b21e7c64ac"
+    },
+    {
+      "path": "backend/app/infrastructure/postgres/rule_context.py",
+      "bytes": 4315,
+      "sha256": "528a157e20969c4b28182d7bb9ec3dcfaf7554ba32b2535a1dffb2a5be425f79"
+    },
+    {
+      "path": "backend/app/infrastructure/postgres/runs.py",
+      "bytes": 4421,
+      "sha256": "2ae2c46927fde5ebb89624c8850938a78bfe7eab16c16d140d335dbaec3a4bd2"
+    },
+    {
+      "path": "backend/app/infrastructure/postgres/scheduler.py",
+      "bytes": 4675,
+      "sha256": "2674ee5872ed3ea84ec7a24e4f24f0e00bcd3846c9426162efc40090e8f3fb7e"
     },
     {
       "path": "backend/app/infrastructure/postgres/workbench.py",
@@ -303,8 +363,8 @@
     },
     {
       "path": "backend/app/ports/repositories.py",
-      "bytes": 2977,
-      "sha256": "4c2722ffb729294d154134043ff45c13edd9285038250e11474e3357ac9dd69b"
+      "bytes": 3530,
+      "sha256": "6c012195273ab8bca2731440254034e96179bc49c3e35e358918559b68a615d6"
     },
     {
       "path": "backend/app/seed.py",
@@ -338,8 +398,8 @@
     },
     {
       "path": "backend/app/workers/runtime.py",
-      "bytes": 1241,
-      "sha256": "7ab07700b01c983f9fbfb68c412efe3cd9b30e9e13e8e99574ee4512bd568e9f"
+      "bytes": 771,
+      "sha256": "c675a92c925a1ee1969b18d74246f625486bdb07afee85fb7b6b3f7d79ef1cf0"
     },
     {
       "path": "backend/pyproject.toml",
@@ -390,6 +450,46 @@
       "path": "backend/tests/test_postgres_integration.py",
       "bytes": 14923,
       "sha256": "a1635ef7f2e8351d5f01f10a1cb5e4a6e46835430b7241fbd10d9539a64e3e24"
+    },
+    {
+      "path": "backend/tests/test_w2_configuration.py",
+      "bytes": 5496,
+      "sha256": "40333e7b44cfd74a2c9a88998c7c0b71e49ea331d0ea71bf8aa022d5137a9163"
+    },
+    {
+      "path": "backend/tests/test_w2_creation.py",
+      "bytes": 8973,
+      "sha256": "0512c8a84db6e92e9946c19a208d237f75703396edb71f678af552d222093b61"
+    },
+    {
+      "path": "backend/tests/test_w2_persistence.py",
+      "bytes": 13449,
+      "sha256": "af46fd450ca413ba3038d1ccab5881cdc497f56890f78cf7157429d05594ed27"
+    },
+    {
+      "path": "backend/tests/test_w2_processor.py",
+      "bytes": 6754,
+      "sha256": "444429ef008ebfc2b16229adfc45932bb711fefa66e8724fd166e2c445e01c92"
+    },
+    {
+      "path": "backend/tests/test_w2_rule_context.py",
+      "bytes": 2099,
+      "sha256": "dc88345f85487f6045a079436a69f9c1592a59fe23668c795120c01605a452a5"
+    },
+    {
+      "path": "backend/tests/test_w2_scheduler.py",
+      "bytes": 10004,
+      "sha256": "8c243622f6fc12ff73b634aeefb3c1dd04025774100b38a4aeb26865fe53236b"
+    },
+    {
+      "path": "backend/tests/test_w2_scheduler_postgres.py",
+      "bytes": 11603,
+      "sha256": "4d8128de2c790c81310c32b3d8dd1189764b5f229d4098ca307b69a676d4a21c"
+    },
+    {
+      "path": "backend/tests/test_w2_world.py",
+      "bytes": 12253,
+      "sha256": "591a8e27b9adcd665804344452732c27a5879d4eddaaf164f012836e070387dc"
     },
     {
       "path": "backend/tests/test_workbench_api.py",
@@ -505,6 +605,16 @@
       "path": "docs/stage4-w2/README.md",
       "bytes": 5590,
       "sha256": "31b883d9b8875565a765d7cab5d6a87f2e0bf802d39102d05d0f55daa9a38fa7"
+    },
+    {
+      "path": "docs/stage4-w2/acceptance-A-test-output.txt",
+      "bytes": 1006,
+      "sha256": "14414430254b016b99d08d98047f6b557b4b138b69f24ff4d69bd1c9d8d16ef8"
+    },
+    {
+      "path": "docs/stage4-w2/acceptance-A.md",
+      "bytes": 9114,
+      "sha256": "4c4eefd718cac4b7a1dca10d9335ee34fed5aa03c36a509dd8d7acfdad8a9aef"
     },
     {
       "path": "docs/stage4-w2/contracts.md",

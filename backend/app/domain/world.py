@@ -1,6 +1,7 @@
 """GoF Command Receiver / Memento Originator contract; no state implementation."""
 from __future__ import annotations
 
+from dataclasses import dataclass, field
 from typing import Protocol, TYPE_CHECKING
 
 from pydantic import StrictBool, StrictStr
@@ -23,11 +24,60 @@ class ValidationResult(ContractModel):
     reason: StrictStr | None = None
 
 
+@dataclass(frozen=True)
+class ExecutionContext:
+    """Explicit command trace; the receiver never guesses the root trace ID."""
+
+    command_id: str
+    correlation_id: str
+    causation_id: str | None = None
+
+
+@dataclass
+class AgentRuntime:
+    """Transaction-local authoritative agent data, independent of persistence."""
+
+    agent_id: str
+    location_id: str | None = None
+    plan_version: int = 0
+    plan: dict = field(default_factory=dict)
+    position: dict = field(default_factory=dict)
+    action_id: str | None = None
+    action_type: str | None = None
+    action_payload: dict = field(default_factory=dict)
+    action_started_at_ms: int | None = None
+    action_ends_at_ms: int | None = None
+    state: dict = field(default_factory=dict)
+
+    def current_action(self) -> dict | None:
+        if self.action_id is None:
+            return None
+        return {
+            "action_id": self.action_id, "type": self.action_type,
+            **{key: self.action_payload[key] for key in (
+                "from_location_id", "to_location_id", "segments",
+            )},
+            "started_at_ms": self.action_started_at_ms,
+            "ends_at_ms": self.action_ends_at_ms,
+        }
+
+
+@dataclass
+class LocationRuntime:
+    location_id: str
+    is_open: bool = True
+    resource_version: int = 0
+    position: dict = field(default_factory=dict)
+
+
 class World(Protocol):
     @property
     def run_id(self) -> str: ...
     @property
     def state(self) -> RunState: ...
+    def set_execution_context(self, context: ExecutionContext) -> None: ...
+    def advance_time(self, elapsed_ms: int) -> bool: ...
+    def recover(self) -> tuple[EventDraft, ...]: ...
     def validate(self, command: WorldCommand) -> ValidationResult: ...
     def record_rejection(self, command: WorldCommand, reason: str) -> tuple[EventDraft, ...]: ...
     def validate_config(self, command: ValidateConfigCommand) -> tuple[EventDraft, ...]: ...

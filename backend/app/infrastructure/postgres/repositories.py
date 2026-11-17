@@ -4,6 +4,7 @@ Only CommandInbox opens its own short submission transaction. Repositories
 owned by PostgresUnitOfWork share one AsyncSession and never commit themselves.
 """
 from datetime import datetime, timezone
+from copy import deepcopy
 import hashlib
 import json
 from types import TracebackType
@@ -11,20 +12,21 @@ from typing import Self
 from uuid import uuid4
 
 from pydantic import ValidationError
-from sqlalchemy import select
+from sqlalchemy import and_, case, select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.domain.campus_world import CampusWorld
 from app.domain.commands import (
     CommandEnvelope, CommandKind, CommandReceipt, CommandStatus,
-    PublishNoticeCommand, WorldCommand,
+    PublishNoticeCommand, ValidateConfigCommand, StartRunCommand, PauseRunCommand,
+    ResumeRunCommand, StopRunCommand, ProposeActionCommand, CompleteActionCommand, WorldCommand,
 )
 from app.domain.errors import CommandDecodeError
 from app.domain.events import DomainEvent, EventDraft
 from app.domain.memento import WorldMemento
 from app.domain.run_states import RunStatus
-from app.domain.world import World
+from app.domain.world import World, AgentRuntime, LocationRuntime, ExecutionContext
 from app.infrastructure.postgres.models import (
     AgentState, CommandRecord, EventRecord, LocationState, OutboxRecord, Run,
 )
@@ -65,6 +67,24 @@ def _receipt_from_record(record: CommandRecord) -> CommandReceipt:
     )
 
 
+async def receipt_from_record(session: AsyncSession, record: CommandRecord) -> CommandReceipt:
+    """One statement snapshot: status and every direct result agree under races."""
+    rows = (await session.execute(select(
+        CommandRecord.status, CommandRecord.rejection_reason, EventRecord.event_id,
+    ).outerjoin(EventRecord, and_(
+        EventRecord.run_id == CommandRecord.run_id,
+        EventRecord.causation_id == CommandRecord.command_id,
+    )).where(CommandRecord.command_id == record.command_id).order_by(EventRecord.seq))).all()
+    if not rows:
+        raise LookupError(record.command_id)
+    status, reason, _ = rows[0]
+    return CommandReceipt(
+        command_id=record.command_id,
+        status=CommandStatus.ACCEPTED if status == "pending" else CommandStatus(status),
+        result_event_ids=tuple(row.event_id for row in rows if row.event_id is not None), reason=reason,
+    )
+
+
 def _canonical_intent(run_id: str, kind: str, version: int, payload: dict) -> str:
     return json.dumps(
         [run_id, kind, version, payload], ensure_ascii=False,
@@ -76,7 +96,20 @@ class PostgresCommandInbox:
     def __init__(self, sessions: async_sessionmaker[AsyncSession]) -> None:
         self.sessions = sessions
 
-    async def append(self, envelope: CommandEnvelope) -> CommandReceipt:
+    async def append(self, envelope: CommandEnvelope, *, correlation_id: str | None = None) -> CommandReceipt:
+        async with self.sessions() as session, session.begin():
+            return await PostgresTransactionalCommandWriter(session).append(
+                envelope, correlation_id or envelope.request_id, None,
+            )
+
+
+class PostgresTransactionalCommandWriter:
+    """No commit: job result and proposed command share the caller's transaction."""
+
+    def __init__(self, session: AsyncSession) -> None:
+        self.session = session
+
+    async def append(self, envelope: CommandEnvelope, correlation_id: str, causation_id: str | None) -> CommandReceipt:
         # Match the frozen schema's identifier bound before issuing SQL.
         if any(len(value) > 128 for value in (
             envelope.command_id, envelope.request_id, envelope.run_id,
@@ -84,34 +117,34 @@ class PostgresCommandInbox:
             raise ValueError("Identifiers must not exceed 128 characters")
         payload = envelope.payload.to_dict()
         intent = _canonical_intent(envelope.run_id, envelope.type.value, envelope.schema_version, payload)
-        async with self.sessions() as session, session.begin():
-            existing = (await session.scalars(select(CommandRecord).where(
+        session = self.session
+        if not correlation_id or len(correlation_id) > 128 or (causation_id is not None and (not causation_id or len(causation_id) > 128)):
+            raise ValueError("Trace identifiers must contain 1 to 128 characters")
+        existing = (await session.scalars(select(CommandRecord).where(
                 CommandRecord.request_id == envelope.request_id,
             ))).one_or_none()
-            if existing is not None:
-                stored_intent = _canonical_intent(existing.run_id, existing.type, existing.schema_version, existing.payload)
-                if stored_intent != intent:
-                    raise RequestConflict("相同请求标识已用于不同内容，请使用新的请求标识")
-                return _receipt_from_record(existing)
-            # The foreign key remains the final guarantee; this read gives the
-            # caller an explicit 404 rather than an opaque integrity failure.
-            if await session.get(Run, envelope.run_id) is None:
-                raise RunNotFound(envelope.run_id)
-            await session.execute(insert(CommandRecord).values(
+        if existing is not None:
+            stored_intent = _canonical_intent(existing.run_id, existing.type, existing.schema_version, existing.payload)
+            if stored_intent != intent:
+                raise RequestConflict("相同请求标识已用于不同内容，请使用新的请求标识")
+            return await receipt_from_record(session, existing)
+        # Give callers a 404 before the database foreign-key check.
+        if await session.get(Run, envelope.run_id) is None:
+            raise RunNotFound(envelope.run_id)
+        await session.execute(insert(CommandRecord).values(
                 command_id=envelope.command_id, request_id=envelope.request_id,
                 run_id=envelope.run_id, type=envelope.type.value,
                 schema_version=envelope.schema_version, payload=payload,
-                correlation_id=envelope.command_id,
+                correlation_id=correlation_id, causation_id=causation_id,
             ).on_conflict_do_nothing(index_elements=[CommandRecord.request_id]))
-            # At READ COMMITTED this statement observes a concurrent winner once
-            # INSERT's unique-key wait has completed. No pre-read race exists.
-            record = (await session.scalars(select(CommandRecord).where(
+        # READ COMMITTED sees the winner after the unique-key wait completes.
+        record = (await session.scalars(select(CommandRecord).where(
                 CommandRecord.request_id == envelope.request_id,
             ))).one()
-            stored_intent = _canonical_intent(record.run_id, record.type, record.schema_version, record.payload)
-            if stored_intent != intent:
-                raise RequestConflict("相同请求标识已用于不同内容，请使用新的请求标识")
-            return _receipt_from_record(record)
+        stored_intent = _canonical_intent(record.run_id, record.type, record.schema_version, record.payload)
+        if stored_intent != intent:
+            raise RequestConflict("相同请求标识已用于不同内容，请使用新的请求标识")
+        return await receipt_from_record(session, record)
 
 
 class PublishNoticeCodec:
@@ -132,6 +165,31 @@ class PublishNoticeCodec:
             raise CommandDecodeError("PublishNotice payload格式不正确") from error
 
 
+class RuntimeCommandCodec:
+    """Frozen W2 Command whitelist; decoded data cannot replace envelope identity."""
+
+    _types = {
+        CommandKind.VALIDATE_CONFIG: ValidateConfigCommand,
+        CommandKind.START: StartRunCommand, CommandKind.PAUSE: PauseRunCommand,
+        CommandKind.RESUME: ResumeRunCommand, CommandKind.STOP: StopRunCommand,
+        CommandKind.PUBLISH_NOTICE: PublishNoticeCommand,
+        CommandKind.PROPOSE_ACTION: ProposeActionCommand,
+        CommandKind.COMPLETE_ACTION: CompleteActionCommand,
+    }
+
+    def decode(self, envelope: CommandEnvelope) -> WorldCommand:
+        model = self._types.get(envelope.type)
+        if envelope.schema_version != 1 or model is None:
+            raise CommandDecodeError("unsupported_command_version")
+        payload = envelope.payload.to_dict()
+        if {"command_id", "run_id"} & payload.keys():
+            raise CommandDecodeError("invalid_command_payload")
+        try:
+            return model.model_validate({**payload, "command_id": envelope.command_id, "run_id": envelope.run_id})
+        except ValidationError as error:
+            raise CommandDecodeError("invalid_command_payload") from error
+
+
 class PostgresWorldRepository:
     def __init__(self, session: AsyncSession) -> None:
         self.session = session
@@ -144,13 +202,32 @@ class PostgresWorldRepository:
         record = (await self.session.scalars(statement)).one_or_none()
         if record is None:
             raise RunNotFound(run_id)
-        agent_ids = tuple((await self.session.scalars(select(AgentState.agent_id).where(
+        agent_rows = (await self.session.scalars(select(AgentState).where(
             AgentState.run_id == run_id,
-        ).order_by(AgentState.agent_id))).all())
+        ).order_by(AgentState.agent_id))).all()
+        location_rows = (await self.session.scalars(select(LocationState).where(
+            LocationState.run_id == run_id,
+        ))).all()
+        has_started = await self.session.scalar(select(EventRecord.event_id).where(
+            EventRecord.run_id == run_id, EventRecord.type == "RunStarted",
+        ).limit(1)) is not None
         world = CampusWorld(
             run_id=run_id, status=RunStatus(record.status),
             sim_time_ms=record.sim_time_ms, run_epoch=record.run_epoch,
-            last_seq=record.last_seq, agent_ids=agent_ids,
+            last_seq=record.last_seq, agent_ids=tuple(row.agent_id for row in agent_rows),
+            config_snapshot=deepcopy(record.config_snapshot), recovery_reason=record.recovery_reason,
+            has_started=has_started,
+            agents={row.agent_id: AgentRuntime(
+                agent_id=row.agent_id, location_id=row.location_id, plan_version=row.plan_version,
+                plan=deepcopy(row.plan), position=deepcopy(row.position), action_id=row.action_id,
+                action_type=row.action_type, action_payload=deepcopy(row.action_payload),
+                action_started_at_ms=row.action_started_at_ms, action_ends_at_ms=row.action_ends_at_ms,
+                state=deepcopy(row.state),
+            ) for row in agent_rows},
+            locations={row.location_id: LocationRuntime(
+                location_id=row.location_id, is_open=row.is_open, resource_version=row.resource_version,
+                position=dict(row.state.get("position", {})),
+            ) for row in location_rows},
         )
         self.loaded[run_id] = (record, world)
         return world
@@ -162,6 +239,12 @@ class PostgresWorldRepository:
         record.status = world.status.value
         record.sim_time_ms = world.sim_time_ms
         record.run_epoch = world.run_epoch
+        record.recovery_reason = world.recovery_reason
+        for agent_id, agent in world.agents.items():
+            row = await self.session.get(AgentState, (world.run_id, agent_id))
+            for field in ("location_id", "plan_version", "plan", "position", "action_id", "action_type",
+                          "action_payload", "action_started_at_ms", "action_ends_at_ms", "state"):
+                setattr(row, field, deepcopy(getattr(agent, field)))
         # EventStore owns seq allocation after this save; never replace it here.
         await self.session.flush()
 
@@ -171,12 +254,30 @@ class PostgresCommandRepository:
         self.session = session
 
     async def next_eligible(self, run_id: str, *, control_first: bool) -> CommandEnvelope | None:
-        # Lifecycle controls are intentionally unsupported by this slice. The
-        # invoker still locks the owning run before selecting pending commands.
-        record = (await self.session.scalars(select(CommandRecord).where(
+        # Run lock is already held. Controls must pass paused action proposals.
+        statement = select(CommandRecord).where(
             CommandRecord.run_id == run_id, CommandRecord.status == "pending",
-        ).order_by(CommandRecord.received_at, CommandRecord.command_id).limit(1).with_for_update())).one_or_none()
+        )
+        if control_first:
+            statement = statement.order_by(case((CommandRecord.type.in_((
+                "ValidateConfig", "StartRun", "PauseRun", "ResumeRun", "StopRun",
+            )), 0), else_=1))
+        run = await self.session.get(Run, run_id)
+        if run is not None and run.status == "PAUSED":
+            # Keep deferred actions pending without starving new, rejectable inputs.
+            statement = statement.order_by(case((CommandRecord.type.in_((
+                "ProposeAction", "CompleteAction",
+            )), 1), else_=0))
+        record = (await self.session.scalars(statement.order_by(
+            CommandRecord.received_at, CommandRecord.command_id,
+        ).limit(1).with_for_update())).one_or_none()
         return _envelope_from_record(record) if record else None
+
+    async def execution_context(self, command_id: str) -> ExecutionContext:
+        record = await self.session.get(CommandRecord, command_id)
+        if record is None:
+            raise LookupError(command_id)
+        return ExecutionContext(command_id, record.correlation_id, record.causation_id)
 
     async def defer(self, command_id: str) -> None:
         # Reserved for future deferrable actions; notices in PAUSED are rejected.

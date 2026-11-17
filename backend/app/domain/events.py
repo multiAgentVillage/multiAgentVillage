@@ -10,6 +10,7 @@ from app.domain.contract_types import (
 
 
 class EventType(StrEnum):
+    CONFIG_VALIDATED = "ConfigValidated"
     RUN_STARTED = "RunStarted"
     RUN_PAUSED = "RunPaused"
     RUN_RESUMED = "RunResumed"

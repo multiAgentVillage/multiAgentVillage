@@ -3,10 +3,12 @@ from collections.abc import Callable
 from enum import StrEnum
 
 from app.domain.contract_types import ContractModel, Identifier
-from app.domain.commands import CommandReceipt, CommandStatus
+from app.domain.commands import CommandReceipt, CommandStatus, CommandKind
 from app.domain.errors import CommandDecodeError, CommandRejected
 from app.domain.run_states import Disposition
 from app.ports.repositories import CommandCodec, UnitOfWork
+from app.domain.world import ExecutionContext
+from uuid import uuid4
 
 
 class ProcessStatus(StrEnum):
@@ -20,6 +22,7 @@ class ProcessResult(ContractModel):
     status: ProcessStatus
     command_id: Identifier | None = None
     event_ids: tuple[Identifier, ...] = ()
+    reset_clock: bool = False
 
 
 class CommandProcessor:
@@ -34,6 +37,8 @@ class CommandProcessor:
             envelope = await uow.commands.next_eligible(run_id, control_first=True)
             if envelope is None:
                 return ProcessResult(status=ProcessStatus.IDLE)
+            world.set_execution_context(await uow.commands.execution_context(envelope.command_id))
+            command = None
             try:
                 command = self.codec.decode(envelope)
                 disposition = world.state.classify(command.kind)
@@ -45,17 +50,51 @@ class CommandProcessor:
                     raise CommandRejected(validation.reason or "当前状态不允许执行命令")
                 drafts = command.execute(world)
             except (CommandDecodeError, CommandRejected) as error:
+                drafts = world.record_rejection(command, str(error)) if command is not None else ()
+                events = await uow.events.append_with_seq(run_id, drafts)
+                await uow.outbox.add(events)
+                event_ids = tuple(event.event_id for event in events)
                 await uow.commands.finish(CommandReceipt(
-                    command_id=envelope.command_id, status=CommandStatus.REJECTED, reason=str(error),
+                    command_id=envelope.command_id, status=CommandStatus.REJECTED,
+                    result_event_ids=event_ids, reason=str(error),
                 ))
                 await uow.commit()
-                return ProcessResult(status=ProcessStatus.REJECTED, command_id=envelope.command_id)
+                return ProcessResult(status=ProcessStatus.REJECTED, command_id=envelope.command_id, event_ids=event_ids)
             await uow.worlds.save(world)
             events = await uow.events.append_with_seq(run_id, drafts)
             await uow.outbox.add(events)
             event_ids = tuple(event.event_id for event in events)
             await uow.commands.finish(CommandReceipt(
                 command_id=envelope.command_id, status=CommandStatus.APPLIED, result_event_ids=event_ids,
+                reason=world.result_reason,
             ))
             await uow.commit()
-            return ProcessResult(status=ProcessStatus.APPLIED, command_id=envelope.command_id, event_ids=event_ids)
+            return ProcessResult(
+                status=ProcessStatus.APPLIED, command_id=envelope.command_id, event_ids=event_ids,
+                reset_clock=bool(events) and command.kind in (CommandKind.START, CommandKind.PAUSE, CommandKind.RESUME, CommandKind.STOP),
+            )
+
+    async def advance_time(self, run_id: str, elapsed_ms: int) -> bool:
+        """Internal clock entry, with exactly the same world lock and UoW."""
+        if type(elapsed_ms) is not int or elapsed_ms < 0:
+            raise ValueError("elapsed_ms must be a nonnegative integer")
+        async with self.uow_factory() as uow:
+            world = await uow.worlds.load(run_id, for_update=True)
+            if not world.advance_time(elapsed_ms):
+                return False
+            await uow.worlds.save(world)
+            await uow.commit()
+            return True
+
+    async def recover_run(self, run_id: str) -> ProcessResult:
+        """Idempotent startup recovery, including DRAFT and READY runs."""
+        async with self.uow_factory() as uow:
+            world = await uow.worlds.load(run_id, for_update=True)
+            recovery_id = f"recovery-{uuid4().hex}"
+            world.set_execution_context(ExecutionContext(recovery_id, recovery_id))
+            drafts = world.recover()
+            await uow.worlds.save(world)
+            events = await uow.events.append_with_seq(run_id, drafts)
+            await uow.outbox.add(events)
+            await uow.commit()
+            return ProcessResult(status=ProcessStatus.APPLIED, event_ids=tuple(e.event_id for e in events), reset_clock=True)

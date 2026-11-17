@@ -10,5 +10,7 @@ class SimulationFacade:
         self.reads = reads
         self.replay = replay
 
-    async def submit(self, envelope: CommandEnvelope) -> CommandReceipt:
-        return await self.inbox.append(envelope)
+    async def submit(self, envelope: CommandEnvelope, *, correlation_id: str | None = None) -> CommandReceipt:
+        if correlation_id is None:
+            return await self.inbox.append(envelope)
+        return await self.inbox.append(envelope, correlation_id=correlation_id)

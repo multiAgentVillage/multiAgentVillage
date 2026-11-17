@@ -148,6 +148,7 @@ class ProposeActionCommand(_CommandData):
     resource_revisions: tuple[tuple[Identifier, NonNegativeInt], ...]
     proposal: ActionProposal
     expires_at_sim_time_ms: NonNegativeInt
+    schedule_id: Identifier | None = None
 
     def execute(self, world: World) -> tuple[EventDraft, ...]:
         return world.propose_action(self)

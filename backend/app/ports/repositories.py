@@ -7,11 +7,22 @@ from typing import Protocol, Self
 from app.domain.commands import CommandEnvelope, CommandReceipt, WorldCommand
 from app.domain.events import DomainEvent, EventDraft
 from app.domain.memento import WorldMemento
-from app.domain.world import World
+from app.domain.world import World, ExecutionContext
+from app.domain.rule_context import W2RuleContext
 
 
 class CommandInbox(Protocol):
-    async def append(self, envelope: CommandEnvelope) -> CommandReceipt: ...
+    async def append(self, envelope: CommandEnvelope, *, correlation_id: str | None = None) -> CommandReceipt: ...
+
+
+class TransactionalCommandWriter(Protocol):
+    """Append in the caller's transaction; never commit task results separately."""
+
+    async def append(self, envelope: CommandEnvelope, correlation_id: str, causation_id: str | None) -> CommandReceipt: ...
+
+
+class RuleContextReader(Protocol):
+    async def load(self, run_id: str, agent_id: str) -> W2RuleContext: ...
 
 
 class CommandCodec(Protocol):
@@ -24,6 +35,7 @@ class CommandRepository(Protocol):
     async def next_eligible(self, run_id: str, *, control_first: bool) -> CommandEnvelope | None: ...
     async def defer(self, command_id: str) -> None: ...
     async def finish(self, receipt: CommandReceipt) -> None: ...
+    async def execution_context(self, command_id: str) -> ExecutionContext: ...
 
 
 class WorldRepository(Protocol):

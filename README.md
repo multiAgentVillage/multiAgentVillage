@@ -2,7 +2,7 @@
 
 基于[计划书2.1](docs/project-plan-v2.md)的Monorepo工程，已完成基础环境、数据契约和第三阶段“发布活动通知”纵向闭环。前端采用React、TypeScript、Vite、Ant Design、TanStack Query和Zustand；后端采用FastAPI、Pydantic v2、SQLAlchemy 2.0 asyncio、asyncpg、Alembic和redis-py asyncio。
 
-当前可初始化5地点/8角色的开发运行、发布全体通知、查看权威事件和角色观察记忆。命令幂等、Runtime原子提交、Outbox、Redis独立消费组、消费去重与故障补偿已接通。模型决策、角色行动、完整运行控制和历史回放仍待后续迭代。
+当前已部署验收的是W1通知闭环。代码新增W2的A部分：实验保存、DRAFT运行创建、生命周期、MOVE/WAIT世界校验、仿真时钟和重启恢复。B的规则任务与C的产品界面尚待接入，W2尚未整体验收；模型决策和历史回放仍待后续迭代。
 
 第二阶段的字段约定、GoF接口位置、表与类的对应关系、迁移及测试说明见[数据模型与核心代码契约](docs/stage2-contracts.md)。计划书正文及其落实逻辑保持不变。
 
@@ -10,7 +10,7 @@
 
 组员从[开发模板使用说明](docs/development-template.md)开始；计划书Word与可编辑答辩PPT见[汇报材料](deliverables/README.md)。上传前的独立审查及复测范围见[模板验收记录](docs/template-review-2026-11-05.md)。
 
-下一阶段按W2完成规则闭环，三人分工、协作接口和验收目标见[下一阶段计划](docs/stage4-w2/README.md)。
+W2三人分工、协作接口和验收目标见[施工计划](docs/stage4-w2/README.md)。A的代码入口、接线说明及实际检查见[A验收记录](docs/stage4-w2/acceptance-A.md)：本地204项通过，独立测试库连接真实PostgreSQL/Redis后264项通过；线上仍保留原版本。
 
 ## 目录
 
@@ -30,7 +30,7 @@
 │   │   │   └── realtime.py
 │   │   ├── workers/            # runtime、outbox、cognition入口
 │   │   └── bootstrap.py        # 共享配置、资源装配与关闭
-│   ├── alembic/                # 异步迁移环境、0001基线与0002数据模型
+│   ├── alembic/                # 0001基线、0002数据模型、0003 W2增量迁移
 │   ├── tests/
 │   ├── pyproject.toml
 │   └── Dockerfile
@@ -68,7 +68,9 @@ docker compose logs --tail=100 api runtime cognition
 docker compose exec -T api python -m app.seed
 ```
 
-初始化默认创建`demo-campus-run`，陈宇位于教学楼；重复执行返回`created:false`且不覆盖已有数据。需要独立运行可传`--run-id another-demo-run`。初始化完成后在工作台输入通知内容并点击“发布全体通知”，先显示已接收，查到对应权威事件后显示已生效。
+初始化默认创建旧版`demo-campus-run`，陈宇位于教学楼；重复执行返回`created:false`且不覆盖已有数据。需要独立运行可传`--run-id another-demo-run`。W2正式运行需使用ExperimentService和RunCreationService，不通过旧版seed创建。
+
+新代码启动Runtime时会将所有未结束运行恢复/保持PAUSED，等待显式ResumeRun。C的控制栏接入前，可通过既有命令接口提交`{"request_id":"一次操作固定复用的标识","type":"ResumeRun","schema_version":1,"payload":{}}`；查询本命令回执及对应RunStarted/RunResumed事件后再发布通知。恢复过程中不修改旧快照。
 
 默认访问地址：
 
@@ -97,7 +99,7 @@ docker compose exec -T api python -m app.seed
 
 API负责真实依赖就绪检查及display组消费；前端`/healthz`只检查静态服务器。`/ws/runs/{run_id}/updates`向浏览器发送增量提示，浏览器再按seq补拉权威事件。Redis暂时不可用时就绪检查返回503，已运行API仍可将通知保存到PostgreSQL，后台循环在故障恢复后继续处理。
 
-Alembic保留空的`0001_baseline`，新增`0002_core_schema`创建计划书3.9节的14张表。新环境执行`alembic upgrade head`会依次应用两版；已有第一阶段数据库会从`0001`增量升级。API与Worker不调用`metadata.create_all()`。回退到`0001_baseline`会删除第二阶段全部业务表，仅用于可丢弃的测试库。
+Alembic保留空的`0001_baseline`，`0002_core_schema`创建计划书3.9节的14张表，`0003_w2_runtime`增加W2事件约束和实验创建幂等元数据。新环境执行`alembic upgrade head`会依次应用三版；已有数据库从当前版本增量升级。API与Worker不调用`metadata.create_all()`。回退到`0001_baseline`会删除第二阶段全部业务表，仅用于可丢弃的测试库。
 
 ## 环境变量
 
@@ -187,7 +189,7 @@ docker compose down
 
 ## 当前切片与下一阶段
 
-`SimulationFacade → CommandInbox → CommandProcessor → World`及`OutboxDispatcher → RedisStreamTransport → EventHub`已针对PublishNotice实现。其它命令、`DecisionService → DecisionStrategy → ModelGateway`与历史回放仍保留接口，不能作为已实现功能使用。完整运行控制及应用重启转PAUSED规则留待下一阶段；当前开发运行固定仿真时间，重启会继续处理持久化通知。
+`SimulationFacade → CommandInbox → CommandProcessor → World`保留通知链，并新增W2控制和行动执行；`Scheduler`通过相同运行锁与UoW推进时间和完成动作。`OutboxDispatcher → RedisStreamTransport → EventHub`沿用W1实现。规则观察者/任务唤醒由B接入，配置及控制界面由C接入；目前不能把A的基础能力当作完整规则闭环。新代码的迁移head为`0003_w2_runtime`，线上实际版本尚未升级。
 
 ## 第一阶段验证记录
 
