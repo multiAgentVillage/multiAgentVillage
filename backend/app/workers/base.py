@@ -9,6 +9,7 @@ from app.config import Settings
 
 logger = logging.getLogger(__name__)
 Loop = Callable[[Resources, asyncio.Event], Awaitable[None]]
+LoopsSource = tuple[Loop, ...] | Callable[[Resources], tuple[Loop, ...]]
 
 
 async def idle_loop(name: str, stop: asyncio.Event, interval: float) -> None:
@@ -37,10 +38,11 @@ async def repeat(
             pass
 
 
-async def run_process(name: str, loops: tuple[Loop, ...]) -> None:
+async def run_process(name: str, loops: LoopsSource) -> None:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
     settings = Settings()
     resources = build_resources(settings)
+    worker_loops = loops(resources) if callable(loops) else loops
     stop = asyncio.Event()
     loop = asyncio.get_running_loop()
     previous_handlers: dict[signal.Signals, object] = {}
@@ -56,9 +58,9 @@ async def run_process(name: str, loops: tuple[Loop, ...]) -> None:
         dependencies = await resources.readiness()
         if any(status != "ok" for status in dependencies.values()):
             raise RuntimeError(f"{name} infrastructure is unavailable: {dependencies}")
-        logger.info("%s started: PublishNotice W1 slice", name)
+        logger.info("%s started", name)
         async with asyncio.TaskGroup() as tasks:
-            for worker_loop in loops:
+            for worker_loop in worker_loops:
                 tasks.create_task(worker_loop(resources, stop))
     finally:
         stop.set()

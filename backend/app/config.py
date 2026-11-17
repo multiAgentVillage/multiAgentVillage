@@ -21,6 +21,10 @@ class Settings(BaseSettings):
     event_stream: str = Field(default="campus:events", min_length=1)
     consumer_retry_idle_ms: int = Field(default=1000, ge=100)
     consumer_reconcile_interval_seconds: float = Field(default=3.0, gt=0)
+    # W2 rule job loop (B-owned): sim-time wake cadence and the fixed claim lease.
+    decision_wake_interval_ms: int = Field(default=250, ge=50)
+    decision_job_lease_seconds: float = Field(default=15.0, gt=0)
+    decision_job_max_attempts: int = Field(default=3, ge=1, le=10)
 
     @field_validator("database_url", mode="before")
     @classmethod

@@ -1,7 +1,8 @@
 """Composition root: concrete infrastructure is assembled behind application ports."""
 import asyncio
-import logging
 from dataclasses import dataclass
+import logging
+from typing import Any
 
 from redis.asyncio import Redis
 from sqlalchemy import text
@@ -79,3 +80,83 @@ def build_processor(resources: Resources):
     from app.application.command_processor import CommandProcessor
     from app.infrastructure.postgres.repositories import PostgresUnitOfWork, PublishNoticeCodec
     return CommandProcessor(lambda: PostgresUnitOfWork(resources.sessions), PublishNoticeCodec())
+
+
+def build_decision_reads(resources: Resources):
+    from app.application.decision_read import DecisionReadService
+    from app.infrastructure.postgres.decision_read import PostgresDecisionReadQueries
+    return DecisionReadService(PostgresDecisionReadQueries(resources.sessions))
+
+
+@dataclass
+class RuleServices:
+    decisions: Any
+    store: Any
+    wake: Any
+    reads: Any
+    runner: Any  # None until A's context reader and transactional writer are wired
+
+
+def build_rule_services(
+    resources: Resources, *, context_reader: Any = None, writer_factory: Any = None,
+) -> RuleServices:
+    """B's W2 rule-loop services.
+
+    context_reader/writer_factory are A's contract section 7 entries
+    (RuleContextReader, PostgresTransactionalCommandWriter). Until A delivers
+    them the decision job loop idles with a degraded log; wake, receipts and
+    reads keep working because they only need B-owned storage plus A-owned
+    world tables read access.
+    """
+    from app.application.decision_jobs import DecisionJobRunner
+    from app.application.decision_service import DecisionService
+    from app.application.wake import DecisionWakeService
+    from app.domain.strategies import RuleDecisionStrategy
+    from app.infrastructure.postgres.rule_jobs import PostgresDecisionJobStore, PostgresWakeStore
+
+    rule = RuleDecisionStrategy()
+    decisions = DecisionService(rule, rule)
+    store = PostgresDecisionJobStore(resources.sessions)
+    wake = DecisionWakeService(PostgresWakeStore(resources.sessions), store)
+    reads = build_decision_reads(resources)
+    runner = None
+    if context_reader is not None and writer_factory is not None:
+        runner = DecisionJobRunner(
+            store, context_reader, decisions, writer_factory, resources.sessions,
+            lease_seconds=resources.settings.decision_job_lease_seconds,
+            max_attempts=resources.settings.decision_job_max_attempts,
+        )
+    return RuleServices(decisions=decisions, store=store, wake=wake, reads=reads, runner=runner)
+
+
+def build_cognition_loops(
+    resources: Resources, *, context_reader: Any = None, writer_factory: Any = None,
+):
+    """Contract section 7: unified cognition-process assembly for bootstrap."""
+    from app.workers.base import repeat
+    from app.workers.consumers import run_cognition
+
+    services = build_rule_services(
+        resources, context_reader=context_reader, writer_factory=writer_factory,
+    )
+
+    async def decision_job_loop(resources: Resources, stop: asyncio.Event) -> None:
+        if services.runner is None:
+            logger.warning(
+                "decision job loop degraded: A 的 RuleContextReader/PostgresTransactionalCommandWriter "
+                "尚未装配（契约第7节），任务只能持久化领取，暂不执行"
+            )
+            await stop.wait()
+            return
+        await repeat(
+            "DecisionJobs", stop, resources.settings.worker_poll_interval_seconds,
+            services.runner.process_once,
+        )
+
+    async def wake_loop(resources: Resources, stop: asyncio.Event) -> None:
+        await repeat(
+            "DecisionWake", stop, resources.settings.decision_wake_interval_ms / 1000.0,
+            services.wake.create_due,
+        )
+
+    return (run_cognition, decision_job_loop, wake_loop)

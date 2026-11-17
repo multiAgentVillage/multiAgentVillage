@@ -1,12 +1,14 @@
-"""Cognition entry point: observation only, with no model or decision loop."""
+"""Cognition entry point: stream consumption, rule jobs and sim-time wake."""
 import asyncio
 
+from app.bootstrap import build_cognition_loops
 from app.workers.base import run_process
-from app.workers.consumers import run_cognition
 
 
 async def main() -> None:
-    await run_process("cognition", (run_cognition,))
+    # The loops factory receives the live Resources instance, so the B-owned
+    # rule services and A's contract adapters are wired after readiness checks.
+    await run_process("cognition", build_cognition_loops)
 
 
 if __name__ == "__main__":
