@@ -12,6 +12,8 @@
 
 下一阶段按W2完成规则闭环，三人分工、协作接口和验收目标见[下一阶段计划](docs/stage4-w2/README.md)。
 
+本分支新增W2 **C线前端与公开读取/HTTP交付**：模板与实验、运行控制、二维地图和显式Mock演示（前端开发地址加 `?mock=1`）。C线实现与实际验证见[验收记录](docs/stage4-w2/acceptance-C.md)，A/B装配入口见[接线说明](docs/stage4-w2/integration-C.md)。真实W2写服务、规则Worker与部署仍需A/B合入；Mock通过不代表真实联调通过。
+
 ## 目录
 
 ```text

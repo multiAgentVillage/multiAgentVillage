@@ -1,7 +1,8 @@
 """HTTP/WS transport only: Facade writes, read service queries, no ORM here."""
 from uuid import uuid4
+from inspect import signature
 
-from fastapi import APIRouter, Depends, Path, Query, Request, WebSocket, WebSocketDisconnect
+from fastapi import APIRouter, Depends, Header, HTTPException, Path, Query, Request, WebSocket, WebSocketDisconnect
 from pydantic import Field
 from typing import Annotated
 
@@ -9,8 +10,10 @@ from app.application.simulation_facade import SimulationFacade
 from app.application.workbench import AgentDetail, EventPage, RunSummary, RunView, WorkbenchQueries
 from app.domain.commands import CommandEnvelope, CommandKind, CommandReceipt
 from app.domain.contract_types import ContractModel, FrozenJsonObject, Identifier, PositiveInt
+from app.api.configuration import router as configuration_router
 
 router = APIRouter(tags=["workbench"])
+router.include_router(configuration_router)
 RunID = Annotated[str, Path(min_length=1, max_length=128)]
 
 
@@ -46,11 +49,18 @@ async def state(run_id: RunID, reads: Annotated[WorkbenchQueries, Depends(querie
 
 
 @router.post("/runs/{run_id}/commands", response_model=CommandReceipt, status_code=202)
-async def submit(run_id: RunID, body: CommandSubmission, service: Annotated[SimulationFacade, Depends(facade)]) -> CommandReceipt:
+async def submit(run_id: RunID, body: CommandSubmission, service: Annotated[SimulationFacade, Depends(facade)],
+                 correlation_id: Annotated[str | None, Header(alias="X-Correlation-ID", min_length=1, max_length=128)] = None) -> CommandReceipt:
     envelope = CommandEnvelope(
         command_id=f"cmd-{uuid4().hex}", request_id=body.request_id,
         run_id=run_id, type=body.type, schema_version=body.schema_version, payload=body.payload,
     )
+    if correlation_id is not None:
+        # A extends the Facade in W2; preserve W1 without silently dropping an
+        # explicitly requested trace key while the branches are being assembled.
+        if "correlation_id" not in signature(service.submit).parameters:
+            raise HTTPException(503, "W2命令追踪服务尚未装配，请保留原请求后重试")
+        return await service.submit(envelope, correlation_id=correlation_id)
     return await service.submit(envelope)
 
 

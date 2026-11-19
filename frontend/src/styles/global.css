@@ -92,3 +92,30 @@ h2 { color: #173e45; font-size: 20px; font-weight: 650; line-height: 1.5; margin
   .run-stats > div:nth-child(3) { border-left: none; padding-left: 0; }
   .run-stats > div { padding-left: 16px; }
 }
+
+.mode-link { color: #f0f6f2; font-size: 12px; text-decoration: underline; white-space: nowrap; }
+.run-controls { border-top: 1px solid #edf1ef; margin-top: 20px; padding-top: 20px; }
+.control-feedback { margin-top: 16px; }
+.muted { font-size: 12px; color: #718985; }
+.campus-map { width: 100%; max-height: 540px; display: block; margin-top: 18px; }
+.map-toolbar, .map-legend { display: flex; justify-content: space-between; flex-wrap: wrap; gap: 10px; color: #6b8580; font-size: 12px; }
+.map-toolbar strong { color: #245e55; font-variant-numeric: tabular-nums; font-size: 19px; }
+.map-location { fill: #2d594d; font-size: 14px; font-weight: 600; }
+.map-capacity { fill: #6f8b7b; font-size: 10px; }
+.map-caption { fill: #a8bdaa; font-size: 22px; letter-spacing: 3px; }
+.map-caption-small { fill: #a8bdaa; font-size: 12px; letter-spacing: 2px; }
+.map-agent { cursor: pointer; outline: none; font-size: 12px; }
+.map-agent:focus-visible circle { stroke: #d38c31; stroke-width: 4px; }
+.map-legend { margin-top: 12px; justify-content: flex-start; gap: 22px; }
+.map-legend i { display: inline-block; width: 7px; height: 7px; background: #397d6c; border-radius: 50%; margin-right: 6px; }
+.experiment-toolbar { display: flex; flex-wrap: wrap; gap: 12px; margin-bottom: 24px; }
+.config-fields { border: 0; padding: 0; margin: 20px 0; min-width: 0; }
+.config-fields > .ant-input { max-width: 600px; }
+.agent-config { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 18px; }
+.agent-config label { display: flex; flex-direction: column; gap: 8px; font-size: 12px; color: #41645b; }
+.schedule-editor { grid-column: 1 / -1; }
+.schedule-row { display: flex; gap: 12px; flex-wrap: wrap; margin: 12px 0; }
+.schedule-row .ant-select { width: 170px; }
+.activity-summary { margin: 18px 0; }
+.experiment-actions { margin-top: 8px; }
+@media (max-width: 600px) { .agent-config { grid-template-columns: 1fr; } .stage-tag { display: none; } .map-legend { gap: 8px; } }

@@ -1,5 +1,5 @@
 {
-  "description": "W1 notice walking skeleton, W2 construction plans, source, tests and editable design artifacts",
+  "description": "W1 baseline plus W2 C product implementation: frontend, HTTP DTOs, read projections, tests and honest acceptance records",
   "files": [
     {
       "path": ".env.example",
@@ -18,8 +18,8 @@
     },
     {
       "path": "README.md",
-      "bytes": 12853,
-      "sha256": "dabfdfd269567e463b9411998f2eeadfffcf6b742db4ffc011bfe2d2bb0a427e"
+      "bytes": 13264,
+      "sha256": "b210da18a224e96cf0605caac0dd3cdf5c5fc5d2c2d670c9b10a80e3e3a776e7"
     },
     {
       "path": "backend/.dockerignore",
@@ -72,6 +72,11 @@
       "sha256": "632a6aadc78bd2f415943f70c6c8b14a0b4bff98b651f6ffb408a895512be899"
     },
     {
+      "path": "backend/app/api/configuration.py",
+      "bytes": 3369,
+      "sha256": "14660cce8078afb4e1e329e2b172608199293cecdef1ef1cc34138e18eab029c"
+    },
+    {
       "path": "backend/app/api/health.py",
       "bytes": 686,
       "sha256": "71dbb8ff690fdf5d5be2764d576be535a493ac03553d3307f660c3d8e6c39953"
@@ -83,8 +88,8 @@
     },
     {
       "path": "backend/app/api/workbench.py",
-      "bytes": 3885,
-      "sha256": "9a8d3ee284dbfeba2efaf1ae3bbcd34a237f3c28c704dae7caf0e40dbd04bd5c"
+      "bytes": 4622,
+      "sha256": "92b584f0c4babc687112fe5fe6d12c1b1c6ed01b98b80ad59de191ba8921125c"
     },
     {
       "path": "backend/app/application/__init__.py",
@@ -95,6 +100,11 @@
       "path": "backend/app/application/command_processor.py",
       "bytes": 2898,
       "sha256": "bc0cc2fb08cd93d044883b4360ca47bf4b34e4324eef82932a6b44f22a2e0d0c"
+    },
+    {
+      "path": "backend/app/application/configuration.py",
+      "bytes": 2090,
+      "sha256": "a4873d950be8b5c85c77bd11a7f8534a7077949496377e7907c3d24440168591"
     },
     {
       "path": "backend/app/application/decision_service.py",
@@ -123,8 +133,13 @@
     },
     {
       "path": "backend/app/application/workbench.py",
-      "bytes": 1525,
-      "sha256": "7890c4f16e827ae45c0a8f81f9cb268acc6be0f11744bb89848605dcb38eeee7"
+      "bytes": 3525,
+      "sha256": "5379056214842b67c169ac67c4120cc705897650570fa486407d1a6a602adf9b"
+    },
+    {
+      "path": "backend/app/application/workbench_projection.py",
+      "bytes": 2544,
+      "sha256": "25d02298c2cd5f7df709ac837d3c2b680aa171f84b820e1dc388209f903865b3"
     },
     {
       "path": "backend/app/bootstrap.py",
@@ -253,8 +268,8 @@
     },
     {
       "path": "backend/app/infrastructure/postgres/workbench.py",
-      "bytes": 5632,
-      "sha256": "ae2e1b0a17e669b28d621e23d7cb9eee4d444dcd8c195d4466d07aa1a93bf15d"
+      "bytes": 7680,
+      "sha256": "d978f0b6903ca2940cd9c0ca4b702f0fb018aa24946119c2328284e0e79b2e22"
     },
     {
       "path": "backend/app/infrastructure/providers/__init__.py",
@@ -392,6 +407,16 @@
       "sha256": "a1635ef7f2e8351d5f01f10a1cb5e4a6e46835430b7241fbd10d9539a64e3e24"
     },
     {
+      "path": "backend/tests/test_w2_product_api.py",
+      "bytes": 6911,
+      "sha256": "13e34eb4739e9a525741462286e398ce9e2e988568aa9f49f81257270f4fcf66"
+    },
+    {
+      "path": "backend/tests/test_w2_workbench_projection.py",
+      "bytes": 3135,
+      "sha256": "8c369be53a022badc13f2652ce58c950308a06cd919a4c8fa2bce17f7415175e"
+    },
+    {
       "path": "backend/tests/test_workbench_api.py",
       "bytes": 4319,
       "sha256": "8c2403e8baea8e99cae9f1d63339b08d87b8c49df7fcf0309a4dec5e57351dd7"
@@ -507,9 +532,19 @@
       "sha256": "31b883d9b8875565a765d7cab5d6a87f2e0bf802d39102d05d0f55daa9a38fa7"
     },
     {
+      "path": "docs/stage4-w2/acceptance-C.md",
+      "bytes": 5530,
+      "sha256": "ea669ecfc00b755e4f057045dbcd08bb45fff573b24048e9c02abc96eb1ec2d7"
+    },
+    {
       "path": "docs/stage4-w2/contracts.md",
       "bytes": 23158,
       "sha256": "a868c6b04a59a00a86139cbc649fecc114598b76ec504dec0352da5e53cfde00"
+    },
+    {
+      "path": "docs/stage4-w2/integration-C.md",
+      "bytes": 4642,
+      "sha256": "9df10a59e5a6e6137b5123df7f03a7b022d22c8eb3459aaff46a66fc2a4100c9"
     },
     {
       "path": "docs/tasks/stage3-original-prompt.md",
@@ -673,13 +708,13 @@
     },
     {
       "path": "frontend/README.md",
-      "bytes": 1154,
-      "sha256": "46482f6909cd47eb9480f98dfc61740f4c5012778c059da81d2821c0a542351f"
+      "bytes": 3867,
+      "sha256": "74b1f3e6a0b1f6644c82dd247a7f013f750922f0a99496034a8b3e7f3315876f"
     },
     {
       "path": "frontend/index.html",
-      "bytes": 421,
-      "sha256": "603e026523a962697b730ebdad7e277205d1a0385754a3a4cb4e3229245de4b2"
+      "bytes": 430,
+      "sha256": "293e59cb0e4a27155cbf9040de6f92d097d78f07c251d76e33beded93ecbfda9"
     },
     {
       "path": "frontend/nginx.conf",
@@ -698,13 +733,13 @@
     },
     {
       "path": "frontend/src/App.tsx",
-      "bytes": 2951,
-      "sha256": "a9c18a26eb78cbd99a5b8037f0caeca82a25ab678b7c28910a956dea476da51f"
+      "bytes": 4626,
+      "sha256": "add7e7a30bff6e8069bcba533b20370af518b489940b57079155b90f01331bd4"
     },
     {
       "path": "frontend/src/api/client.ts",
-      "bytes": 629,
-      "sha256": "fbc42d0f9efd3434b24999f9a6d2db586f7ff3d9ccee6693940200eb1690028b"
+      "bytes": 1042,
+      "sha256": "272b1f7bb0d484da77e1c16a2d599b019d82904815b6bb2ee38aba406bcc24a3"
     },
     {
       "path": "frontend/src/api/health.ts",
@@ -713,8 +748,8 @@
     },
     {
       "path": "frontend/src/api/simulation.ts",
-      "bytes": 3578,
-      "sha256": "a797753e3ba49012d608a74643f67b0399759e4118e53159a417b8e4cd866ddb"
+      "bytes": 6866,
+      "sha256": "b9f7df0c0cd120e31de0b06122107cbd1c82c7a5b0527d45851b29a375ed3be8"
     },
     {
       "path": "frontend/src/app/providers.tsx",
@@ -722,19 +757,39 @@
       "sha256": "58b13fe9d8702b1e15a2a761424791c41d895f976107f2c80fe68533ec9c1526"
     },
     {
+      "path": "frontend/src/features/experiments/Experiments.tsx",
+      "bytes": 10410,
+      "sha256": "9972b470d8e49a5c03270db988f99d74679820e5be4a45c882e972dcca7ae2b9"
+    },
+    {
       "path": "frontend/src/features/system/HealthCard.tsx",
       "bytes": 2806,
       "sha256": "ef8be322b4cbd8ceccad8fa6f08de309fc4867d3be40b0946a2efcebd867b555"
     },
     {
+      "path": "frontend/src/features/workbench/CampusMap.tsx",
+      "bytes": 4717,
+      "sha256": "0b517ff8cd6c3075b313bd566285d62b5787fcd7be05374ea13405933e87e913"
+    },
+    {
       "path": "frontend/src/features/workbench/NoticeComposer.tsx",
-      "bytes": 7242,
-      "sha256": "0e127761ea2589d8c82f375aeaa2f0bf25c95b40d71d61e1bf71152ef6e7fa15"
+      "bytes": 7732,
+      "sha256": "5be5302d3f3546d6b614dacb09d294f3e72117f5dc76da851d36112e4cb5df8e"
+    },
+    {
+      "path": "frontend/src/features/workbench/RunControls.tsx",
+      "bytes": 5159,
+      "sha256": "cee50ed67f3c330b4056ce3602848abf6a66c598b2bdc2d0121514803fb90073"
     },
     {
       "path": "frontend/src/features/workbench/Workbench.tsx",
-      "bytes": 8244,
-      "sha256": "b52130c253906067669d69cfc203c851883c16550b79651b635fdc214070e879"
+      "bytes": 10119,
+      "sha256": "65633eb38d9724fd92ed5d630eddae5687e8d028fcb178a4f38e1448dc713801"
+    },
+    {
+      "path": "frontend/src/features/workbench/control-state.ts",
+      "bytes": 1359,
+      "sha256": "cd95a41521190e61cceb15b4323e490f1911c8affd342628bc899d75be2a34b6"
     },
     {
       "path": "frontend/src/features/workbench/event-state.ts",
@@ -742,14 +797,29 @@
       "sha256": "3528e05305cc648877543d7eb61a7e74af56aa5d3315dfb7cd31d4dc9a67ec07"
     },
     {
+      "path": "frontend/src/features/workbench/motion.ts",
+      "bytes": 1386,
+      "sha256": "0bf95f1c850059eeac267ef4856b1ec7894d579edc114901570f468e71fe2c81"
+    },
+    {
       "path": "frontend/src/features/workbench/useEventFeed.ts",
-      "bytes": 3561,
-      "sha256": "fc7e9fd983ffe33fdccd03a7efef31cdb07eeb49d31ac46769aed306ef791824"
+      "bytes": 4667,
+      "sha256": "b833f753af27ceba52689186f8aa8390b71ae97fafc71abfb793e7f1c8d19cc2"
     },
     {
       "path": "frontend/src/main.tsx",
       "bytes": 411,
       "sha256": "1b4d4de646d388612390dba637f8c449ba80e3fc5290a45479cd5655b1edbac3"
+    },
+    {
+      "path": "frontend/src/mocks/fixtures.ts",
+      "bytes": 4248,
+      "sha256": "e037df485434c9ae100f447332a3f140fc4d3fa1c94b1d3d430af2e88f06e15d"
+    },
+    {
+      "path": "frontend/src/mocks/server.ts",
+      "bytes": 15987,
+      "sha256": "ae89d88b69b266f9784b360168a3623281112439a3e04be467cb6c8b8cb016dc"
     },
     {
       "path": "frontend/src/stores/ui-store.ts",
@@ -758,13 +828,23 @@
     },
     {
       "path": "frontend/src/styles/global.css",
-      "bytes": 7040,
-      "sha256": "9cdc1a086ebf3b128c4dd11a091972bc3b86df21516078b68df9f2eea598a72b"
+      "bytes": 9005,
+      "sha256": "8dc8afd2fd3ff4274d9098468886aa6c2f09c21205bd04c44c896fc46d743ac7"
     },
     {
       "path": "frontend/tests/event-state.test.ts",
       "bytes": 2946,
       "sha256": "aa17ed3ec4a4048c84f592e67ac9dd9b4c5a7047b022894e817ccf296732ca94"
+    },
+    {
+      "path": "frontend/tests/w2-api.test.ts",
+      "bytes": 4354,
+      "sha256": "585951fb7ce23c63fe4727a2170e19f1732313eb784fbb4a4b1863168d0c02bd"
+    },
+    {
+      "path": "frontend/tests/w2-motion-control.test.ts",
+      "bytes": 3396,
+      "sha256": "d7f4abaafdd0a3865f26776bb9c364f5da565f928bda336729e42836d16f3457"
     },
     {
       "path": "frontend/tsconfig.app.json",

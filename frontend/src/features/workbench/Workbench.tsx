@@ -6,6 +6,8 @@ import { useUiStore } from '../../stores/ui-store';
 import { NoticeComposer } from './NoticeComposer';
 import { useEventFeed, useRunUpdates } from './useEventFeed';
 import type { ConnectionState } from './useEventFeed';
+import { CampusMap } from './CampusMap';
+import { RunControls } from './RunControls';
 
 const statusNames: Record<RunStatus, string> = {
   DRAFT: '草稿', READY: '就绪', RUNNING: '运行中', PAUSED: '已暂停', FINISHED: '已结束', FAILED: '运行失败',
@@ -43,7 +45,7 @@ function EventTimeline({ events }: { events: DomainEvent[] }) {
 export function Workbench({ runId }: { runId: string }) {
   const state = useQuery({
     queryKey: ['run', runId], queryFn: ({ signal }) => getRunState(runId, signal),
-    refetchInterval: 2_000, refetchOnWindowFocus: true,
+    refetchInterval: 500, refetchOnWindowFocus: true,
   });
   const events = useEventFeed(runId);
   const connection = useRunUpdates(runId);
@@ -63,6 +65,7 @@ export function Workbench({ runId }: { runId: string }) {
       action={<Button onClick={() => void state.refetch()}>重新获取</Button>} />
   );
   const run = state.data;
+  const connected = connection === 'connected' && !state.isError && !events.isError;
 
   return (
     <Space orientation="vertical" size={24} style={{ width: '100%' }}>
@@ -84,12 +87,16 @@ export function Workbench({ runId }: { runId: string }) {
           <div><span>参与角色</span><strong>{run.agents.length}<small>名</small></strong></div>
           <div><span>已同步事件</span><strong data-testid="event-cursor">{events.data?.lastSeq ?? 0}<small>条</small></strong></div>
         </div>
+        <RunControls runId={runId} status={run.status} events={events.data?.items ?? []} connected={connected} />
       </Card>
+      {run.recovery_reason && <Alert type="warning" showIcon title="运行因重启恢复为暂停" description={`原因：${run.recovery_reason}。点击继续将由服务端重新校验配置。`} />}
+      {run.rule_status && <Alert type={run.rule_status.status === 'ok' ? 'info' : 'warning'} showIcon title={`规则模式 · ${run.rule_status.failed_jobs} 个失败任务`} description={run.rule_status.message ?? '按角色自身日程执行规则，任务建议须经世界校验后生效。'} />}
+      <CampusMap run={run} connected={connected} selectedId={selected?.agent_id} onSelect={selectAgent} />
       {state.isError && <Alert type="warning" showIcon title="运行状态暂时无法刷新，当前展示上次读取的结果。" description={state.error.message} />}
       <Row gutter={[24, 24]}>
         <Col xs={24} lg={15}>
           <Space orientation="vertical" size={24} style={{ width: '100%' }}>
-            <NoticeComposer runId={runId} status={run.status} events={events.data?.items ?? []} />
+            <NoticeComposer runId={runId} status={run.status} events={events.data?.items ?? []} connected={connected} />
             <Card title="事件时间线" extra={<Button size="small" loading={events.isFetching}
               onClick={() => void events.refetch()}>补拉事件</Button>}>
               <Typography.Paragraph type="secondary" className="section-intro">展示已生效的事实。断线后按事件序号补齐，最新事件在上方。</Typography.Paragraph>
@@ -107,7 +114,7 @@ export function Workbench({ runId }: { runId: string }) {
                     aria-label={`查看${agent.name}的记忆`} onClick={() => selectAgent(agent.agent_id)}
                     className={`agent-button ${agent.agent_id === selected?.agent_id ? 'is-selected' : ''}`}>
                     <span className="agent-avatar">{agent.name.slice(0, 1)}</span>
-                    <span><strong>{agent.name}</strong><small>{agent.location_name ?? '位置未知'}</small></span>
+                    <span><strong>{agent.name}</strong><small>{agent.action ? '移动中' : agent.location_name ?? '途中停止'}</small></span>
                   </button>
                 ))}
               </div>
@@ -117,6 +124,13 @@ export function Workbench({ runId }: { runId: string }) {
                 </Tag>)}
               </div>
             </Card>
+            {selected && <Card title={`${selected.name}的当前计划`}>
+              <p>位置：{selected.action ? `${selected.location_name ?? '起点'} → ${run.locations.find(l => l.location_id === selected.action?.to_location_id)?.name ?? selected.action.to_location_id}` : selected.location_name ?? '途中停止'}</p>
+              <p>目标：{run.locations.find(l => l.location_id === selected.current_goal)?.name ?? '暂无后续目标'}</p>
+              <p>动作：{selected.action ? 'MOVE · 移动中' : '空闲'}</p>
+              <p>规则摘要：{selected.last_decision?.summary ?? '尚无已应用的规则决策'}</p>
+              {selected.decision_status && <Tag color={selected.decision_status.status === 'failed' ? 'red' : 'default'}>规则任务：{selected.decision_status.status}{selected.decision_status.error_code ? ` · ${selected.decision_status.error_code}` : ''}</Tag>}
+            </Card>}
             <Card title={selected ? `${selected.name}的观察记忆` : '观察记忆'} extra={<Tag>{memories.data?.memories.length ?? 0}条</Tag>}>
               <Typography.Paragraph type="secondary" className="section-intro">选择角色，查看其从通知中获得的信息。</Typography.Paragraph>
               {memories.isError && <Alert type="warning" showIcon title="记忆暂时无法刷新，将自动重试。" description={memories.error.message} />}

@@ -3,6 +3,8 @@ import { useCallback, useEffect, useState } from 'react';
 import { listEvents } from '../../api/simulation';
 import { appendContiguousEvents } from './event-state';
 import type { EventFeed } from './event-state';
+import { isMockMode } from '../../api/client';
+import type { RunState } from '../../api/simulation';
 
 export function useEventFeed(runId: string) {
   const client = useQueryClient();
@@ -36,9 +38,15 @@ export type ConnectionState = 'connecting' | 'connected' | 'reconnecting' | 'off
 export function useRunUpdates(runId: string) {
   const client = useQueryClient();
   const [connection, setConnection] = useState<ConnectionState>('connecting');
-  const catchUp = useCallback(() => {
-    void client.invalidateQueries({ queryKey: ['events', runId] });
-    void client.invalidateQueries({ queryKey: ['run', runId] });
+  const catchUp = useCallback(async () => {
+    await client.refetchQueries({ queryKey: ['run', runId], type: 'active' }, { throwOnError: true });
+    for (let i = 0; i < 20; i++) {
+      await client.refetchQueries({ queryKey: ['events', runId], type: 'active' }, { throwOnError: true });
+      const state = client.getQueryData<RunState>(['run', runId]);
+      const feed = client.getQueryData<EventFeed>(['events', runId]);
+      if (state && feed && feed.lastSeq >= state.last_seq) return;
+    }
+    throw new Error('仍在补齐历史事件');
   }, [client, runId]);
 
   useEffect(() => {
@@ -46,19 +54,24 @@ export function useRunUpdates(runId: string) {
     let socket: WebSocket | undefined;
     let retry: ReturnType<typeof setTimeout> | undefined;
     let failures = 0;
+    const synchronize = async () => {
+      try { await catchUp(); if (!disposed && navigator.onLine) setConnection('connected'); }
+      catch { if (!disposed) { setConnection(navigator.onLine ? 'reconnecting' : 'offline'); retry = setTimeout(() => void synchronize(), 1_000); } }
+    };
     const connect = () => {
       if (disposed) return;
       setConnection(navigator.onLine ? 'connecting' : 'offline');
+      if (!navigator.onLine) { retry = setTimeout(connect, 1_000); return; }
+      if (isMockMode()) { void synchronize(); return; }
       const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
       const activeSocket = new WebSocket(`${protocol}//${window.location.host}/ws/runs/${encodeURIComponent(runId)}/updates`);
       socket = activeSocket;
       activeSocket.onopen = () => {
         if (disposed) return;
         failures = 0;
-        setConnection('connected');
-        catchUp();
+        void synchronize();
       };
-      activeSocket.onmessage = () => { if (!disposed) catchUp(); };
+      activeSocket.onmessage = () => { if (!disposed) void synchronize(); };
       activeSocket.onerror = () => activeSocket.close();
       activeSocket.onclose = () => {
         if (disposed) return;
@@ -67,9 +80,13 @@ export function useRunUpdates(runId: string) {
         retry = setTimeout(connect, Math.min(1_000 * 2 ** Math.min(failures - 1, 4), 15_000));
       };
     };
-    const online = () => { catchUp(); socket?.close(); };
-    const offline = () => { setConnection('offline'); };
-    const focus = () => catchUp();
+    const online = () => {
+      clearTimeout(retry);
+      if (socket) { socket.onopen = socket.onmessage = socket.onerror = socket.onclose = null; socket.close(); }
+      connect();
+    };
+    const offline = () => { setConnection('offline'); socket?.close(); };
+    const focus = () => { if (isMockMode() || socket?.readyState === WebSocket.OPEN) void synchronize(); };
     connect();
     window.addEventListener('online', online);
     window.addEventListener('offline', offline);
