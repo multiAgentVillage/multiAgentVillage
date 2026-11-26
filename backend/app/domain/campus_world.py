@@ -5,7 +5,7 @@ from uuid import uuid4
 
 from app.domain.commands import (
     ChangeActivityTimeCommand, CloseLocationCommand, CommandKind,
-    CompleteActionCommand, PauseRunCommand, ProposeActionCommand,
+    CompleteActionCommand, PauseRunCommand, PROPOSAL_VALIDITY_MS, ProposeActionCommand,
     PublishNoticeCommand, ResumeRunCommand, StartRunCommand, StopRunCommand,
     ValidateConfigCommand, WorldCommand,
 )
@@ -13,7 +13,7 @@ from app.domain.decisions import ActionType
 from app.domain.errors import CommandRejected
 from app.domain.events import DomainEvent, EventDraft, EventType
 from app.domain.memento import WorldMemento
-from app.domain.movement import action_position, shortest_route
+from app.domain.movement import action_position, redirect_route, shortest_route
 from app.domain.run_states import CampusRunState, Disposition, RunStatus, state_for_status
 from app.domain.world import AgentRuntime, ExecutionContext, LocationRuntime, ValidationResult
 
@@ -92,7 +92,11 @@ class CampusWorld:
     def _schedule(self, agent_id: str) -> list[dict]:
         config = next((item for item in self.config_snapshot.get("agents", [])
                        if item["agent_id"] == agent_id), {})
-        completed = set(self.agents[agent_id].plan.get("completed_schedule_ids", []))
+        agent = self.agents[agent_id]
+        completed = set(agent.plan.get("completed_schedule_ids", []))
+        completed.update(agent.plan.get("superseded_schedule_ids", []))
+        if agent.action_id:
+            completed.add(agent.action_payload.get("schedule_id"))
         return sorted((item for item in config.get("schedule", [])
                        if item["schedule_id"] not in completed),
                       key=lambda item: (item["at_sim_time_ms"], item["schedule_id"]))
@@ -110,8 +114,6 @@ class CampusWorld:
             return "invalid_target"
         if command.agent_plan_version != agent.plan_version:
             return "stale_plan"
-        if agent.action_id is not None:
-            return "actor_busy"
         if command.expires_at_sim_time_ms < self.sim_time_ms:
             return "proposal_expired"
         if proposal.source != "rule" or proposal.action not in (ActionType.MOVE, ActionType.WAIT):
@@ -121,6 +123,10 @@ class CampusWorld:
         schedule = self._schedule(agent.agent_id)
         item = schedule[0] if schedule else None
         schedule_id = getattr(command, "schedule_id", None)
+        if agent.action_id and (agent.action_type != "MOVE" or (
+            command.proposal.action == ActionType.MOVE and (item is None or schedule_id != item["schedule_id"])
+        )):
+            return "actor_busy"
         if schedule_id is not None and (item is None or item["schedule_id"] != schedule_id):
             return "invalid_schedule"
         if item is not None and schedule_id != item["schedule_id"]:
@@ -132,8 +138,14 @@ class CampusWorld:
         if proposal.action == ActionType.WAIT:
             if proposal.target is not None:
                 return "invalid_target"
-            if item and item["at_sim_time_ms"] <= self.sim_time_ms:
-                if schedule_id != item["schedule_id"] or item["target_location_id"] != agent.location_id:
+            if item and item["at_sim_time_ms"] <= self.sim_time_ms and (
+                agent.action_id or item["target_location_id"] != agent.location_id
+            ):
+                # A WAIT based on a pre-deadline context may cross a clock tick
+                # in the inbox. Keep its now-due wake point so cognition can
+                # recompute MOVE from a fresh context.
+                evaluated_at = command.expires_at_sim_time_ms - PROPOSAL_VALIDITY_MS
+                if not 0 <= evaluated_at < item["at_sim_time_ms"]:
                     return "invalid_schedule"
             return None
         if item is None or item["schedule_id"] != schedule_id or item["at_sim_time_ms"] > self.sim_time_ms:
@@ -141,14 +153,23 @@ class CampusWorld:
         target = self.locations.get(proposal.target)
         if target is None or not target.is_open or proposal.target != item["target_location_id"]:
             return "invalid_target"
-        if proposal.target == agent.location_id:
+        if not agent.action_id and proposal.target == agent.location_id:
             return "invalid_action"
         if (proposal.target, target.resource_version) not in command.resource_revisions:
             return "stale_resource"
-        if agent.location_id is None or not shortest_route(
-            self.config_snapshot.get("routes", []), agent.location_id, proposal.target,
-        ):
+        if agent.action_id and proposal.target == agent.action_payload["to_location_id"]:
+            return None
+        path = self._proposed_route(agent, proposal.target)
+        if path is None or (not agent.action_id and not path):
             return "no_route"
+        return None
+
+    def _proposed_route(self, agent: AgentRuntime, target: str) -> list[dict] | None:
+        routes = self.config_snapshot.get("routes", [])
+        if agent.action_id:
+            return redirect_route(routes, agent.current_action(), self.sim_time_ms, target)
+        if agent.location_id:
+            return shortest_route(routes, agent.location_id, target)
         return None
 
     def _completion_error(self, command: CompleteActionCommand) -> str | None:
@@ -277,9 +298,10 @@ class CampusWorld:
                 "reason": "run_stopped", "position": position,
             }, command.command_id))
             agent.position = position
-            agent.location_id = (action["to_location_id"] if self.sim_time_ms >= action["ends_at_ms"]
-                                 else action["from_location_id"] if self.sim_time_ms <= action["started_at_ms"]
-                                 else None)
+            if self.sim_time_ms >= action["ends_at_ms"]:
+                agent.location_id = action["to_location_id"]
+            elif self.sim_time_ms > action["started_at_ms"] or action.get("replaces_action_id"):
+                agent.location_id = None
             self._clear_action(agent)
             agent.plan["next_evaluation_at_sim_time_ms"] = None
         return tuple(events)
@@ -313,14 +335,25 @@ class CampusWorld:
         proposal = command.proposal
         agent = self.agents[proposal.agent_id]
         schedule_id = getattr(command, "schedule_id", None)
-        agent.plan_version += 1
-        agent.plan.setdefault("completed_schedule_ids", [])
+        previous_action = agent.current_action()
+        moving = proposal.action == ActionType.MOVE
+        same_destination = moving and previous_action and proposal.target == previous_action["to_location_id"]
+        completed = agent.plan.setdefault("completed_schedule_ids", [])
         remaining_before = self._schedule(agent.agent_id)
-        if (proposal.action == ActionType.WAIT and schedule_id is not None
-                and remaining_before[0]["at_sim_time_ms"] <= self.sim_time_ms):
-            agent.plan["completed_schedule_ids"].append(schedule_id)
-        remaining = self._schedule(agent.agent_id)
-        due = remaining[0]["at_sim_time_ms"] if remaining and proposal.action == ActionType.WAIT else None
+        if (not moving and previous_action is None and schedule_id is not None
+                and remaining_before[0]["at_sim_time_ms"] <= self.sim_time_ms
+                and remaining_before[0]["target_location_id"] == agent.location_id):
+            completed.append(schedule_id)
+        if previous_action is None or (moving and not same_destination):
+            agent.plan_version += 1
+        if moving:
+            interrupted_schedule = agent.action_payload.get("schedule_id")
+            if interrupted_schedule is not None:
+                agent.plan.setdefault("superseded_schedule_ids", []).append(interrupted_schedule)
+            remaining = [item for item in remaining_before if item["schedule_id"] != schedule_id]
+        else:
+            remaining = self._schedule(agent.agent_id)
+        due = remaining[0]["at_sim_time_ms"] if remaining else None
         decision = {"source": "rule", "action": proposal.action.value, "target": proposal.target,
                     "summary": proposal.summary, "memory_refs": list(proposal.memory_refs)}
         agent.plan.update({"next_evaluation_at_sim_time_ms": due,
@@ -329,14 +362,32 @@ class CampusWorld:
             "agent_id": agent.agent_id, **decision, "schedule_id": schedule_id,
             "next_evaluation_at_sim_time_ms": due,
         }, command.command_id)]
-        if proposal.action == ActionType.MOVE:
-            segments = shortest_route(self.config_snapshot["routes"], agent.location_id, proposal.target)
+        if same_destination:
+            # A new entry for the same destination takes over the existing trip.
+            agent.action_payload["schedule_id"] = schedule_id
+        elif moving:
+            segments = self._proposed_route(agent, proposal.target)
+            if previous_action:
+                agent.position = action_position(previous_action, self.sim_time_ms)
+                events.append(self._draft(EventType.ACTION_INTERRUPTED, {
+                    "agent_id": agent.agent_id, "action_id": previous_action["action_id"],
+                    "reason": "schedule_changed", "position": agent.position,
+                    "target_location_id": proposal.target,
+                }, command.command_id))
+            if not segments:
+                # The turn point is already at the new destination.
+                agent.location_id = proposal.target
+                self._clear_action(agent)
+                completed.append(schedule_id)
+                return tuple(events)
             duration = sum(segment["duration_ms"] for segment in segments)
             agent.action_id = f"action-{uuid4().hex}"
             agent.action_type = "MOVE"
             agent.action_payload = {"from_location_id": agent.location_id,
                                     "to_location_id": proposal.target, "segments": segments,
                                     "schedule_id": schedule_id}
+            if previous_action:
+                agent.action_payload["replaces_action_id"] = previous_action["action_id"]
             agent.action_started_at_ms = self.sim_time_ms
             agent.action_ends_at_ms = self.sim_time_ms + duration
             events.append(self._draft(EventType.ACTION_STARTED, {

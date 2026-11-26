@@ -12,6 +12,8 @@ from app.domain.contract_types import (
 from app.domain.decisions import ActionProposal
 from app.domain.events import EventDraft
 
+PROPOSAL_VALIDITY_MS = 60000
+
 if TYPE_CHECKING:
     from app.domain.world import World
 

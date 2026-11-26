@@ -22,3 +22,17 @@ class CognitionObserver:
 
     async def on_event(self, event: DomainEvent) -> None:
         await self.memories.record(event, self.perception.visible_agents(event))
+
+
+class RuleObservationStore(Protocol):
+    async def observe(self, event: DomainEvent) -> bool: ...
+
+
+class RuleDecisionObserver:
+    observer_id = "rule-decisions-v1"
+
+    def __init__(self, store: RuleObservationStore) -> None:
+        self.store = store
+
+    async def on_event(self, event: DomainEvent) -> None:
+        await self.store.observe(event)

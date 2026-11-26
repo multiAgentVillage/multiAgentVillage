@@ -52,6 +52,7 @@ class PostgresRuleContextReader:
                     segments=actor.action_payload["segments"],
                     started_at_ms=actor.action_started_at_ms,
                     ends_at_ms=actor.action_ends_at_ms,
+                    replaces_action_id=actor.action_payload.get("replaces_action_id"),
                 )
             known_locations = []
             for location in locations:
@@ -70,6 +71,8 @@ class PostgresRuleContextReader:
                     item["at_sim_time_ms"], item["schedule_id"],
                 ))),
                 completed_schedule_ids=tuple(actor.plan.get("completed_schedule_ids", [])),
+                superseded_schedule_ids=tuple(actor.plan.get("superseded_schedule_ids", [])),
+                active_schedule_id=actor.action_payload.get("schedule_id") if action else None,
                 known_locations=known_locations,
                 resource_revisions=tuple((row.location_id, row.resource_version) for row in locations),
             )

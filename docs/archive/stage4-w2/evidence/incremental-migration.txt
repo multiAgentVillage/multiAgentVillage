@@ -1,0 +1,13 @@
+INFO  [alembic.runtime.migration] Context impl PostgresqlImpl.
+INFO  [alembic.runtime.migration] Will assume transactional DDL.
+INFO  [alembic.runtime.migration] Running upgrade  -> 0001_baseline, Anchor the migration history without creating any business tables.
+INFO  [alembic.runtime.migration] Running upgrade 0001_baseline -> 0002_core_schema, Freeze the fourteen-table storage model from plan 2.1, section 3.9.
+INSERT 0 1
+INSERT 0 1
+INSERT 0 1
+INFO  [alembic.runtime.migration] Context impl PostgresqlImpl.
+INFO  [alembic.runtime.migration] Will assume transactional DDL.
+INFO  [alembic.runtime.migration] Running upgrade 0002_core_schema -> 0003_w2_runtime, W2 event and immutable experiment creation intent metadata.
+0003_w2_runtime
+t
+PASS 0002 to 0003 preserves the seeded legacy run and historical event byte-equivalent row hashes

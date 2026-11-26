@@ -1,8 +1,8 @@
 """HTTP/WS transport only: Facade writes, read service queries, no ORM here."""
 from uuid import uuid4
 
-from fastapi import APIRouter, Depends, Path, Query, Request, WebSocket, WebSocketDisconnect
-from pydantic import Field
+from fastapi import APIRouter, Depends, Header, Path, Query, Request, WebSocket, WebSocketDisconnect
+from pydantic import Field, ValidationInfo, field_validator
 from typing import Annotated
 
 from app.application.simulation_facade import SimulationFacade
@@ -12,6 +12,10 @@ from app.domain.contract_types import ContractModel, FrozenJsonObject, Identifie
 
 router = APIRouter(tags=["workbench"])
 RunID = Annotated[str, Path(min_length=1, max_length=128)]
+PUBLIC_COMMANDS = frozenset({
+    CommandKind.VALIDATE_CONFIG, CommandKind.START, CommandKind.PAUSE,
+    CommandKind.RESUME, CommandKind.STOP, CommandKind.PUBLISH_NOTICE,
+})
 
 
 class CommandSubmission(ContractModel):
@@ -19,6 +23,34 @@ class CommandSubmission(ContractModel):
     type: CommandKind
     schema_version: PositiveInt = 1
     payload: FrozenJsonObject
+
+    @field_validator("type")
+    @classmethod
+    def public_type(cls, value: CommandKind) -> CommandKind:
+        if value not in PUBLIC_COMMANDS:
+            raise ValueError("该命令不能通过工作台提交")
+        return value
+
+    @field_validator("schema_version")
+    @classmethod
+    def current_version(cls, value: int) -> int:
+        if value != 1:
+            raise ValueError("仅支持 schema_version=1")
+        return value
+
+    @field_validator("payload")
+    @classmethod
+    def known_fields(cls, value: FrozenJsonObject, info: ValidationInfo) -> FrozenJsonObject:
+        kind = info.data.get("type")
+        if kind is CommandKind.PUBLISH_NOTICE:
+            allowed = {"content", "recipient_agent_ids"}
+        elif kind in PUBLIC_COMMANDS:
+            allowed = set()
+        else:
+            return value
+        if value.keys() - allowed:
+            raise ValueError("payload 包含此命令不支持的字段")
+        return value
 
 
 class RunList(ContractModel):
@@ -46,12 +78,17 @@ async def state(run_id: RunID, reads: Annotated[WorkbenchQueries, Depends(querie
 
 
 @router.post("/runs/{run_id}/commands", response_model=CommandReceipt, status_code=202)
-async def submit(run_id: RunID, body: CommandSubmission, service: Annotated[SimulationFacade, Depends(facade)]) -> CommandReceipt:
+async def submit(
+    run_id: RunID, body: CommandSubmission, service: Annotated[SimulationFacade, Depends(facade)],
+    correlation_id: Annotated[str | None, Header(alias="X-Correlation-ID", min_length=1, max_length=128)] = None,
+) -> CommandReceipt:
     envelope = CommandEnvelope(
         command_id=f"cmd-{uuid4().hex}", request_id=body.request_id,
         run_id=run_id, type=body.type, schema_version=body.schema_version, payload=body.payload,
     )
-    return await service.submit(envelope)
+    if correlation_id is None:
+        return await service.submit(envelope)
+    return await service.submit(envelope, correlation_id=correlation_id)
 
 
 @router.get("/runs/{run_id}/commands/{command_id}", response_model=CommandReceipt)

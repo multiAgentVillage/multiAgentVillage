@@ -1,13 +1,17 @@
 """Bounded PostgreSQL read queries; never use editable profiles for run history."""
+from datetime import datetime, timezone
+
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from app.application.decision_service import DecisionStatus, RuleStatus
 from app.application.workbench import (
-    AgentDetail, AgentView, EventPage, LocationView, MemoryView, RunSummary, RunView,
+    AgentDetail, AgentView, DecisionSummaries, EventPage, LocationView, MemoryView, RunSummary, RunView,
 )
-from app.domain.commands import CommandReceipt, CommandStatus
+from app.domain.commands import CommandReceipt
+from app.domain.movement import action_position
 from app.infrastructure.postgres.models import AgentState, CommandRecord, EventRecord, LocationState, Memory, Run
-from app.infrastructure.postgres.repositories import RunNotFound, event_from_record
+from app.infrastructure.postgres.repositories import RunNotFound, event_from_record, receipt_from_record
 
 
 class ResourceNotFound(LookupError):
@@ -16,26 +20,59 @@ class ResourceNotFound(LookupError):
 
 def summary(run: Run) -> RunSummary:
     return RunSummary(
-        run_id=run.run_id, name=run.config_snapshot.get("name", run.run_id),
+        run_id=run.run_id, experiment_id=run.experiment_id, name=run.config_snapshot.get("name", run.run_id),
         status=run.status, sim_time_ms=run.sim_time_ms, last_seq=run.last_seq,
     )
 
 
-def command_receipt(record: CommandRecord) -> CommandReceipt:
-    return CommandReceipt(
-        command_id=record.command_id,
-        status=CommandStatus.ACCEPTED if record.status == "pending" else CommandStatus(record.status),
-        result_event_ids=(record.result_event_id,) if record.result_event_id else (),
-        reason=record.rejection_reason,
+def location_position(location: LocationState | None, locations: dict[str, dict]) -> dict | None:
+    if location is None:
+        return None
+    return location.state.get("position") or locations.get(location.location_id, {}).get("position")
+
+
+def agent_view(row: AgentState, profile: dict, location: LocationState | None,
+               location_configs: dict[str, dict], sim_time_ms: int, *, rule_enabled: bool) -> AgentView:
+    position = row.position or location_position(location, location_configs)
+    action = None
+    current_goal = None
+    if rule_enabled:
+        completed = set(row.plan.get("completed_schedule_ids", []))
+        completed.update(row.plan.get("superseded_schedule_ids", []))
+        remaining = (item for item in profile.get("schedule", []) if item["schedule_id"] not in completed)
+        first = min(remaining, key=lambda item: (item["at_sim_time_ms"], item["schedule_id"]), default=None)
+        if first is not None:
+            current_goal = first["target_location_id"]
+        if row.action_id is not None and row.action_type == "MOVE":
+            action = {
+                "action_id": row.action_id, "type": row.action_type,
+                "from_location_id": row.action_payload["from_location_id"],
+                "to_location_id": row.action_payload["to_location_id"],
+                "segments": row.action_payload["segments"],
+                "started_at_ms": row.action_started_at_ms, "ends_at_ms": row.action_ends_at_ms,
+                "replaces_action_id": row.action_payload.get("replaces_action_id"),
+            }
+            current_goal = action["to_location_id"]
+            position = action_position(action, sim_time_ms)
+    return AgentView(
+        agent_id=row.agent_id, name=profile.get("name", row.agent_id),
+        location_id=row.location_id, location_name=location.name if location else None,
+        position=position, current_goal=current_goal, action=action,
+        plan_version=row.plan_version, last_decision=row.plan.get("last_decision") if rule_enabled else None,
     )
 
 
 class PostgresWorkbenchQueries:
-    def __init__(self, sessions: async_sessionmaker[AsyncSession]) -> None:
+    def __init__(self, sessions: async_sessionmaker[AsyncSession], decisions: DecisionSummaries | None = None) -> None:
         self.sessions = sessions
+        self.decisions = decisions
 
-    async def _run(self, session: AsyncSession, run_id: str) -> Run:
-        run = await session.get(Run, run_id)
+    async def _run(self, session: AsyncSession, run_id: str, *, consistent: bool = False) -> Run:
+        if consistent:
+            # World writers hold the exclusive lock on this row until commit.
+            run = await session.scalar(select(Run).where(Run.run_id == run_id).with_for_update(read=True))
+        else:
+            run = await session.get(Run, run_id)
         if run is None:
             raise RunNotFound(run_id)
         return run
@@ -46,30 +83,41 @@ class PostgresWorkbenchQueries:
             return tuple(summary(run) for run in runs)
 
     async def state(self, run_id: str) -> RunView:
-        # World writers lock this run before changing any of its child rows.
-        # Hold a shared run lock until all parts of the read view are loaded.
         async with self.sessions() as session, session.begin():
-            run = (await session.scalars(select(Run).where(
-                Run.run_id == run_id,
-            ).with_for_update(read=True))).one_or_none()
-            if run is None:
-                raise RunNotFound(run_id)
+            run = await self._run(session, run_id, consistent=True)
+            sample_time = datetime.now(timezone.utc)
             locations = (await session.scalars(select(LocationState).where(
                 LocationState.run_id == run_id,
             ).order_by(LocationState.location_id))).all()
             agents = (await session.scalars(select(AgentState).where(
                 AgentState.run_id == run_id,
             ).order_by(AgentState.agent_id))).all()
-            location_names = {location.location_id: location.name for location in locations}
-            names = {agent["agent_id"]: agent["name"] for agent in run.config_snapshot.get("agents", [])}
-            return RunView(
+            by_location_id = {location.location_id: location for location in locations}
+            config = run.config_snapshot
+            location_configs = {location["location_id"]: location for location in config.get("locations", [])}
+            profiles = {agent["agent_id"]: agent for agent in config.get("agents", [])}
+            rule_enabled = config.get("schema_version") == 2
+            view = RunView(
                 **summary(run).model_dump(),
-                locations=tuple(LocationView(location_id=row.location_id, name=row.name, is_open=row.is_open) for row in locations),
-                agents=tuple(AgentView(
-                    agent_id=row.agent_id, name=names.get(row.agent_id, row.agent_id),
-                    location_id=row.location_id, location_name=location_names.get(row.location_id),
+                run_epoch=run.run_epoch, sampled_at=sample_time, recovery_reason=run.recovery_reason,
+                routes=config.get("routes", []) if rule_enabled else (),
+                activities=config.get("activities", []) if rule_enabled else (),
+                locations=tuple(LocationView(
+                    location_id=row.location_id, name=row.name, is_open=row.is_open,
+                    position=location_position(row, location_configs),
+                ) for row in locations),
+                agents=tuple(agent_view(
+                    row, profiles.get(row.agent_id, {}), by_location_id.get(row.location_id),
+                    location_configs, run.sim_time_ms, rule_enabled=rule_enabled,
                 ) for row in agents),
             )
+        # Task status may arrive slightly later. It does not change the world sample.
+        if rule_enabled and self.decisions is not None:
+            rule_status, agent_statuses = await self.decisions.run_summaries(run_id)
+            views = tuple(agent.model_copy(update={"decision_status": agent_statuses.get(
+                agent.agent_id, agent.decision_status)}) for agent in view.agents)
+            view = view.model_copy(update={"agents": views, "rule_status": rule_status})
+        return view
 
     async def events(self, run_id: str, after_seq: int, limit: int) -> EventPage:
         async with self.sessions() as session:
@@ -86,26 +134,34 @@ class PostgresWorkbenchQueries:
             record = await session.get(CommandRecord, command_id)
             if record is None or record.run_id != run_id:
                 raise ResourceNotFound("command")
-            return command_receipt(record)
+            return await receipt_from_record(session, record)
 
     async def agent(self, run_id: str, agent_id: str) -> AgentDetail:
-        async with self.sessions() as session:
-            run = await self._run(session, run_id)
+        async with self.sessions() as session, session.begin():
+            run = await self._run(session, run_id, consistent=True)
             state = await session.get(AgentState, (run_id, agent_id))
             if state is None:
                 raise ResourceNotFound("agent")
             location = await session.get(LocationState, (run_id, state.location_id)) if state.location_id else None
-            names = {agent["agent_id"]: agent["name"] for agent in run.config_snapshot.get("agents", [])}
+            config = run.config_snapshot
+            profile = next((a for a in config.get("agents", []) if a["agent_id"] == agent_id), {})
+            location_configs = {item["location_id"]: item for item in config.get("locations", [])}
+            rule_enabled = config.get("schema_version") == 2
+            actor = agent_view(state, profile, location, location_configs, run.sim_time_ms,
+                               rule_enabled=rule_enabled)
             memories = (await session.scalars(select(Memory).where(
                 Memory.run_id == run_id, Memory.agent_id == agent_id,
             ).join(EventRecord, EventRecord.event_id == Memory.source_event_id).order_by(
                 EventRecord.seq.desc(), Memory.memory_id,
             ).limit(100))).all()
-            return AgentDetail(
-                agent_id=agent_id, name=names.get(agent_id, agent_id),
-                location_id=state.location_id, location_name=location.name if location else None,
+            view = AgentDetail(
+                **actor.model_dump(),
                 memories=tuple(MemoryView(
                     memory_id=row.memory_id, source_event_id=row.source_event_id,
                     content=row.content, sim_time_ms=row.sim_time_ms,
                 ) for row in memories),
             )
+        if rule_enabled and self.decisions is not None:
+            status = await self.decisions.agent_status(run_id, agent_id)
+            view = view.model_copy(update={"decision_status": status})
+        return view

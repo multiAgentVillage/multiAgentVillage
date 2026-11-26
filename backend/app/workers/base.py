@@ -56,7 +56,7 @@ async def run_process(name: str, loops: tuple[Loop, ...]) -> None:
         dependencies = await resources.readiness()
         if any(status != "ok" for status in dependencies.values()):
             raise RuntimeError(f"{name} infrastructure is unavailable: {dependencies}")
-        logger.info("%s started: PublishNotice W1 slice", name)
+        logger.info("%s started", name)
         async with asyncio.TaskGroup() as tasks:
             for worker_loop in loops:
                 tasks.create_task(worker_loop(resources, stop))

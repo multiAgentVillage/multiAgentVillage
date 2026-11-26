@@ -2,8 +2,7 @@
 import asyncio
 
 from app.application.scheduler import Scheduler
-from app.bootstrap import Resources
-from app.infrastructure.postgres.factories import build_processor
+from app.bootstrap import Resources, build_processor
 from app.infrastructure.postgres.scheduler import PostgresSchedulerSource
 from app.workers.base import run_process
 from app.workers.outbox import run as outbox_loop

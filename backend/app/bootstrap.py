@@ -63,19 +63,17 @@ def build_resources(settings: Settings) -> Resources:
 
 
 def build_facade(resources: Resources):
-    from app.application.simulation_facade import SimulationFacade
-    from app.infrastructure.postgres.repositories import PostgresCommandInbox, PostgresReadService
-    return SimulationFacade(
-        PostgresCommandInbox(resources.sessions), PostgresReadService(resources.sessions), None,
-    )
+    from app.infrastructure.postgres.factories import build_facade as build
+    return build(resources)
 
 
 def build_queries(resources: Resources):
+    from app.infrastructure.postgres.decision_reads import DecisionReadService
     from app.infrastructure.postgres.workbench import PostgresWorkbenchQueries
-    return PostgresWorkbenchQueries(resources.sessions)
+    sessions = resources.sessions
+    return PostgresWorkbenchQueries(sessions, DecisionReadService(sessions))
 
 
 def build_processor(resources: Resources):
-    from app.application.command_processor import CommandProcessor
-    from app.infrastructure.postgres.repositories import PostgresUnitOfWork, PublishNoticeCodec
-    return CommandProcessor(lambda: PostgresUnitOfWork(resources.sessions), PublishNoticeCodec())
+    from app.infrastructure.postgres.factories import build_processor as build
+    return build(resources)

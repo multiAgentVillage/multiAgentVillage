@@ -1,0 +1,46 @@
+{
+  "checks": [
+    {
+      "result": "passed",
+      "name": "旧版运行浏览器地图与角色可读",
+      "run_id": "week1-legacy-test"
+    },
+    {
+      "result": "passed",
+      "displayed": "已是目标状态",
+      "external": {
+        "command_id": "cmd-30c95299efda4da9a43a2c64e9ce51c9",
+        "status": "applied",
+        "result_event_ids": [
+          "evt-ed31002f-3499-4793-a97b-3270ddb8a0ed"
+        ],
+        "reason": null
+      },
+      "actual": {
+        "command_id": "cmd-4dde56fcf5e84f7db060c1f7201b822c",
+        "status": "applied",
+        "result_event_ids": [],
+        "reason": "already_paused"
+      }
+    },
+    {
+      "result": "passed",
+      "displayed": "已拒绝",
+      "external": {
+        "command_id": "cmd-1ef8343812eb4d21a55bb8074957d03d",
+        "status": "applied",
+        "result_event_ids": [
+          "evt-11ce207e-6bb6-4cd9-94b3-febfb81801ce"
+        ],
+        "reason": null
+      },
+      "actual": {
+        "command_id": "cmd-db1a363f5ca44603ae2dbec39a93214f",
+        "status": "rejected",
+        "result_event_ids": [],
+        "reason": "invalid_run_state"
+      }
+    }
+  ],
+  "base": "http://127.0.0.1:53931"
+}

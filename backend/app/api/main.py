@@ -7,6 +7,7 @@ from fastapi import FastAPI
 from fastapi.responses import JSONResponse
 from sqlalchemy.exc import SQLAlchemyError
 
+from app.api.experiments import router as experiments_router
 from app.api.health import router
 from app.api.workbench import router as workbench_router
 from app.bootstrap import build_resources
@@ -40,13 +41,16 @@ def create_app(settings: Settings | None = None, *, start_consumers: bool = True
             await resources.close()
 
     app = FastAPI(
-        title="Campus Emergence API", version="0.3.0",
-        description="W1 PublishNotice walking skeleton. Commands are accepted before they take effect.",
+        title="Campus Emergence API", version="0.4.0",
+        description="Campus experiments, simulation controls, and authoritative events.",
         lifespan=lifespan,
     )
     app.include_router(router)
+    app.include_router(experiments_router)
     app.include_router(workbench_router)
 
+    from app.domain.configuration import ConfigurationError
+    from app.infrastructure.postgres.experiments import ExperimentNotFound
     from app.infrastructure.postgres.repositories import RequestConflict, RunNotFound
     from app.infrastructure.postgres.workbench import ResourceNotFound
 
@@ -56,8 +60,13 @@ def create_app(settings: Settings | None = None, *, start_consumers: bool = True
 
     @app.exception_handler(RunNotFound)
     @app.exception_handler(ResourceNotFound)
+    @app.exception_handler(ExperimentNotFound)
     async def missing(request, exc):
-        return JSONResponse(status_code=404, content={"detail": "请求的运行、命令或角色不存在"})
+        return JSONResponse(status_code=404, content={"detail": "请求的实验、运行、命令或角色不存在"})
+
+    @app.exception_handler(ConfigurationError)
+    async def invalid_configuration(request, exc):
+        return JSONResponse(status_code=422, content={"detail": exc.detail})
 
     @app.exception_handler(SQLAlchemyError)
     async def database_unavailable(request, exc):

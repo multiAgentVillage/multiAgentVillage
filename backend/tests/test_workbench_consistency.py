@@ -14,7 +14,9 @@ from sqlalchemy import delete, func, select, text, update
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 from sqlalchemy.pool import NullPool
 
+from app.application.decision_service import DecisionStatus, RuleStatus
 from app.config import Settings
+from app.domain.configuration import default_config
 from app.infrastructure.postgres.models import AgentState, Base, Experiment, LocationState, Run
 from app.infrastructure.postgres.workbench import PostgresWorkbenchQueries
 
@@ -131,3 +133,49 @@ async def test_state_view_holds_shared_run_lock_until_child_rows_are_read(sandbo
             *(task for task in (reader_task, writer_task) if task is not None),
             return_exceptions=True,
         ), timeout=5)
+
+
+async def test_paused_move_and_goal_come_from_the_same_world_snapshot(sandbox):
+    config = default_config()
+    segment = next(route for route in config["routes"] if route["route_id"] == "teaching-activity")
+    async with sandbox.sessions() as session, session.begin():
+        await session.execute(update(Run).where(Run.run_id == sandbox.run_id).values(
+            status="PAUSED", sim_time_ms=9000, config_snapshot=config,
+        ))
+        await session.execute(update(AgentState).where(
+            AgentState.run_id == sandbox.run_id, AgentState.agent_id == "chen-yu",
+        ).values(
+            action_id="move-1", action_type="MOVE", action_started_at_ms=5000, action_ends_at_ms=15000,
+            action_payload={
+                "from_location_id": segment["from_location_id"], "to_location_id": segment["to_location_id"],
+                "segments": [{field: segment[field] for field in ("route_id", "path", "duration_ms")}],
+                "schedule_id": "chen-yu-1",
+            },
+            position={"x": 100, "y": 100},
+            plan_version=1,
+            plan={"last_decision": {"source": "rule", "action": "MOVE", "target": "activity-room",
+                                    "summary": "去读书会", "memory_refs": []}},
+        ))
+
+    class Rules:
+        async def run_summaries(self, run_id):
+            assert run_id == sandbox.run_id
+            return RuleStatus(), {"chen-yu": DecisionStatus(status="pending")}
+
+        async def agent_status(self, run_id, agent_id):
+            assert (run_id, agent_id) == (sandbox.run_id, "chen-yu")
+            return DecisionStatus(status="pending")
+
+    reads = PostgresWorkbenchQueries(sandbox.sessions, Rules())
+    view, detail = await reads.state(sandbox.run_id), await reads.agent(sandbox.run_id, "chen-yu")
+    actor, = view.agents
+    assert view.status == "PAUSED" and view.sim_time_ms == 9000
+    assert view.routes[4].route_id == "teaching-activity"
+    assert view.activities[0].activity_id == "reading-club"
+    assert actor.action.action_id == "move-1"
+    assert actor.position.x == pytest.approx(300)
+    assert actor.position.y == pytest.approx(68)
+    assert actor.current_goal == "activity-room"
+    assert actor.last_decision.summary == "去读书会"
+    assert actor.decision_status.status == "pending"
+    assert detail.model_dump(exclude={"memories"}) == actor.model_dump()

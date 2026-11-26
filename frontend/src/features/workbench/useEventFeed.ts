@@ -1,14 +1,15 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useCallback, useEffect, useState } from 'react';
-import { listEvents } from '../../api/simulation';
+import { getRunState, listEvents } from '../../api/simulation';
 import { appendContiguousEvents } from './event-state';
 import type { EventFeed } from './event-state';
 
-export function useEventFeed(runId: string) {
+export function useEventFeed(runId: string, enabled = true) {
   const client = useQueryClient();
   const queryKey = ['events', runId];
   return useQuery({
     queryKey,
+    enabled,
     queryFn: async ({ signal }) => {
       let feed = client.getQueryData<EventFeed>(['events', runId]) ?? { items: [], lastSeq: 0 };
       // Bound each catch-up task; periodic refetch resumes from this verified cursor.
@@ -24,7 +25,7 @@ export function useEventFeed(runId: string) {
     refetchInterval: 2_000,
     refetchIntervalInBackground: true,
     refetchOnWindowFocus: true,
-    refetchOnReconnect: true,
+    refetchOnReconnect: false,
     retry: 1,
     staleTime: 0,
   });
@@ -36,10 +37,13 @@ export type ConnectionState = 'connecting' | 'connected' | 'reconnecting' | 'off
 export function useRunUpdates(runId: string) {
   const client = useQueryClient();
   const [connection, setConnection] = useState<ConnectionState>('connecting');
-  const catchUp = useCallback(() => {
-    void client.invalidateQueries({ queryKey: ['events', runId] });
-    void client.invalidateQueries({ queryKey: ['run', runId] });
-  }, [client, runId]);
+  const refreshWorld = useCallback(() => client.fetchQuery({
+    queryKey: ['run', runId], queryFn: ({ signal }) => getRunState(runId, signal), staleTime: 0, retry: false,
+  }), [client, runId]);
+  const catchUp = useCallback(async () => {
+    await refreshWorld();
+    await client.invalidateQueries({ queryKey: ['events', runId] });
+  }, [client, refreshWorld, runId]);
 
   useEffect(() => {
     let disposed = false;
@@ -48,44 +52,64 @@ export function useRunUpdates(runId: string) {
     let failures = 0;
     const connect = () => {
       if (disposed) return;
-      setConnection(navigator.onLine ? 'connecting' : 'offline');
+      if (!navigator.onLine) {
+        setConnection('offline');
+        return;
+      }
+      setConnection(failures ? 'reconnecting' : 'connecting');
       const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
       const activeSocket = new WebSocket(`${protocol}//${window.location.host}/ws/runs/${encodeURIComponent(runId)}/updates`);
       socket = activeSocket;
+      const current = () => !disposed && socket === activeSocket
+        && activeSocket.readyState === WebSocket.OPEN && navigator.onLine;
+      let synchronized = false;
       activeSocket.onopen = () => {
-        if (disposed) return;
-        failures = 0;
-        setConnection('connected');
-        catchUp();
+        void refreshWorld().then(() => {
+          if (!current()) return;
+          failures = 0;
+          synchronized = true;
+          // Enable event polling only after authoritative state has been sampled.
+          setConnection('connected');
+          void client.invalidateQueries({ queryKey: ['events', runId] });
+        }).catch(() => { if (current()) activeSocket.close(); });
       };
-      activeSocket.onmessage = () => { if (!disposed) catchUp(); };
+      activeSocket.onmessage = () => {
+        if (current() && synchronized) void catchUp().catch(() => { if (current()) activeSocket.close(); });
+      };
       activeSocket.onerror = () => activeSocket.close();
       activeSocket.onclose = () => {
-        if (disposed) return;
+        if (disposed || socket !== activeSocket) return;
         setConnection(navigator.onLine ? 'reconnecting' : 'offline');
         failures += 1;
-        retry = setTimeout(connect, Math.min(1_000 * 2 ** Math.min(failures - 1, 4), 15_000));
+        if (navigator.onLine) retry = setTimeout(connect, Math.min(1_000 * 2 ** Math.min(failures - 1, 4), 15_000));
       };
     };
-    const online = () => { catchUp(); socket?.close(); };
-    const offline = () => { setConnection('offline'); };
-    const focus = () => catchUp();
+    const online = () => {
+      clearTimeout(retry);
+      const previous = socket;
+      socket = undefined;
+      previous?.close();
+      connect();
+    };
+    const offline = () => {
+      clearTimeout(retry);
+      setConnection('offline');
+      socket?.close();
+    };
     connect();
     window.addEventListener('online', online);
     window.addEventListener('offline', offline);
-    window.addEventListener('focus', focus);
     return () => {
       disposed = true;
       clearTimeout(retry);
       window.removeEventListener('online', online);
       window.removeEventListener('offline', offline);
-      window.removeEventListener('focus', focus);
       if (socket) {
         socket.onopen = socket.onmessage = socket.onerror = socket.onclose = null;
         socket.close();
       }
     };
-  }, [catchUp, runId]);
+  }, [catchUp, client, refreshWorld, runId]);
 
   return connection;
 }

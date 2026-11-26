@@ -1,0 +1,2995 @@
+{
+  "source": "实测，来自同一次隔离 Compose 运行",
+  "identifiers": {
+    "run_id": "f9c2dcc1-7be1-4a49-80a1-3f31a2f89d64",
+    "experiment_id": "ea038d00-4eca-4cf3-830d-e2236bb131bb",
+    "agent_id": "agent-ccbe2041c3eb4a82931e6935153349b7",
+    "action_id": "action-bb3315f51ecf44e190820f7562762753",
+    "schedule_due_ms": 5000,
+    "actual_start_ms": 5234,
+    "expected_end_ms": 15234,
+    "departure_delay_ms": 234,
+    "actual_arrival_ms": 15256,
+    "arrival_delay_ms": 22
+  },
+  "states": {
+    "stationary": {
+      "run_id": "f9c2dcc1-7be1-4a49-80a1-3f31a2f89d64",
+      "experiment_id": "ea038d00-4eca-4cf3-830d-e2236bb131bb",
+      "name": "W2 陈宇日程验收 09:28:24",
+      "status": "DRAFT",
+      "sim_time_ms": 0,
+      "last_seq": 0,
+      "locations": [
+        {
+          "location_id": "activity-room",
+          "name": "活动室",
+          "is_open": true,
+          "position": {
+            "x": 600,
+            "y": 100
+          }
+        },
+        {
+          "location_id": "cafeteria",
+          "name": "食堂",
+          "is_open": true,
+          "position": {
+            "x": 350,
+            "y": 300
+          }
+        },
+        {
+          "location_id": "dormitory",
+          "name": "宿舍",
+          "is_open": true,
+          "position": {
+            "x": 100,
+            "y": 300
+          }
+        },
+        {
+          "location_id": "library",
+          "name": "图书馆",
+          "is_open": true,
+          "position": {
+            "x": 350,
+            "y": 100
+          }
+        },
+        {
+          "location_id": "teaching-building",
+          "name": "教学楼",
+          "is_open": true,
+          "position": {
+            "x": 100,
+            "y": 100
+          }
+        }
+      ],
+      "agents": [
+        {
+          "agent_id": "agent-53dc9734c91c46d881c2434bd572f10f",
+          "name": "孙可",
+          "location_id": "library",
+          "location_name": "图书馆",
+          "position": {
+            "x": 350,
+            "y": 100
+          },
+          "current_goal": null,
+          "action": null,
+          "plan_version": 0,
+          "last_decision": null,
+          "decision_status": {
+            "status": "idle",
+            "source": "rule",
+            "summary": null,
+            "error_code": null
+          }
+        },
+        {
+          "agent_id": "agent-56baa67916914d2886806b5e0793d017",
+          "name": "王悦",
+          "location_id": "dormitory",
+          "location_name": "宿舍",
+          "position": {
+            "x": 100,
+            "y": 300
+          },
+          "current_goal": "cafeteria",
+          "action": null,
+          "plan_version": 0,
+          "last_decision": null,
+          "decision_status": {
+            "status": "idle",
+            "source": "rule",
+            "summary": null,
+            "error_code": null
+          }
+        },
+        {
+          "agent_id": "agent-74d9d3a88b4a4606853914283a221efd",
+          "name": "李沐",
+          "location_id": "cafeteria",
+          "location_name": "食堂",
+          "position": {
+            "x": 350,
+            "y": 300
+          },
+          "current_goal": "library",
+          "action": null,
+          "plan_version": 0,
+          "last_decision": null,
+          "decision_status": {
+            "status": "idle",
+            "source": "rule",
+            "summary": null,
+            "error_code": null
+          }
+        },
+        {
+          "agent_id": "agent-8dbba783e1ab46a6b8b3d5b0e130cac2",
+          "name": "赵航",
+          "location_id": "teaching-building",
+          "location_name": "教学楼",
+          "position": {
+            "x": 100,
+            "y": 100
+          },
+          "current_goal": "library",
+          "action": null,
+          "plan_version": 0,
+          "last_decision": null,
+          "decision_status": {
+            "status": "idle",
+            "source": "rule",
+            "summary": null,
+            "error_code": null
+          }
+        },
+        {
+          "agent_id": "agent-935fbad026d44571ae540f705a173faa",
+          "name": "许安",
+          "location_id": "activity-room",
+          "location_name": "活动室",
+          "position": {
+            "x": 600,
+            "y": 100
+          },
+          "current_goal": "dormitory",
+          "action": null,
+          "plan_version": 0,
+          "last_decision": null,
+          "decision_status": {
+            "status": "idle",
+            "source": "rule",
+            "summary": null,
+            "error_code": null
+          }
+        },
+        {
+          "agent_id": "agent-ccbe2041c3eb4a82931e6935153349b7",
+          "name": "陈宇",
+          "location_id": "teaching-building",
+          "location_name": "教学楼",
+          "position": {
+            "x": 100,
+            "y": 100
+          },
+          "current_goal": "activity-room",
+          "action": null,
+          "plan_version": 0,
+          "last_decision": null,
+          "decision_status": {
+            "status": "idle",
+            "source": "rule",
+            "summary": null,
+            "error_code": null
+          }
+        },
+        {
+          "agent_id": "agent-d41100079733462980d3791991723d6a",
+          "name": "林夏",
+          "location_id": "library",
+          "location_name": "图书馆",
+          "position": {
+            "x": 350,
+            "y": 100
+          },
+          "current_goal": "activity-room",
+          "action": null,
+          "plan_version": 0,
+          "last_decision": null,
+          "decision_status": {
+            "status": "idle",
+            "source": "rule",
+            "summary": null,
+            "error_code": null
+          }
+        },
+        {
+          "agent_id": "agent-f4ca1165d7764b23a4ca46bc2631e21f",
+          "name": "周宁",
+          "location_id": "activity-room",
+          "location_name": "活动室",
+          "position": {
+            "x": 600,
+            "y": 100
+          },
+          "current_goal": null,
+          "action": null,
+          "plan_version": 0,
+          "last_decision": null,
+          "decision_status": {
+            "status": "idle",
+            "source": "rule",
+            "summary": null,
+            "error_code": null
+          }
+        }
+      ],
+      "run_epoch": 0,
+      "sim_speed": 1,
+      "sampled_at": "2026-11-19T09:28:57.554989Z",
+      "recovery_reason": null,
+      "routes": [
+        {
+          "route_id": "dorm-teaching",
+          "from_location_id": "dormitory",
+          "to_location_id": "teaching-building",
+          "path": [
+            {
+              "x": 100,
+              "y": 300
+            },
+            {
+              "x": 100,
+              "y": 100
+            }
+          ],
+          "duration_ms": 8000,
+          "bidirectional": true
+        },
+        {
+          "route_id": "teaching-library",
+          "from_location_id": "teaching-building",
+          "to_location_id": "library",
+          "path": [
+            {
+              "x": 100,
+              "y": 100
+            },
+            {
+              "x": 350,
+              "y": 100
+            }
+          ],
+          "duration_ms": 8000,
+          "bidirectional": true
+        },
+        {
+          "route_id": "library-cafeteria",
+          "from_location_id": "library",
+          "to_location_id": "cafeteria",
+          "path": [
+            {
+              "x": 350,
+              "y": 100
+            },
+            {
+              "x": 350,
+              "y": 300
+            }
+          ],
+          "duration_ms": 8000,
+          "bidirectional": true
+        },
+        {
+          "route_id": "cafeteria-dorm",
+          "from_location_id": "cafeteria",
+          "to_location_id": "dormitory",
+          "path": [
+            {
+              "x": 350,
+              "y": 300
+            },
+            {
+              "x": 100,
+              "y": 300
+            }
+          ],
+          "duration_ms": 8000,
+          "bidirectional": true
+        },
+        {
+          "route_id": "teaching-activity",
+          "from_location_id": "teaching-building",
+          "to_location_id": "activity-room",
+          "path": [
+            {
+              "x": 100,
+              "y": 100
+            },
+            {
+              "x": 350,
+              "y": 60
+            },
+            {
+              "x": 600,
+              "y": 100
+            }
+          ],
+          "duration_ms": 10000,
+          "bidirectional": true
+        },
+        {
+          "route_id": "activity-cafeteria",
+          "from_location_id": "activity-room",
+          "to_location_id": "cafeteria",
+          "path": [
+            {
+              "x": 600,
+              "y": 100
+            },
+            {
+              "x": 350,
+              "y": 300
+            }
+          ],
+          "duration_ms": 12000,
+          "bidirectional": true
+        }
+      ],
+      "activities": [
+        {
+          "activity_id": "reading-club",
+          "name": "社团读书会",
+          "location_id": "activity-room",
+          "starts_at_ms": 60000,
+          "ends_at_ms": 120000
+        }
+      ],
+      "rule_status": {
+        "mode": "rule",
+        "status": "ok",
+        "failed_jobs": 0,
+        "message": null
+      }
+    },
+    "moving": {
+      "run_id": "f9c2dcc1-7be1-4a49-80a1-3f31a2f89d64",
+      "experiment_id": "ea038d00-4eca-4cf3-830d-e2236bb131bb",
+      "name": "W2 陈宇日程验收 09:28:24",
+      "status": "RUNNING",
+      "sim_time_ms": 5234,
+      "last_seq": 22,
+      "locations": [
+        {
+          "location_id": "activity-room",
+          "name": "活动室",
+          "is_open": true,
+          "position": {
+            "x": 600,
+            "y": 100
+          }
+        },
+        {
+          "location_id": "cafeteria",
+          "name": "食堂",
+          "is_open": true,
+          "position": {
+            "x": 350,
+            "y": 300
+          }
+        },
+        {
+          "location_id": "dormitory",
+          "name": "宿舍",
+          "is_open": true,
+          "position": {
+            "x": 100,
+            "y": 300
+          }
+        },
+        {
+          "location_id": "library",
+          "name": "图书馆",
+          "is_open": true,
+          "position": {
+            "x": 350,
+            "y": 100
+          }
+        },
+        {
+          "location_id": "teaching-building",
+          "name": "教学楼",
+          "is_open": true,
+          "position": {
+            "x": 100,
+            "y": 100
+          }
+        }
+      ],
+      "agents": [
+        {
+          "agent_id": "agent-53dc9734c91c46d881c2434bd572f10f",
+          "name": "孙可",
+          "location_id": "library",
+          "location_name": "图书馆",
+          "position": {
+            "x": 350,
+            "y": 100
+          },
+          "current_goal": null,
+          "action": null,
+          "plan_version": 2,
+          "last_decision": {
+            "source": "rule",
+            "action": "WAIT",
+            "target": null,
+            "summary": "当前没有未完成的日程",
+            "memory_refs": []
+          },
+          "decision_status": {
+            "status": "idle",
+            "source": "rule",
+            "summary": "当前没有未完成的日程",
+            "error_code": null
+          }
+        },
+        {
+          "agent_id": "agent-56baa67916914d2886806b5e0793d017",
+          "name": "王悦",
+          "location_id": "dormitory",
+          "location_name": "宿舍",
+          "position": {
+            "x": 256.375,
+            "y": 300
+          },
+          "current_goal": "cafeteria",
+          "action": {
+            "action_id": "action-df9b44f183a841c5afe17922cf533dd6",
+            "type": "MOVE",
+            "from_location_id": "dormitory",
+            "to_location_id": "cafeteria",
+            "segments": [
+              {
+                "route_id": "cafeteria-dorm",
+                "path": [
+                  {
+                    "x": 100,
+                    "y": 300
+                  },
+                  {
+                    "x": 350,
+                    "y": 300
+                  }
+                ],
+                "duration_ms": 8000
+              }
+            ],
+            "started_at_ms": 230,
+            "ends_at_ms": 8230
+          },
+          "plan_version": 1,
+          "last_decision": {
+            "source": "rule",
+            "action": "MOVE",
+            "target": "cafeteria",
+            "summary": "日程已到，前往食堂",
+            "memory_refs": []
+          },
+          "decision_status": {
+            "status": "idle",
+            "source": "rule",
+            "summary": "日程已到，前往食堂",
+            "error_code": null
+          }
+        },
+        {
+          "agent_id": "agent-74d9d3a88b4a4606853914283a221efd",
+          "name": "李沐",
+          "location_id": "cafeteria",
+          "location_name": "食堂",
+          "position": {
+            "x": 350,
+            "y": 300
+          },
+          "current_goal": "library",
+          "action": null,
+          "plan_version": 2,
+          "last_decision": {
+            "source": "rule",
+            "action": "WAIT",
+            "target": null,
+            "summary": "等待日程开始",
+            "memory_refs": []
+          },
+          "decision_status": {
+            "status": "idle",
+            "source": "rule",
+            "summary": "等待日程开始",
+            "error_code": null
+          }
+        },
+        {
+          "agent_id": "agent-8dbba783e1ab46a6b8b3d5b0e130cac2",
+          "name": "赵航",
+          "location_id": "teaching-building",
+          "location_name": "教学楼",
+          "position": {
+            "x": 100,
+            "y": 100
+          },
+          "current_goal": "library",
+          "action": null,
+          "plan_version": 2,
+          "last_decision": {
+            "source": "rule",
+            "action": "WAIT",
+            "target": null,
+            "summary": "等待日程开始",
+            "memory_refs": []
+          },
+          "decision_status": {
+            "status": "idle",
+            "source": "rule",
+            "summary": "等待日程开始",
+            "error_code": null
+          }
+        },
+        {
+          "agent_id": "agent-935fbad026d44571ae540f705a173faa",
+          "name": "许安",
+          "location_id": "activity-room",
+          "location_name": "活动室",
+          "position": {
+            "x": 600,
+            "y": 100
+          },
+          "current_goal": "dormitory",
+          "action": null,
+          "plan_version": 2,
+          "last_decision": {
+            "source": "rule",
+            "action": "WAIT",
+            "target": null,
+            "summary": "等待日程开始",
+            "memory_refs": []
+          },
+          "decision_status": {
+            "status": "idle",
+            "source": "rule",
+            "summary": "等待日程开始",
+            "error_code": null
+          }
+        },
+        {
+          "agent_id": "agent-ccbe2041c3eb4a82931e6935153349b7",
+          "name": "陈宇",
+          "location_id": "teaching-building",
+          "location_name": "教学楼",
+          "position": {
+            "x": 100,
+            "y": 100
+          },
+          "current_goal": "activity-room",
+          "action": {
+            "action_id": "action-bb3315f51ecf44e190820f7562762753",
+            "type": "MOVE",
+            "from_location_id": "teaching-building",
+            "to_location_id": "activity-room",
+            "segments": [
+              {
+                "route_id": "teaching-activity",
+                "path": [
+                  {
+                    "x": 100,
+                    "y": 100
+                  },
+                  {
+                    "x": 350,
+                    "y": 60
+                  },
+                  {
+                    "x": 600,
+                    "y": 100
+                  }
+                ],
+                "duration_ms": 10000
+              }
+            ],
+            "started_at_ms": 5234,
+            "ends_at_ms": 15234
+          },
+          "plan_version": 3,
+          "last_decision": {
+            "source": "rule",
+            "action": "MOVE",
+            "target": "activity-room",
+            "summary": "日程已到，前往活动室",
+            "memory_refs": []
+          },
+          "decision_status": {
+            "status": "idle",
+            "source": "rule",
+            "summary": "日程已到，前往活动室",
+            "error_code": null
+          }
+        },
+        {
+          "agent_id": "agent-d41100079733462980d3791991723d6a",
+          "name": "林夏",
+          "location_id": "library",
+          "location_name": "图书馆",
+          "position": {
+            "x": 350,
+            "y": 100
+          },
+          "current_goal": "activity-room",
+          "action": null,
+          "plan_version": 2,
+          "last_decision": {
+            "source": "rule",
+            "action": "WAIT",
+            "target": null,
+            "summary": "等待日程开始",
+            "memory_refs": []
+          },
+          "decision_status": {
+            "status": "idle",
+            "source": "rule",
+            "summary": "等待日程开始",
+            "error_code": null
+          }
+        },
+        {
+          "agent_id": "agent-f4ca1165d7764b23a4ca46bc2631e21f",
+          "name": "周宁",
+          "location_id": "activity-room",
+          "location_name": "活动室",
+          "position": {
+            "x": 600,
+            "y": 100
+          },
+          "current_goal": null,
+          "action": null,
+          "plan_version": 2,
+          "last_decision": {
+            "source": "rule",
+            "action": "WAIT",
+            "target": null,
+            "summary": "当前没有未完成的日程",
+            "memory_refs": []
+          },
+          "decision_status": {
+            "status": "idle",
+            "source": "rule",
+            "summary": "当前没有未完成的日程",
+            "error_code": null
+          }
+        }
+      ],
+      "run_epoch": 0,
+      "sim_speed": 1,
+      "sampled_at": "2026-11-19T09:29:06.855047Z",
+      "recovery_reason": null,
+      "routes": [
+        {
+          "route_id": "dorm-teaching",
+          "from_location_id": "dormitory",
+          "to_location_id": "teaching-building",
+          "path": [
+            {
+              "x": 100,
+              "y": 300
+            },
+            {
+              "x": 100,
+              "y": 100
+            }
+          ],
+          "duration_ms": 8000,
+          "bidirectional": true
+        },
+        {
+          "route_id": "teaching-library",
+          "from_location_id": "teaching-building",
+          "to_location_id": "library",
+          "path": [
+            {
+              "x": 100,
+              "y": 100
+            },
+            {
+              "x": 350,
+              "y": 100
+            }
+          ],
+          "duration_ms": 8000,
+          "bidirectional": true
+        },
+        {
+          "route_id": "library-cafeteria",
+          "from_location_id": "library",
+          "to_location_id": "cafeteria",
+          "path": [
+            {
+              "x": 350,
+              "y": 100
+            },
+            {
+              "x": 350,
+              "y": 300
+            }
+          ],
+          "duration_ms": 8000,
+          "bidirectional": true
+        },
+        {
+          "route_id": "cafeteria-dorm",
+          "from_location_id": "cafeteria",
+          "to_location_id": "dormitory",
+          "path": [
+            {
+              "x": 350,
+              "y": 300
+            },
+            {
+              "x": 100,
+              "y": 300
+            }
+          ],
+          "duration_ms": 8000,
+          "bidirectional": true
+        },
+        {
+          "route_id": "teaching-activity",
+          "from_location_id": "teaching-building",
+          "to_location_id": "activity-room",
+          "path": [
+            {
+              "x": 100,
+              "y": 100
+            },
+            {
+              "x": 350,
+              "y": 60
+            },
+            {
+              "x": 600,
+              "y": 100
+            }
+          ],
+          "duration_ms": 10000,
+          "bidirectional": true
+        },
+        {
+          "route_id": "activity-cafeteria",
+          "from_location_id": "activity-room",
+          "to_location_id": "cafeteria",
+          "path": [
+            {
+              "x": 600,
+              "y": 100
+            },
+            {
+              "x": 350,
+              "y": 300
+            }
+          ],
+          "duration_ms": 12000,
+          "bidirectional": true
+        }
+      ],
+      "activities": [
+        {
+          "activity_id": "reading-club",
+          "name": "社团读书会",
+          "location_id": "activity-room",
+          "starts_at_ms": 60000,
+          "ends_at_ms": 120000
+        }
+      ],
+      "rule_status": {
+        "mode": "rule",
+        "status": "ok",
+        "failed_jobs": 0,
+        "message": null
+      }
+    },
+    "paused": {
+      "run_id": "f9c2dcc1-7be1-4a49-80a1-3f31a2f89d64",
+      "experiment_id": "ea038d00-4eca-4cf3-830d-e2236bb131bb",
+      "name": "W2 陈宇日程验收 09:28:24",
+      "status": "PAUSED",
+      "sim_time_ms": 6738,
+      "last_seq": 23,
+      "locations": [
+        {
+          "location_id": "activity-room",
+          "name": "活动室",
+          "is_open": true,
+          "position": {
+            "x": 600,
+            "y": 100
+          }
+        },
+        {
+          "location_id": "cafeteria",
+          "name": "食堂",
+          "is_open": true,
+          "position": {
+            "x": 350,
+            "y": 300
+          }
+        },
+        {
+          "location_id": "dormitory",
+          "name": "宿舍",
+          "is_open": true,
+          "position": {
+            "x": 100,
+            "y": 300
+          }
+        },
+        {
+          "location_id": "library",
+          "name": "图书馆",
+          "is_open": true,
+          "position": {
+            "x": 350,
+            "y": 100
+          }
+        },
+        {
+          "location_id": "teaching-building",
+          "name": "教学楼",
+          "is_open": true,
+          "position": {
+            "x": 100,
+            "y": 100
+          }
+        }
+      ],
+      "agents": [
+        {
+          "agent_id": "agent-53dc9734c91c46d881c2434bd572f10f",
+          "name": "孙可",
+          "location_id": "library",
+          "location_name": "图书馆",
+          "position": {
+            "x": 350,
+            "y": 100
+          },
+          "current_goal": null,
+          "action": null,
+          "plan_version": 2,
+          "last_decision": {
+            "source": "rule",
+            "action": "WAIT",
+            "target": null,
+            "summary": "当前没有未完成的日程",
+            "memory_refs": []
+          },
+          "decision_status": {
+            "status": "idle",
+            "source": "rule",
+            "summary": "当前没有未完成的日程",
+            "error_code": null
+          }
+        },
+        {
+          "agent_id": "agent-56baa67916914d2886806b5e0793d017",
+          "name": "王悦",
+          "location_id": "dormitory",
+          "location_name": "宿舍",
+          "position": {
+            "x": 303.375,
+            "y": 300
+          },
+          "current_goal": "cafeteria",
+          "action": {
+            "action_id": "action-df9b44f183a841c5afe17922cf533dd6",
+            "type": "MOVE",
+            "from_location_id": "dormitory",
+            "to_location_id": "cafeteria",
+            "segments": [
+              {
+                "route_id": "cafeteria-dorm",
+                "path": [
+                  {
+                    "x": 100,
+                    "y": 300
+                  },
+                  {
+                    "x": 350,
+                    "y": 300
+                  }
+                ],
+                "duration_ms": 8000
+              }
+            ],
+            "started_at_ms": 230,
+            "ends_at_ms": 8230
+          },
+          "plan_version": 1,
+          "last_decision": {
+            "source": "rule",
+            "action": "MOVE",
+            "target": "cafeteria",
+            "summary": "日程已到，前往食堂",
+            "memory_refs": []
+          },
+          "decision_status": {
+            "status": "idle",
+            "source": "rule",
+            "summary": "日程已到，前往食堂",
+            "error_code": null
+          }
+        },
+        {
+          "agent_id": "agent-74d9d3a88b4a4606853914283a221efd",
+          "name": "李沐",
+          "location_id": "cafeteria",
+          "location_name": "食堂",
+          "position": {
+            "x": 350,
+            "y": 300
+          },
+          "current_goal": "library",
+          "action": null,
+          "plan_version": 2,
+          "last_decision": {
+            "source": "rule",
+            "action": "WAIT",
+            "target": null,
+            "summary": "等待日程开始",
+            "memory_refs": []
+          },
+          "decision_status": {
+            "status": "idle",
+            "source": "rule",
+            "summary": "等待日程开始",
+            "error_code": null
+          }
+        },
+        {
+          "agent_id": "agent-8dbba783e1ab46a6b8b3d5b0e130cac2",
+          "name": "赵航",
+          "location_id": "teaching-building",
+          "location_name": "教学楼",
+          "position": {
+            "x": 100,
+            "y": 100
+          },
+          "current_goal": "library",
+          "action": null,
+          "plan_version": 2,
+          "last_decision": {
+            "source": "rule",
+            "action": "WAIT",
+            "target": null,
+            "summary": "等待日程开始",
+            "memory_refs": []
+          },
+          "decision_status": {
+            "status": "idle",
+            "source": "rule",
+            "summary": "等待日程开始",
+            "error_code": null
+          }
+        },
+        {
+          "agent_id": "agent-935fbad026d44571ae540f705a173faa",
+          "name": "许安",
+          "location_id": "activity-room",
+          "location_name": "活动室",
+          "position": {
+            "x": 600,
+            "y": 100
+          },
+          "current_goal": "dormitory",
+          "action": null,
+          "plan_version": 2,
+          "last_decision": {
+            "source": "rule",
+            "action": "WAIT",
+            "target": null,
+            "summary": "等待日程开始",
+            "memory_refs": []
+          },
+          "decision_status": {
+            "status": "idle",
+            "source": "rule",
+            "summary": "等待日程开始",
+            "error_code": null
+          }
+        },
+        {
+          "agent_id": "agent-ccbe2041c3eb4a82931e6935153349b7",
+          "name": "陈宇",
+          "location_id": "teaching-building",
+          "location_name": "教学楼",
+          "position": {
+            "x": 175.2,
+            "y": 87.968
+          },
+          "current_goal": "activity-room",
+          "action": {
+            "action_id": "action-bb3315f51ecf44e190820f7562762753",
+            "type": "MOVE",
+            "from_location_id": "teaching-building",
+            "to_location_id": "activity-room",
+            "segments": [
+              {
+                "route_id": "teaching-activity",
+                "path": [
+                  {
+                    "x": 100,
+                    "y": 100
+                  },
+                  {
+                    "x": 350,
+                    "y": 60
+                  },
+                  {
+                    "x": 600,
+                    "y": 100
+                  }
+                ],
+                "duration_ms": 10000
+              }
+            ],
+            "started_at_ms": 5234,
+            "ends_at_ms": 15234
+          },
+          "plan_version": 3,
+          "last_decision": {
+            "source": "rule",
+            "action": "MOVE",
+            "target": "activity-room",
+            "summary": "日程已到，前往活动室",
+            "memory_refs": []
+          },
+          "decision_status": {
+            "status": "idle",
+            "source": "rule",
+            "summary": "日程已到，前往活动室",
+            "error_code": null
+          }
+        },
+        {
+          "agent_id": "agent-d41100079733462980d3791991723d6a",
+          "name": "林夏",
+          "location_id": "library",
+          "location_name": "图书馆",
+          "position": {
+            "x": 350,
+            "y": 100
+          },
+          "current_goal": "activity-room",
+          "action": null,
+          "plan_version": 2,
+          "last_decision": {
+            "source": "rule",
+            "action": "WAIT",
+            "target": null,
+            "summary": "等待日程开始",
+            "memory_refs": []
+          },
+          "decision_status": {
+            "status": "idle",
+            "source": "rule",
+            "summary": "等待日程开始",
+            "error_code": null
+          }
+        },
+        {
+          "agent_id": "agent-f4ca1165d7764b23a4ca46bc2631e21f",
+          "name": "周宁",
+          "location_id": "activity-room",
+          "location_name": "活动室",
+          "position": {
+            "x": 600,
+            "y": 100
+          },
+          "current_goal": null,
+          "action": null,
+          "plan_version": 2,
+          "last_decision": {
+            "source": "rule",
+            "action": "WAIT",
+            "target": null,
+            "summary": "当前没有未完成的日程",
+            "memory_refs": []
+          },
+          "decision_status": {
+            "status": "idle",
+            "source": "rule",
+            "summary": "当前没有未完成的日程",
+            "error_code": null
+          }
+        }
+      ],
+      "run_epoch": 0,
+      "sim_speed": 1,
+      "sampled_at": "2026-11-19T09:29:08.573929Z",
+      "recovery_reason": null,
+      "routes": [
+        {
+          "route_id": "dorm-teaching",
+          "from_location_id": "dormitory",
+          "to_location_id": "teaching-building",
+          "path": [
+            {
+              "x": 100,
+              "y": 300
+            },
+            {
+              "x": 100,
+              "y": 100
+            }
+          ],
+          "duration_ms": 8000,
+          "bidirectional": true
+        },
+        {
+          "route_id": "teaching-library",
+          "from_location_id": "teaching-building",
+          "to_location_id": "library",
+          "path": [
+            {
+              "x": 100,
+              "y": 100
+            },
+            {
+              "x": 350,
+              "y": 100
+            }
+          ],
+          "duration_ms": 8000,
+          "bidirectional": true
+        },
+        {
+          "route_id": "library-cafeteria",
+          "from_location_id": "library",
+          "to_location_id": "cafeteria",
+          "path": [
+            {
+              "x": 350,
+              "y": 100
+            },
+            {
+              "x": 350,
+              "y": 300
+            }
+          ],
+          "duration_ms": 8000,
+          "bidirectional": true
+        },
+        {
+          "route_id": "cafeteria-dorm",
+          "from_location_id": "cafeteria",
+          "to_location_id": "dormitory",
+          "path": [
+            {
+              "x": 350,
+              "y": 300
+            },
+            {
+              "x": 100,
+              "y": 300
+            }
+          ],
+          "duration_ms": 8000,
+          "bidirectional": true
+        },
+        {
+          "route_id": "teaching-activity",
+          "from_location_id": "teaching-building",
+          "to_location_id": "activity-room",
+          "path": [
+            {
+              "x": 100,
+              "y": 100
+            },
+            {
+              "x": 350,
+              "y": 60
+            },
+            {
+              "x": 600,
+              "y": 100
+            }
+          ],
+          "duration_ms": 10000,
+          "bidirectional": true
+        },
+        {
+          "route_id": "activity-cafeteria",
+          "from_location_id": "activity-room",
+          "to_location_id": "cafeteria",
+          "path": [
+            {
+              "x": 600,
+              "y": 100
+            },
+            {
+              "x": 350,
+              "y": 300
+            }
+          ],
+          "duration_ms": 12000,
+          "bidirectional": true
+        }
+      ],
+      "activities": [
+        {
+          "activity_id": "reading-club",
+          "name": "社团读书会",
+          "location_id": "activity-room",
+          "starts_at_ms": 60000,
+          "ends_at_ms": 120000
+        }
+      ],
+      "rule_status": {
+        "mode": "rule",
+        "status": "ok",
+        "failed_jobs": 0,
+        "message": null
+      }
+    },
+    "resumed": {
+      "run_id": "f9c2dcc1-7be1-4a49-80a1-3f31a2f89d64",
+      "experiment_id": "ea038d00-4eca-4cf3-830d-e2236bb131bb",
+      "name": "W2 陈宇日程验收 09:28:24",
+      "status": "RUNNING",
+      "sim_time_ms": 6970,
+      "last_seq": 24,
+      "locations": [
+        {
+          "location_id": "activity-room",
+          "name": "活动室",
+          "is_open": true,
+          "position": {
+            "x": 600,
+            "y": 100
+          }
+        },
+        {
+          "location_id": "cafeteria",
+          "name": "食堂",
+          "is_open": true,
+          "position": {
+            "x": 350,
+            "y": 300
+          }
+        },
+        {
+          "location_id": "dormitory",
+          "name": "宿舍",
+          "is_open": true,
+          "position": {
+            "x": 100,
+            "y": 300
+          }
+        },
+        {
+          "location_id": "library",
+          "name": "图书馆",
+          "is_open": true,
+          "position": {
+            "x": 350,
+            "y": 100
+          }
+        },
+        {
+          "location_id": "teaching-building",
+          "name": "教学楼",
+          "is_open": true,
+          "position": {
+            "x": 100,
+            "y": 100
+          }
+        }
+      ],
+      "agents": [
+        {
+          "agent_id": "agent-53dc9734c91c46d881c2434bd572f10f",
+          "name": "孙可",
+          "location_id": "library",
+          "location_name": "图书馆",
+          "position": {
+            "x": 350,
+            "y": 100
+          },
+          "current_goal": null,
+          "action": null,
+          "plan_version": 2,
+          "last_decision": {
+            "source": "rule",
+            "action": "WAIT",
+            "target": null,
+            "summary": "当前没有未完成的日程",
+            "memory_refs": []
+          },
+          "decision_status": {
+            "status": "pending",
+            "source": "rule",
+            "summary": null,
+            "error_code": null
+          }
+        },
+        {
+          "agent_id": "agent-56baa67916914d2886806b5e0793d017",
+          "name": "王悦",
+          "location_id": "dormitory",
+          "location_name": "宿舍",
+          "position": {
+            "x": 310.625,
+            "y": 300
+          },
+          "current_goal": "cafeteria",
+          "action": {
+            "action_id": "action-df9b44f183a841c5afe17922cf533dd6",
+            "type": "MOVE",
+            "from_location_id": "dormitory",
+            "to_location_id": "cafeteria",
+            "segments": [
+              {
+                "route_id": "cafeteria-dorm",
+                "path": [
+                  {
+                    "x": 100,
+                    "y": 300
+                  },
+                  {
+                    "x": 350,
+                    "y": 300
+                  }
+                ],
+                "duration_ms": 8000
+              }
+            ],
+            "started_at_ms": 230,
+            "ends_at_ms": 8230
+          },
+          "plan_version": 1,
+          "last_decision": {
+            "source": "rule",
+            "action": "MOVE",
+            "target": "cafeteria",
+            "summary": "日程已到，前往食堂",
+            "memory_refs": []
+          },
+          "decision_status": {
+            "status": "idle",
+            "source": "rule",
+            "summary": "日程已到，前往食堂",
+            "error_code": null
+          }
+        },
+        {
+          "agent_id": "agent-74d9d3a88b4a4606853914283a221efd",
+          "name": "李沐",
+          "location_id": "cafeteria",
+          "location_name": "食堂",
+          "position": {
+            "x": 350,
+            "y": 300
+          },
+          "current_goal": "library",
+          "action": null,
+          "plan_version": 2,
+          "last_decision": {
+            "source": "rule",
+            "action": "WAIT",
+            "target": null,
+            "summary": "等待日程开始",
+            "memory_refs": []
+          },
+          "decision_status": {
+            "status": "pending",
+            "source": "rule",
+            "summary": null,
+            "error_code": null
+          }
+        },
+        {
+          "agent_id": "agent-8dbba783e1ab46a6b8b3d5b0e130cac2",
+          "name": "赵航",
+          "location_id": "teaching-building",
+          "location_name": "教学楼",
+          "position": {
+            "x": 100,
+            "y": 100
+          },
+          "current_goal": "library",
+          "action": null,
+          "plan_version": 2,
+          "last_decision": {
+            "source": "rule",
+            "action": "WAIT",
+            "target": null,
+            "summary": "等待日程开始",
+            "memory_refs": []
+          },
+          "decision_status": {
+            "status": "pending",
+            "source": "rule",
+            "summary": null,
+            "error_code": null
+          }
+        },
+        {
+          "agent_id": "agent-935fbad026d44571ae540f705a173faa",
+          "name": "许安",
+          "location_id": "activity-room",
+          "location_name": "活动室",
+          "position": {
+            "x": 600,
+            "y": 100
+          },
+          "current_goal": "dormitory",
+          "action": null,
+          "plan_version": 2,
+          "last_decision": {
+            "source": "rule",
+            "action": "WAIT",
+            "target": null,
+            "summary": "等待日程开始",
+            "memory_refs": []
+          },
+          "decision_status": {
+            "status": "pending",
+            "source": "rule",
+            "summary": null,
+            "error_code": null
+          }
+        },
+        {
+          "agent_id": "agent-ccbe2041c3eb4a82931e6935153349b7",
+          "name": "陈宇",
+          "location_id": "teaching-building",
+          "location_name": "教学楼",
+          "position": {
+            "x": 186.8,
+            "y": 86.112
+          },
+          "current_goal": "activity-room",
+          "action": {
+            "action_id": "action-bb3315f51ecf44e190820f7562762753",
+            "type": "MOVE",
+            "from_location_id": "teaching-building",
+            "to_location_id": "activity-room",
+            "segments": [
+              {
+                "route_id": "teaching-activity",
+                "path": [
+                  {
+                    "x": 100,
+                    "y": 100
+                  },
+                  {
+                    "x": 350,
+                    "y": 60
+                  },
+                  {
+                    "x": 600,
+                    "y": 100
+                  }
+                ],
+                "duration_ms": 10000
+              }
+            ],
+            "started_at_ms": 5234,
+            "ends_at_ms": 15234
+          },
+          "plan_version": 3,
+          "last_decision": {
+            "source": "rule",
+            "action": "MOVE",
+            "target": "activity-room",
+            "summary": "日程已到，前往活动室",
+            "memory_refs": []
+          },
+          "decision_status": {
+            "status": "idle",
+            "source": "rule",
+            "summary": "日程已到，前往活动室",
+            "error_code": null
+          }
+        },
+        {
+          "agent_id": "agent-d41100079733462980d3791991723d6a",
+          "name": "林夏",
+          "location_id": "library",
+          "location_name": "图书馆",
+          "position": {
+            "x": 350,
+            "y": 100
+          },
+          "current_goal": "activity-room",
+          "action": null,
+          "plan_version": 2,
+          "last_decision": {
+            "source": "rule",
+            "action": "WAIT",
+            "target": null,
+            "summary": "等待日程开始",
+            "memory_refs": []
+          },
+          "decision_status": {
+            "status": "pending",
+            "source": "rule",
+            "summary": null,
+            "error_code": null
+          }
+        },
+        {
+          "agent_id": "agent-f4ca1165d7764b23a4ca46bc2631e21f",
+          "name": "周宁",
+          "location_id": "activity-room",
+          "location_name": "活动室",
+          "position": {
+            "x": 600,
+            "y": 100
+          },
+          "current_goal": null,
+          "action": null,
+          "plan_version": 2,
+          "last_decision": {
+            "source": "rule",
+            "action": "WAIT",
+            "target": null,
+            "summary": "当前没有未完成的日程",
+            "memory_refs": []
+          },
+          "decision_status": {
+            "status": "pending",
+            "source": "rule",
+            "summary": null,
+            "error_code": null
+          }
+        }
+      ],
+      "run_epoch": 0,
+      "sim_speed": 1,
+      "sampled_at": "2026-11-19T09:29:11.162371Z",
+      "recovery_reason": null,
+      "routes": [
+        {
+          "route_id": "dorm-teaching",
+          "from_location_id": "dormitory",
+          "to_location_id": "teaching-building",
+          "path": [
+            {
+              "x": 100,
+              "y": 300
+            },
+            {
+              "x": 100,
+              "y": 100
+            }
+          ],
+          "duration_ms": 8000,
+          "bidirectional": true
+        },
+        {
+          "route_id": "teaching-library",
+          "from_location_id": "teaching-building",
+          "to_location_id": "library",
+          "path": [
+            {
+              "x": 100,
+              "y": 100
+            },
+            {
+              "x": 350,
+              "y": 100
+            }
+          ],
+          "duration_ms": 8000,
+          "bidirectional": true
+        },
+        {
+          "route_id": "library-cafeteria",
+          "from_location_id": "library",
+          "to_location_id": "cafeteria",
+          "path": [
+            {
+              "x": 350,
+              "y": 100
+            },
+            {
+              "x": 350,
+              "y": 300
+            }
+          ],
+          "duration_ms": 8000,
+          "bidirectional": true
+        },
+        {
+          "route_id": "cafeteria-dorm",
+          "from_location_id": "cafeteria",
+          "to_location_id": "dormitory",
+          "path": [
+            {
+              "x": 350,
+              "y": 300
+            },
+            {
+              "x": 100,
+              "y": 300
+            }
+          ],
+          "duration_ms": 8000,
+          "bidirectional": true
+        },
+        {
+          "route_id": "teaching-activity",
+          "from_location_id": "teaching-building",
+          "to_location_id": "activity-room",
+          "path": [
+            {
+              "x": 100,
+              "y": 100
+            },
+            {
+              "x": 350,
+              "y": 60
+            },
+            {
+              "x": 600,
+              "y": 100
+            }
+          ],
+          "duration_ms": 10000,
+          "bidirectional": true
+        },
+        {
+          "route_id": "activity-cafeteria",
+          "from_location_id": "activity-room",
+          "to_location_id": "cafeteria",
+          "path": [
+            {
+              "x": 600,
+              "y": 100
+            },
+            {
+              "x": 350,
+              "y": 300
+            }
+          ],
+          "duration_ms": 12000,
+          "bidirectional": true
+        }
+      ],
+      "activities": [
+        {
+          "activity_id": "reading-club",
+          "name": "社团读书会",
+          "location_id": "activity-room",
+          "starts_at_ms": 60000,
+          "ends_at_ms": 120000
+        }
+      ],
+      "rule_status": {
+        "mode": "rule",
+        "status": "ok",
+        "failed_jobs": 0,
+        "message": null
+      }
+    },
+    "arrived": {
+      "run_id": "f9c2dcc1-7be1-4a49-80a1-3f31a2f89d64",
+      "experiment_id": "ea038d00-4eca-4cf3-830d-e2236bb131bb",
+      "name": "W2 陈宇日程验收 09:28:24",
+      "status": "RUNNING",
+      "sim_time_ms": 15509,
+      "last_seq": 37,
+      "locations": [
+        {
+          "location_id": "activity-room",
+          "name": "活动室",
+          "is_open": true,
+          "position": {
+            "x": 600,
+            "y": 100
+          }
+        },
+        {
+          "location_id": "cafeteria",
+          "name": "食堂",
+          "is_open": true,
+          "position": {
+            "x": 350,
+            "y": 300
+          }
+        },
+        {
+          "location_id": "dormitory",
+          "name": "宿舍",
+          "is_open": true,
+          "position": {
+            "x": 100,
+            "y": 300
+          }
+        },
+        {
+          "location_id": "library",
+          "name": "图书馆",
+          "is_open": true,
+          "position": {
+            "x": 350,
+            "y": 100
+          }
+        },
+        {
+          "location_id": "teaching-building",
+          "name": "教学楼",
+          "is_open": true,
+          "position": {
+            "x": 100,
+            "y": 100
+          }
+        }
+      ],
+      "agents": [
+        {
+          "agent_id": "agent-53dc9734c91c46d881c2434bd572f10f",
+          "name": "孙可",
+          "location_id": "library",
+          "location_name": "图书馆",
+          "position": {
+            "x": 350,
+            "y": 100
+          },
+          "current_goal": null,
+          "action": null,
+          "plan_version": 3,
+          "last_decision": {
+            "source": "rule",
+            "action": "WAIT",
+            "target": null,
+            "summary": "当前没有未完成的日程",
+            "memory_refs": []
+          },
+          "decision_status": {
+            "status": "idle",
+            "source": "rule",
+            "summary": "当前没有未完成的日程",
+            "error_code": null
+          }
+        },
+        {
+          "agent_id": "agent-56baa67916914d2886806b5e0793d017",
+          "name": "王悦",
+          "location_id": "cafeteria",
+          "location_name": "食堂",
+          "position": {
+            "x": 350,
+            "y": 300
+          },
+          "current_goal": null,
+          "action": null,
+          "plan_version": 2,
+          "last_decision": {
+            "source": "rule",
+            "action": "WAIT",
+            "target": null,
+            "summary": "当前没有未完成的日程",
+            "memory_refs": []
+          },
+          "decision_status": {
+            "status": "idle",
+            "source": "rule",
+            "summary": "当前没有未完成的日程",
+            "error_code": null
+          }
+        },
+        {
+          "agent_id": "agent-74d9d3a88b4a4606853914283a221efd",
+          "name": "李沐",
+          "location_id": "cafeteria",
+          "location_name": "食堂",
+          "position": {
+            "x": 350,
+            "y": 168.125
+          },
+          "current_goal": "library",
+          "action": {
+            "action_id": "action-7bbebf899d634bd295cef94db7ae45a0",
+            "type": "MOVE",
+            "from_location_id": "cafeteria",
+            "to_location_id": "library",
+            "segments": [
+              {
+                "route_id": "library-cafeteria",
+                "path": [
+                  {
+                    "x": 350,
+                    "y": 300
+                  },
+                  {
+                    "x": 350,
+                    "y": 100
+                  }
+                ],
+                "duration_ms": 8000
+              }
+            ],
+            "started_at_ms": 10234,
+            "ends_at_ms": 18234
+          },
+          "plan_version": 4,
+          "last_decision": {
+            "source": "rule",
+            "action": "MOVE",
+            "target": "library",
+            "summary": "日程已到，前往图书馆",
+            "memory_refs": []
+          },
+          "decision_status": {
+            "status": "idle",
+            "source": "rule",
+            "summary": "日程已到，前往图书馆",
+            "error_code": null
+          }
+        },
+        {
+          "agent_id": "agent-8dbba783e1ab46a6b8b3d5b0e130cac2",
+          "name": "赵航",
+          "location_id": "teaching-building",
+          "location_name": "教学楼",
+          "position": {
+            "x": 100,
+            "y": 100
+          },
+          "current_goal": "library",
+          "action": null,
+          "plan_version": 3,
+          "last_decision": {
+            "source": "rule",
+            "action": "WAIT",
+            "target": null,
+            "summary": "等待日程开始",
+            "memory_refs": []
+          },
+          "decision_status": {
+            "status": "idle",
+            "source": "rule",
+            "summary": "等待日程开始",
+            "error_code": null
+          }
+        },
+        {
+          "agent_id": "agent-935fbad026d44571ae540f705a173faa",
+          "name": "许安",
+          "location_id": "activity-room",
+          "location_name": "活动室",
+          "position": {
+            "x": 587.35,
+            "y": 97.976
+          },
+          "current_goal": "dormitory",
+          "action": {
+            "action_id": "action-8aeb6a3649744ebc8ea5c13e357b5103",
+            "type": "MOVE",
+            "from_location_id": "activity-room",
+            "to_location_id": "dormitory",
+            "segments": [
+              {
+                "route_id": "teaching-activity",
+                "path": [
+                  {
+                    "x": 600,
+                    "y": 100
+                  },
+                  {
+                    "x": 350,
+                    "y": 60
+                  },
+                  {
+                    "x": 100,
+                    "y": 100
+                  }
+                ],
+                "duration_ms": 10000
+              },
+              {
+                "route_id": "dorm-teaching",
+                "path": [
+                  {
+                    "x": 100,
+                    "y": 100
+                  },
+                  {
+                    "x": 100,
+                    "y": 300
+                  }
+                ],
+                "duration_ms": 8000
+              }
+            ],
+            "started_at_ms": 15256,
+            "ends_at_ms": 33256
+          },
+          "plan_version": 4,
+          "last_decision": {
+            "source": "rule",
+            "action": "MOVE",
+            "target": "dormitory",
+            "summary": "日程已到，前往宿舍",
+            "memory_refs": []
+          },
+          "decision_status": {
+            "status": "idle",
+            "source": "rule",
+            "summary": "日程已到，前往宿舍",
+            "error_code": null
+          }
+        },
+        {
+          "agent_id": "agent-ccbe2041c3eb4a82931e6935153349b7",
+          "name": "陈宇",
+          "location_id": "activity-room",
+          "location_name": "活动室",
+          "position": {
+            "x": 600,
+            "y": 100
+          },
+          "current_goal": null,
+          "action": null,
+          "plan_version": 3,
+          "last_decision": {
+            "source": "rule",
+            "action": "MOVE",
+            "target": "activity-room",
+            "summary": "日程已到，前往活动室",
+            "memory_refs": []
+          },
+          "decision_status": {
+            "status": "idle",
+            "source": "rule",
+            "summary": "日程已到，前往活动室",
+            "error_code": null
+          }
+        },
+        {
+          "agent_id": "agent-d41100079733462980d3791991723d6a",
+          "name": "林夏",
+          "location_id": "library",
+          "location_name": "图书馆",
+          "position": {
+            "x": 350,
+            "y": 100
+          },
+          "current_goal": "activity-room",
+          "action": null,
+          "plan_version": 3,
+          "last_decision": {
+            "source": "rule",
+            "action": "WAIT",
+            "target": null,
+            "summary": "等待日程开始",
+            "memory_refs": []
+          },
+          "decision_status": {
+            "status": "idle",
+            "source": "rule",
+            "summary": "等待日程开始",
+            "error_code": null
+          }
+        },
+        {
+          "agent_id": "agent-f4ca1165d7764b23a4ca46bc2631e21f",
+          "name": "周宁",
+          "location_id": "activity-room",
+          "location_name": "活动室",
+          "position": {
+            "x": 600,
+            "y": 100
+          },
+          "current_goal": null,
+          "action": null,
+          "plan_version": 3,
+          "last_decision": {
+            "source": "rule",
+            "action": "WAIT",
+            "target": null,
+            "summary": "当前没有未完成的日程",
+            "memory_refs": []
+          },
+          "decision_status": {
+            "status": "idle",
+            "source": "rule",
+            "summary": "当前没有未完成的日程",
+            "error_code": null
+          }
+        }
+      ],
+      "run_epoch": 0,
+      "sim_speed": 1,
+      "sampled_at": "2026-11-19T09:29:19.672570Z",
+      "recovery_reason": null,
+      "routes": [
+        {
+          "route_id": "dorm-teaching",
+          "from_location_id": "dormitory",
+          "to_location_id": "teaching-building",
+          "path": [
+            {
+              "x": 100,
+              "y": 300
+            },
+            {
+              "x": 100,
+              "y": 100
+            }
+          ],
+          "duration_ms": 8000,
+          "bidirectional": true
+        },
+        {
+          "route_id": "teaching-library",
+          "from_location_id": "teaching-building",
+          "to_location_id": "library",
+          "path": [
+            {
+              "x": 100,
+              "y": 100
+            },
+            {
+              "x": 350,
+              "y": 100
+            }
+          ],
+          "duration_ms": 8000,
+          "bidirectional": true
+        },
+        {
+          "route_id": "library-cafeteria",
+          "from_location_id": "library",
+          "to_location_id": "cafeteria",
+          "path": [
+            {
+              "x": 350,
+              "y": 100
+            },
+            {
+              "x": 350,
+              "y": 300
+            }
+          ],
+          "duration_ms": 8000,
+          "bidirectional": true
+        },
+        {
+          "route_id": "cafeteria-dorm",
+          "from_location_id": "cafeteria",
+          "to_location_id": "dormitory",
+          "path": [
+            {
+              "x": 350,
+              "y": 300
+            },
+            {
+              "x": 100,
+              "y": 300
+            }
+          ],
+          "duration_ms": 8000,
+          "bidirectional": true
+        },
+        {
+          "route_id": "teaching-activity",
+          "from_location_id": "teaching-building",
+          "to_location_id": "activity-room",
+          "path": [
+            {
+              "x": 100,
+              "y": 100
+            },
+            {
+              "x": 350,
+              "y": 60
+            },
+            {
+              "x": 600,
+              "y": 100
+            }
+          ],
+          "duration_ms": 10000,
+          "bidirectional": true
+        },
+        {
+          "route_id": "activity-cafeteria",
+          "from_location_id": "activity-room",
+          "to_location_id": "cafeteria",
+          "path": [
+            {
+              "x": 600,
+              "y": 100
+            },
+            {
+              "x": 350,
+              "y": 300
+            }
+          ],
+          "duration_ms": 12000,
+          "bidirectional": true
+        }
+      ],
+      "activities": [
+        {
+          "activity_id": "reading-club",
+          "name": "社团读书会",
+          "location_id": "activity-room",
+          "starts_at_ms": 60000,
+          "ends_at_ms": 120000
+        }
+      ],
+      "rule_status": {
+        "mode": "rule",
+        "status": "ok",
+        "failed_jobs": 0,
+        "message": null
+      }
+    }
+  },
+  "events": [
+    {
+      "run_id": "f9c2dcc1-7be1-4a49-80a1-3f31a2f89d64",
+      "type": "ConfigValidated",
+      "schema_version": 1,
+      "sim_time_ms": 0,
+      "occurred_at": "2026-11-19T09:28:57.796443Z",
+      "correlation_id": "a7b77b22-8336-4434-8d68-17056b4e6575",
+      "causation_id": "cmd-4b2c9427ad69449b9cbeebf153023ac0",
+      "payload": {
+        "status": "READY"
+      },
+      "event_id": "evt-cdd7d142-2e4c-4b15-83d5-3e12d95c429a",
+      "seq": 1
+    },
+    {
+      "run_id": "f9c2dcc1-7be1-4a49-80a1-3f31a2f89d64",
+      "type": "RunStarted",
+      "schema_version": 1,
+      "sim_time_ms": 0,
+      "occurred_at": "2026-11-19T09:28:58.045833Z",
+      "correlation_id": "a1a3e0d8-e33b-4713-b78a-c9781b7c3546",
+      "causation_id": "cmd-a21fa50fb8ad43f18d7605f3b420d3bf",
+      "payload": {
+        "reason": "user_start",
+        "status": "RUNNING",
+        "run_epoch": 0
+      },
+      "event_id": "evt-88e68a1c-83b5-4979-b948-737fa830f4ca",
+      "seq": 2
+    },
+    {
+      "run_id": "f9c2dcc1-7be1-4a49-80a1-3f31a2f89d64",
+      "type": "DecisionRecorded",
+      "schema_version": 1,
+      "sim_time_ms": 230,
+      "occurred_at": "2026-11-19T09:28:58.547037Z",
+      "correlation_id": "a1a3e0d8-e33b-4713-b78a-c9781b7c3546",
+      "causation_id": "cmd-2d45f729a0384af2a74a451ac9c36f93",
+      "payload": {
+        "action": "WAIT",
+        "source": "rule",
+        "target": null,
+        "summary": "当前没有未完成的日程",
+        "agent_id": "agent-f4ca1165d7764b23a4ca46bc2631e21f",
+        "memory_refs": [],
+        "schedule_id": null,
+        "next_evaluation_at_sim_time_ms": null
+      },
+      "event_id": "evt-abb1ea18-2f18-4e37-a255-f674d2c36d70",
+      "seq": 3
+    },
+    {
+      "run_id": "f9c2dcc1-7be1-4a49-80a1-3f31a2f89d64",
+      "type": "DecisionRecorded",
+      "schema_version": 1,
+      "sim_time_ms": 230,
+      "occurred_at": "2026-11-19T09:28:58.562320Z",
+      "correlation_id": "a1a3e0d8-e33b-4713-b78a-c9781b7c3546",
+      "causation_id": "cmd-4d9bf5ecd2bc4aef846347ab7369df6e",
+      "payload": {
+        "action": "WAIT",
+        "source": "rule",
+        "target": null,
+        "summary": "当前没有未完成的日程",
+        "agent_id": "agent-53dc9734c91c46d881c2434bd572f10f",
+        "memory_refs": [],
+        "schedule_id": null,
+        "next_evaluation_at_sim_time_ms": null
+      },
+      "event_id": "evt-ce7e2465-f41b-40d3-8433-b7962f82c6ee",
+      "seq": 4
+    },
+    {
+      "run_id": "f9c2dcc1-7be1-4a49-80a1-3f31a2f89d64",
+      "type": "DecisionRecorded",
+      "schema_version": 1,
+      "sim_time_ms": 230,
+      "occurred_at": "2026-11-19T09:28:58.577932Z",
+      "correlation_id": "a1a3e0d8-e33b-4713-b78a-c9781b7c3546",
+      "causation_id": "cmd-bf750308ab6943918eb6a373a6c72cda",
+      "payload": {
+        "action": "WAIT",
+        "source": "rule",
+        "target": null,
+        "summary": "等待日程开始",
+        "agent_id": "agent-74d9d3a88b4a4606853914283a221efd",
+        "memory_refs": [],
+        "schedule_id": "agent-74d9d3a88b4a4606853914283a221efd-schedule-1",
+        "next_evaluation_at_sim_time_ms": 10000
+      },
+      "event_id": "evt-61c6ec88-395b-4515-a043-a994caf25cf3",
+      "seq": 5
+    },
+    {
+      "run_id": "f9c2dcc1-7be1-4a49-80a1-3f31a2f89d64",
+      "type": "DecisionRecorded",
+      "schema_version": 1,
+      "sim_time_ms": 230,
+      "occurred_at": "2026-11-19T09:28:58.595600Z",
+      "correlation_id": "a1a3e0d8-e33b-4713-b78a-c9781b7c3546",
+      "causation_id": "cmd-acce9dfaa7d04d6d887401ee5c999583",
+      "payload": {
+        "action": "WAIT",
+        "source": "rule",
+        "target": null,
+        "summary": "等待日程开始",
+        "agent_id": "agent-ccbe2041c3eb4a82931e6935153349b7",
+        "memory_refs": [],
+        "schedule_id": "agent-ccbe2041c3eb4a82931e6935153349b7-schedule-1",
+        "next_evaluation_at_sim_time_ms": 5000
+      },
+      "event_id": "evt-857b70a2-4466-4947-8fe7-0eac2ca72991",
+      "seq": 6
+    },
+    {
+      "run_id": "f9c2dcc1-7be1-4a49-80a1-3f31a2f89d64",
+      "type": "DecisionRecorded",
+      "schema_version": 1,
+      "sim_time_ms": 230,
+      "occurred_at": "2026-11-19T09:28:58.616092Z",
+      "correlation_id": "a1a3e0d8-e33b-4713-b78a-c9781b7c3546",
+      "causation_id": "cmd-e20ce426379c431cbbe782e11dfd4693",
+      "payload": {
+        "action": "WAIT",
+        "source": "rule",
+        "target": null,
+        "summary": "等待日程开始",
+        "agent_id": "agent-d41100079733462980d3791991723d6a",
+        "memory_refs": [],
+        "schedule_id": "agent-d41100079733462980d3791991723d6a-schedule-1",
+        "next_evaluation_at_sim_time_ms": 60500
+      },
+      "event_id": "evt-dc4a7135-5300-4bf3-b6d6-3a833a7c1332",
+      "seq": 7
+    },
+    {
+      "run_id": "f9c2dcc1-7be1-4a49-80a1-3f31a2f89d64",
+      "type": "DecisionRecorded",
+      "schema_version": 1,
+      "sim_time_ms": 230,
+      "occurred_at": "2026-11-19T09:28:58.631949Z",
+      "correlation_id": "a1a3e0d8-e33b-4713-b78a-c9781b7c3546",
+      "causation_id": "cmd-32504faec07c4985a6f6a631131d82ae",
+      "payload": {
+        "action": "WAIT",
+        "source": "rule",
+        "target": null,
+        "summary": "等待日程开始",
+        "agent_id": "agent-935fbad026d44571ae540f705a173faa",
+        "memory_refs": [],
+        "schedule_id": "agent-935fbad026d44571ae540f705a173faa-schedule-1",
+        "next_evaluation_at_sim_time_ms": 15000
+      },
+      "event_id": "evt-dae14e77-7be3-4d3b-a8f5-c9151e23f82e",
+      "seq": 8
+    },
+    {
+      "run_id": "f9c2dcc1-7be1-4a49-80a1-3f31a2f89d64",
+      "type": "DecisionRecorded",
+      "schema_version": 1,
+      "sim_time_ms": 230,
+      "occurred_at": "2026-11-19T09:28:58.647737Z",
+      "correlation_id": "a1a3e0d8-e33b-4713-b78a-c9781b7c3546",
+      "causation_id": "cmd-f1d1c25deccc40edab6c071ec1886bb4",
+      "payload": {
+        "action": "MOVE",
+        "source": "rule",
+        "target": "cafeteria",
+        "summary": "日程已到，前往食堂",
+        "agent_id": "agent-56baa67916914d2886806b5e0793d017",
+        "memory_refs": [],
+        "schedule_id": "agent-56baa67916914d2886806b5e0793d017-schedule-1",
+        "next_evaluation_at_sim_time_ms": null
+      },
+      "event_id": "evt-9d70ce93-037d-4a33-9463-5e35f452fb27",
+      "seq": 9
+    },
+    {
+      "run_id": "f9c2dcc1-7be1-4a49-80a1-3f31a2f89d64",
+      "type": "ActionStarted",
+      "schema_version": 1,
+      "sim_time_ms": 230,
+      "occurred_at": "2026-11-19T09:28:58.647813Z",
+      "correlation_id": "a1a3e0d8-e33b-4713-b78a-c9781b7c3546",
+      "causation_id": "cmd-f1d1c25deccc40edab6c071ec1886bb4",
+      "payload": {
+        "type": "MOVE",
+        "agent_id": "agent-56baa67916914d2886806b5e0793d017",
+        "segments": [
+          {
+            "path": [
+              {
+                "x": 100.0,
+                "y": 300.0
+              },
+              {
+                "x": 350.0,
+                "y": 300.0
+              }
+            ],
+            "route_id": "cafeteria-dorm",
+            "duration_ms": 8000
+          }
+        ],
+        "action_id": "action-df9b44f183a841c5afe17922cf533dd6",
+        "ends_at_ms": 8230,
+        "schedule_id": "agent-56baa67916914d2886806b5e0793d017-schedule-1",
+        "started_at_ms": 230,
+        "to_location_id": "cafeteria",
+        "from_location_id": "dormitory"
+      },
+      "event_id": "evt-fdcb7c8e-f190-4a84-8855-d9b0b67b37e5",
+      "seq": 10
+    },
+    {
+      "run_id": "f9c2dcc1-7be1-4a49-80a1-3f31a2f89d64",
+      "type": "DecisionRecorded",
+      "schema_version": 1,
+      "sim_time_ms": 230,
+      "occurred_at": "2026-11-19T09:28:58.665264Z",
+      "correlation_id": "a1a3e0d8-e33b-4713-b78a-c9781b7c3546",
+      "causation_id": "cmd-8cd4bd2dc6914e6b84e3984acc855ea8",
+      "payload": {
+        "action": "WAIT",
+        "source": "rule",
+        "target": null,
+        "summary": "等待日程开始",
+        "agent_id": "agent-8dbba783e1ab46a6b8b3d5b0e130cac2",
+        "memory_refs": [],
+        "schedule_id": "agent-8dbba783e1ab46a6b8b3d5b0e130cac2-schedule-1",
+        "next_evaluation_at_sim_time_ms": 20000
+      },
+      "event_id": "evt-67cd4df9-ee04-499c-9ffb-58a3444b3bc8",
+      "seq": 11
+    },
+    {
+      "run_id": "f9c2dcc1-7be1-4a49-80a1-3f31a2f89d64",
+      "type": "RunPaused",
+      "schema_version": 1,
+      "sim_time_ms": 2238,
+      "occurred_at": "2026-11-19T09:29:00.557387Z",
+      "correlation_id": "66a08198-a216-46c0-9361-46ac1cf5ceae",
+      "causation_id": "cmd-5517c43ca04447fe97d50be472418025",
+      "payload": {
+        "reason": "user_pause",
+        "status": "PAUSED",
+        "run_epoch": 0
+      },
+      "event_id": "evt-6f807df4-35c7-4216-b73c-86a0ccf19434",
+      "seq": 12
+    },
+    {
+      "run_id": "f9c2dcc1-7be1-4a49-80a1-3f31a2f89d64",
+      "type": "RunResumed",
+      "schema_version": 1,
+      "sim_time_ms": 2238,
+      "occurred_at": "2026-11-19T09:29:03.569538Z",
+      "correlation_id": "9e886f9f-9777-47b5-b9f1-df15b4bc8ef3",
+      "causation_id": "cmd-c45b7f696b3d4e3088b2d152cb84abd9",
+      "payload": {
+        "reason": "user_resume",
+        "status": "RUNNING",
+        "run_epoch": 0
+      },
+      "event_id": "evt-04b78883-6366-476d-a1c5-6bf5e27ee8f7",
+      "seq": 13
+    },
+    {
+      "run_id": "f9c2dcc1-7be1-4a49-80a1-3f31a2f89d64",
+      "type": "DecisionRecorded",
+      "schema_version": 1,
+      "sim_time_ms": 2469,
+      "occurred_at": "2026-11-19T09:29:04.072872Z",
+      "correlation_id": "9e886f9f-9777-47b5-b9f1-df15b4bc8ef3",
+      "causation_id": "cmd-a14d95497b904f26b5bca68844d54e22",
+      "payload": {
+        "action": "WAIT",
+        "source": "rule",
+        "target": null,
+        "summary": "等待日程开始",
+        "agent_id": "agent-74d9d3a88b4a4606853914283a221efd",
+        "memory_refs": [],
+        "schedule_id": "agent-74d9d3a88b4a4606853914283a221efd-schedule-1",
+        "next_evaluation_at_sim_time_ms": 10000
+      },
+      "event_id": "evt-ce2f1546-cee7-4b2d-b366-8d8c200064c1",
+      "seq": 14
+    },
+    {
+      "run_id": "f9c2dcc1-7be1-4a49-80a1-3f31a2f89d64",
+      "type": "DecisionRecorded",
+      "schema_version": 1,
+      "sim_time_ms": 2469,
+      "occurred_at": "2026-11-19T09:29:04.091715Z",
+      "correlation_id": "9e886f9f-9777-47b5-b9f1-df15b4bc8ef3",
+      "causation_id": "cmd-63fd9a614d904d03a9bae4170c3b7430",
+      "payload": {
+        "action": "WAIT",
+        "source": "rule",
+        "target": null,
+        "summary": "等待日程开始",
+        "agent_id": "agent-ccbe2041c3eb4a82931e6935153349b7",
+        "memory_refs": [],
+        "schedule_id": "agent-ccbe2041c3eb4a82931e6935153349b7-schedule-1",
+        "next_evaluation_at_sim_time_ms": 5000
+      },
+      "event_id": "evt-f2c6930b-d9f6-44dc-bb96-a410244d9e1c",
+      "seq": 15
+    },
+    {
+      "run_id": "f9c2dcc1-7be1-4a49-80a1-3f31a2f89d64",
+      "type": "DecisionRecorded",
+      "schema_version": 1,
+      "sim_time_ms": 2469,
+      "occurred_at": "2026-11-19T09:29:04.112229Z",
+      "correlation_id": "9e886f9f-9777-47b5-b9f1-df15b4bc8ef3",
+      "causation_id": "cmd-f2ef8baa84fb44df817c10329a67e720",
+      "payload": {
+        "action": "WAIT",
+        "source": "rule",
+        "target": null,
+        "summary": "等待日程开始",
+        "agent_id": "agent-935fbad026d44571ae540f705a173faa",
+        "memory_refs": [],
+        "schedule_id": "agent-935fbad026d44571ae540f705a173faa-schedule-1",
+        "next_evaluation_at_sim_time_ms": 15000
+      },
+      "event_id": "evt-66269be3-2c61-46b7-99e5-11063d60232c",
+      "seq": 16
+    },
+    {
+      "run_id": "f9c2dcc1-7be1-4a49-80a1-3f31a2f89d64",
+      "type": "DecisionRecorded",
+      "schema_version": 1,
+      "sim_time_ms": 2469,
+      "occurred_at": "2026-11-19T09:29:04.133251Z",
+      "correlation_id": "9e886f9f-9777-47b5-b9f1-df15b4bc8ef3",
+      "causation_id": "cmd-d42e2221da01445395ee49d82b41a1f9",
+      "payload": {
+        "action": "WAIT",
+        "source": "rule",
+        "target": null,
+        "summary": "等待日程开始",
+        "agent_id": "agent-d41100079733462980d3791991723d6a",
+        "memory_refs": [],
+        "schedule_id": "agent-d41100079733462980d3791991723d6a-schedule-1",
+        "next_evaluation_at_sim_time_ms": 60500
+      },
+      "event_id": "evt-f5613fce-5408-4cbb-9e3f-ed94544ac5ec",
+      "seq": 17
+    },
+    {
+      "run_id": "f9c2dcc1-7be1-4a49-80a1-3f31a2f89d64",
+      "type": "DecisionRecorded",
+      "schema_version": 1,
+      "sim_time_ms": 2469,
+      "occurred_at": "2026-11-19T09:29:04.155787Z",
+      "correlation_id": "9e886f9f-9777-47b5-b9f1-df15b4bc8ef3",
+      "causation_id": "cmd-29085ecfcf014c1984d3926d15cc4c39",
+      "payload": {
+        "action": "WAIT",
+        "source": "rule",
+        "target": null,
+        "summary": "当前没有未完成的日程",
+        "agent_id": "agent-f4ca1165d7764b23a4ca46bc2631e21f",
+        "memory_refs": [],
+        "schedule_id": null,
+        "next_evaluation_at_sim_time_ms": null
+      },
+      "event_id": "evt-eae218db-2b4a-46e6-89c2-5b2b2cd55baf",
+      "seq": 18
+    },
+    {
+      "run_id": "f9c2dcc1-7be1-4a49-80a1-3f31a2f89d64",
+      "type": "DecisionRecorded",
+      "schema_version": 1,
+      "sim_time_ms": 2469,
+      "occurred_at": "2026-11-19T09:29:04.179542Z",
+      "correlation_id": "9e886f9f-9777-47b5-b9f1-df15b4bc8ef3",
+      "causation_id": "cmd-ca65ba5e475043d7b5aeaa0f260b3880",
+      "payload": {
+        "action": "WAIT",
+        "source": "rule",
+        "target": null,
+        "summary": "等待日程开始",
+        "agent_id": "agent-8dbba783e1ab46a6b8b3d5b0e130cac2",
+        "memory_refs": [],
+        "schedule_id": "agent-8dbba783e1ab46a6b8b3d5b0e130cac2-schedule-1",
+        "next_evaluation_at_sim_time_ms": 20000
+      },
+      "event_id": "evt-5a4cff3f-f72a-49dd-8c65-74ed7f2547be",
+      "seq": 19
+    },
+    {
+      "run_id": "f9c2dcc1-7be1-4a49-80a1-3f31a2f89d64",
+      "type": "DecisionRecorded",
+      "schema_version": 1,
+      "sim_time_ms": 2862,
+      "occurred_at": "2026-11-19T09:29:04.257394Z",
+      "correlation_id": "9e886f9f-9777-47b5-b9f1-df15b4bc8ef3",
+      "causation_id": "cmd-26f81a85558549448d6d54ac682681a0",
+      "payload": {
+        "action": "WAIT",
+        "source": "rule",
+        "target": null,
+        "summary": "当前没有未完成的日程",
+        "agent_id": "agent-53dc9734c91c46d881c2434bd572f10f",
+        "memory_refs": [],
+        "schedule_id": null,
+        "next_evaluation_at_sim_time_ms": null
+      },
+      "event_id": "evt-e9062106-1900-4003-b81c-a8f5879f0bc1",
+      "seq": 20
+    },
+    {
+      "run_id": "f9c2dcc1-7be1-4a49-80a1-3f31a2f89d64",
+      "type": "DecisionRecorded",
+      "schema_version": 1,
+      "sim_time_ms": 5234,
+      "occurred_at": "2026-11-19T09:29:06.836064Z",
+      "correlation_id": "9e886f9f-9777-47b5-b9f1-df15b4bc8ef3",
+      "causation_id": "cmd-684630a79030487c894fdb25952a0e5e",
+      "payload": {
+        "action": "MOVE",
+        "source": "rule",
+        "target": "activity-room",
+        "summary": "日程已到，前往活动室",
+        "agent_id": "agent-ccbe2041c3eb4a82931e6935153349b7",
+        "memory_refs": [],
+        "schedule_id": "agent-ccbe2041c3eb4a82931e6935153349b7-schedule-1",
+        "next_evaluation_at_sim_time_ms": null
+      },
+      "event_id": "evt-443af34b-8926-43d1-afdd-b46c692649f0",
+      "seq": 21
+    },
+    {
+      "run_id": "f9c2dcc1-7be1-4a49-80a1-3f31a2f89d64",
+      "type": "ActionStarted",
+      "schema_version": 1,
+      "sim_time_ms": 5234,
+      "occurred_at": "2026-11-19T09:29:06.836169Z",
+      "correlation_id": "9e886f9f-9777-47b5-b9f1-df15b4bc8ef3",
+      "causation_id": "cmd-684630a79030487c894fdb25952a0e5e",
+      "payload": {
+        "type": "MOVE",
+        "agent_id": "agent-ccbe2041c3eb4a82931e6935153349b7",
+        "segments": [
+          {
+            "path": [
+              {
+                "x": 100.0,
+                "y": 100.0
+              },
+              {
+                "x": 350.0,
+                "y": 60.0
+              },
+              {
+                "x": 600.0,
+                "y": 100.0
+              }
+            ],
+            "route_id": "teaching-activity",
+            "duration_ms": 10000
+          }
+        ],
+        "action_id": "action-bb3315f51ecf44e190820f7562762753",
+        "ends_at_ms": 15234,
+        "schedule_id": "agent-ccbe2041c3eb4a82931e6935153349b7-schedule-1",
+        "started_at_ms": 5234,
+        "to_location_id": "activity-room",
+        "from_location_id": "teaching-building"
+      },
+      "event_id": "evt-e3464d3c-d0ab-4b88-b1a5-e9ead4a935e3",
+      "seq": 22
+    },
+    {
+      "run_id": "f9c2dcc1-7be1-4a49-80a1-3f31a2f89d64",
+      "type": "RunPaused",
+      "schema_version": 1,
+      "sim_time_ms": 6738,
+      "occurred_at": "2026-11-19T09:29:08.338438Z",
+      "correlation_id": "d25e7487-86f1-43b0-bb62-9cbe67ce0e6e",
+      "causation_id": "cmd-bedc249630b240f99e78a5f0a2f7e92e",
+      "payload": {
+        "reason": "user_pause",
+        "status": "PAUSED",
+        "run_epoch": 0
+      },
+      "event_id": "evt-a4d30c3f-b857-4c2f-86cd-eee962461fb5",
+      "seq": 23
+    },
+    {
+      "run_id": "f9c2dcc1-7be1-4a49-80a1-3f31a2f89d64",
+      "type": "RunResumed",
+      "schema_version": 1,
+      "sim_time_ms": 6738,
+      "occurred_at": "2026-11-19T09:29:10.852731Z",
+      "correlation_id": "701e689c-7c99-42da-94b7-75733dd72912",
+      "causation_id": "cmd-c7cdfbcc7f204fbc99938cffc97ae517",
+      "payload": {
+        "reason": "user_resume",
+        "status": "RUNNING",
+        "run_epoch": 0
+      },
+      "event_id": "evt-fa3899ad-273f-4767-9a3f-f4fd56c18668",
+      "seq": 24
+    },
+    {
+      "run_id": "f9c2dcc1-7be1-4a49-80a1-3f31a2f89d64",
+      "type": "DecisionRecorded",
+      "schema_version": 1,
+      "sim_time_ms": 6970,
+      "occurred_at": "2026-11-19T09:29:11.352100Z",
+      "correlation_id": "701e689c-7c99-42da-94b7-75733dd72912",
+      "causation_id": "cmd-a4e99efc162f41f8979808ef77ca3050",
+      "payload": {
+        "action": "WAIT",
+        "source": "rule",
+        "target": null,
+        "summary": "等待日程开始",
+        "agent_id": "agent-8dbba783e1ab46a6b8b3d5b0e130cac2",
+        "memory_refs": [],
+        "schedule_id": "agent-8dbba783e1ab46a6b8b3d5b0e130cac2-schedule-1",
+        "next_evaluation_at_sim_time_ms": 20000
+      },
+      "event_id": "evt-153e577c-c69a-4ceb-9fde-f0e3c764d0ea",
+      "seq": 25
+    },
+    {
+      "run_id": "f9c2dcc1-7be1-4a49-80a1-3f31a2f89d64",
+      "type": "DecisionRecorded",
+      "schema_version": 1,
+      "sim_time_ms": 6970,
+      "occurred_at": "2026-11-19T09:29:11.367633Z",
+      "correlation_id": "701e689c-7c99-42da-94b7-75733dd72912",
+      "causation_id": "cmd-6ea4bfa2c2534b37a2aeae86acd78336",
+      "payload": {
+        "action": "WAIT",
+        "source": "rule",
+        "target": null,
+        "summary": "等待日程开始",
+        "agent_id": "agent-935fbad026d44571ae540f705a173faa",
+        "memory_refs": [],
+        "schedule_id": "agent-935fbad026d44571ae540f705a173faa-schedule-1",
+        "next_evaluation_at_sim_time_ms": 15000
+      },
+      "event_id": "evt-62c4d43e-f5b2-4c63-ac59-2dd48de93e78",
+      "seq": 26
+    },
+    {
+      "run_id": "f9c2dcc1-7be1-4a49-80a1-3f31a2f89d64",
+      "type": "DecisionRecorded",
+      "schema_version": 1,
+      "sim_time_ms": 6970,
+      "occurred_at": "2026-11-19T09:29:11.382804Z",
+      "correlation_id": "701e689c-7c99-42da-94b7-75733dd72912",
+      "causation_id": "cmd-bcaabd14761c4d87a4a2f5e4c910795d",
+      "payload": {
+        "action": "WAIT",
+        "source": "rule",
+        "target": null,
+        "summary": "等待日程开始",
+        "agent_id": "agent-d41100079733462980d3791991723d6a",
+        "memory_refs": [],
+        "schedule_id": "agent-d41100079733462980d3791991723d6a-schedule-1",
+        "next_evaluation_at_sim_time_ms": 60500
+      },
+      "event_id": "evt-ef671929-4a36-47b6-b139-13301482778d",
+      "seq": 27
+    },
+    {
+      "run_id": "f9c2dcc1-7be1-4a49-80a1-3f31a2f89d64",
+      "type": "DecisionRecorded",
+      "schema_version": 1,
+      "sim_time_ms": 6970,
+      "occurred_at": "2026-11-19T09:29:11.398265Z",
+      "correlation_id": "701e689c-7c99-42da-94b7-75733dd72912",
+      "causation_id": "cmd-df273b603ad64e969eed28dc7d182477",
+      "payload": {
+        "action": "WAIT",
+        "source": "rule",
+        "target": null,
+        "summary": "等待日程开始",
+        "agent_id": "agent-74d9d3a88b4a4606853914283a221efd",
+        "memory_refs": [],
+        "schedule_id": "agent-74d9d3a88b4a4606853914283a221efd-schedule-1",
+        "next_evaluation_at_sim_time_ms": 10000
+      },
+      "event_id": "evt-a6bf3651-75e2-4564-b6e7-d05145547334",
+      "seq": 28
+    },
+    {
+      "run_id": "f9c2dcc1-7be1-4a49-80a1-3f31a2f89d64",
+      "type": "DecisionRecorded",
+      "schema_version": 1,
+      "sim_time_ms": 6970,
+      "occurred_at": "2026-11-19T09:29:11.415734Z",
+      "correlation_id": "701e689c-7c99-42da-94b7-75733dd72912",
+      "causation_id": "cmd-64b28cfce6004d48934c5a874499ef00",
+      "payload": {
+        "action": "WAIT",
+        "source": "rule",
+        "target": null,
+        "summary": "当前没有未完成的日程",
+        "agent_id": "agent-53dc9734c91c46d881c2434bd572f10f",
+        "memory_refs": [],
+        "schedule_id": null,
+        "next_evaluation_at_sim_time_ms": null
+      },
+      "event_id": "evt-23bb7a8c-b938-463a-b607-430af6deb613",
+      "seq": 29
+    },
+    {
+      "run_id": "f9c2dcc1-7be1-4a49-80a1-3f31a2f89d64",
+      "type": "DecisionRecorded",
+      "schema_version": 1,
+      "sim_time_ms": 6970,
+      "occurred_at": "2026-11-19T09:29:11.436815Z",
+      "correlation_id": "701e689c-7c99-42da-94b7-75733dd72912",
+      "causation_id": "cmd-cd195b18297d4bd0b2633f593d2ada7c",
+      "payload": {
+        "action": "WAIT",
+        "source": "rule",
+        "target": null,
+        "summary": "当前没有未完成的日程",
+        "agent_id": "agent-f4ca1165d7764b23a4ca46bc2631e21f",
+        "memory_refs": [],
+        "schedule_id": null,
+        "next_evaluation_at_sim_time_ms": null
+      },
+      "event_id": "evt-0edc35f8-c99a-401b-9e1a-db3d7301af0e",
+      "seq": 30
+    },
+    {
+      "run_id": "f9c2dcc1-7be1-4a49-80a1-3f31a2f89d64",
+      "type": "AgentArrived",
+      "schema_version": 1,
+      "sim_time_ms": 8233,
+      "occurred_at": "2026-11-19T09:29:12.397757Z",
+      "correlation_id": "a1a3e0d8-e33b-4713-b78a-c9781b7c3546",
+      "causation_id": "cmd-complete-c3844dac6d2f4c66656b0c9d6630324e",
+      "payload": {
+        "agent_id": "agent-56baa67916914d2886806b5e0793d017",
+        "action_id": "action-df9b44f183a841c5afe17922cf533dd6",
+        "location_id": "cafeteria",
+        "schedule_id": "agent-56baa67916914d2886806b5e0793d017-schedule-1"
+      },
+      "event_id": "evt-0291f354-43ea-4d98-8e43-2a3d0a42dc96",
+      "seq": 31
+    },
+    {
+      "run_id": "f9c2dcc1-7be1-4a49-80a1-3f31a2f89d64",
+      "type": "DecisionRecorded",
+      "schema_version": 1,
+      "sim_time_ms": 8980,
+      "occurred_at": "2026-11-19T09:29:13.361773Z",
+      "correlation_id": "a1a3e0d8-e33b-4713-b78a-c9781b7c3546",
+      "causation_id": "cmd-4b365dbe7e04408888afdfe23a31604f",
+      "payload": {
+        "action": "WAIT",
+        "source": "rule",
+        "target": null,
+        "summary": "当前没有未完成的日程",
+        "agent_id": "agent-56baa67916914d2886806b5e0793d017",
+        "memory_refs": [],
+        "schedule_id": null,
+        "next_evaluation_at_sim_time_ms": null
+      },
+      "event_id": "evt-a2cdf9a2-4f85-4d0d-b056-f0154c644620",
+      "seq": 32
+    },
+    {
+      "run_id": "f9c2dcc1-7be1-4a49-80a1-3f31a2f89d64",
+      "type": "DecisionRecorded",
+      "schema_version": 1,
+      "sim_time_ms": 10234,
+      "occurred_at": "2026-11-19T09:29:14.617609Z",
+      "correlation_id": "701e689c-7c99-42da-94b7-75733dd72912",
+      "causation_id": "cmd-061ad8083a054cd49429e1c63a4ca6f8",
+      "payload": {
+        "action": "MOVE",
+        "source": "rule",
+        "target": "library",
+        "summary": "日程已到，前往图书馆",
+        "agent_id": "agent-74d9d3a88b4a4606853914283a221efd",
+        "memory_refs": [],
+        "schedule_id": "agent-74d9d3a88b4a4606853914283a221efd-schedule-1",
+        "next_evaluation_at_sim_time_ms": null
+      },
+      "event_id": "evt-f57d81ae-a048-4bc3-b0d1-55e373c6e54a",
+      "seq": 33
+    },
+    {
+      "run_id": "f9c2dcc1-7be1-4a49-80a1-3f31a2f89d64",
+      "type": "ActionStarted",
+      "schema_version": 1,
+      "sim_time_ms": 10234,
+      "occurred_at": "2026-11-19T09:29:14.617688Z",
+      "correlation_id": "701e689c-7c99-42da-94b7-75733dd72912",
+      "causation_id": "cmd-061ad8083a054cd49429e1c63a4ca6f8",
+      "payload": {
+        "type": "MOVE",
+        "agent_id": "agent-74d9d3a88b4a4606853914283a221efd",
+        "segments": [
+          {
+            "path": [
+              {
+                "x": 350.0,
+                "y": 300.0
+              },
+              {
+                "x": 350.0,
+                "y": 100.0
+              }
+            ],
+            "route_id": "library-cafeteria",
+            "duration_ms": 8000
+          }
+        ],
+        "action_id": "action-7bbebf899d634bd295cef94db7ae45a0",
+        "ends_at_ms": 18234,
+        "schedule_id": "agent-74d9d3a88b4a4606853914283a221efd-schedule-1",
+        "started_at_ms": 10234,
+        "to_location_id": "library",
+        "from_location_id": "cafeteria"
+      },
+      "event_id": "evt-ccace051-55f1-456b-b53d-ea665c964423",
+      "seq": 34
+    },
+    {
+      "run_id": "f9c2dcc1-7be1-4a49-80a1-3f31a2f89d64",
+      "type": "DecisionRecorded",
+      "schema_version": 1,
+      "sim_time_ms": 15256,
+      "occurred_at": "2026-11-19T09:29:19.418843Z",
+      "correlation_id": "701e689c-7c99-42da-94b7-75733dd72912",
+      "causation_id": "cmd-8ff5d5f29aaf4c9c81fd9b260532f898",
+      "payload": {
+        "action": "MOVE",
+        "source": "rule",
+        "target": "dormitory",
+        "summary": "日程已到，前往宿舍",
+        "agent_id": "agent-935fbad026d44571ae540f705a173faa",
+        "memory_refs": [],
+        "schedule_id": "agent-935fbad026d44571ae540f705a173faa-schedule-1",
+        "next_evaluation_at_sim_time_ms": null
+      },
+      "event_id": "evt-ea1d8b21-49d4-4e62-a1c2-e083e746227a",
+      "seq": 35
+    },
+    {
+      "run_id": "f9c2dcc1-7be1-4a49-80a1-3f31a2f89d64",
+      "type": "ActionStarted",
+      "schema_version": 1,
+      "sim_time_ms": 15256,
+      "occurred_at": "2026-11-19T09:29:19.418927Z",
+      "correlation_id": "701e689c-7c99-42da-94b7-75733dd72912",
+      "causation_id": "cmd-8ff5d5f29aaf4c9c81fd9b260532f898",
+      "payload": {
+        "type": "MOVE",
+        "agent_id": "agent-935fbad026d44571ae540f705a173faa",
+        "segments": [
+          {
+            "path": [
+              {
+                "x": 600.0,
+                "y": 100.0
+              },
+              {
+                "x": 350.0,
+                "y": 60.0
+              },
+              {
+                "x": 100.0,
+                "y": 100.0
+              }
+            ],
+            "route_id": "teaching-activity",
+            "duration_ms": 10000
+          },
+          {
+            "path": [
+              {
+                "x": 100.0,
+                "y": 100.0
+              },
+              {
+                "x": 100.0,
+                "y": 300.0
+              }
+            ],
+            "route_id": "dorm-teaching",
+            "duration_ms": 8000
+          }
+        ],
+        "action_id": "action-8aeb6a3649744ebc8ea5c13e357b5103",
+        "ends_at_ms": 33256,
+        "schedule_id": "agent-935fbad026d44571ae540f705a173faa-schedule-1",
+        "started_at_ms": 15256,
+        "to_location_id": "dormitory",
+        "from_location_id": "activity-room"
+      },
+      "event_id": "evt-52decf9e-d86d-4b71-99bf-c9f5aac3c5ae",
+      "seq": 36
+    },
+    {
+      "run_id": "f9c2dcc1-7be1-4a49-80a1-3f31a2f89d64",
+      "type": "AgentArrived",
+      "schema_version": 1,
+      "sim_time_ms": 15256,
+      "occurred_at": "2026-11-19T09:29:19.437726Z",
+      "correlation_id": "9e886f9f-9777-47b5-b9f1-df15b4bc8ef3",
+      "causation_id": "cmd-complete-0936f735d293dbe29d2be20f134f2b94",
+      "payload": {
+        "agent_id": "agent-ccbe2041c3eb4a82931e6935153349b7",
+        "action_id": "action-bb3315f51ecf44e190820f7562762753",
+        "location_id": "activity-room",
+        "schedule_id": "agent-ccbe2041c3eb4a82931e6935153349b7-schedule-1"
+      },
+      "event_id": "evt-453a598a-6197-43fa-9392-6e6bd69f093f",
+      "seq": 37
+    }
+  ],
+  "first_rule_task": {
+    "seq": 6,
+    "type": "DecisionRecorded",
+    "job_id": "job-40496f2507854a22973f9bc5899e3370",
+    "status": "completed",
+    "payload": {
+      "action": "WAIT",
+      "source": "rule",
+      "target": null,
+      "summary": "等待日程开始",
+      "agent_id": "agent-ccbe2041c3eb4a82931e6935153349b7",
+      "memory_refs": [],
+      "schedule_id": "agent-ccbe2041c3eb4a82931e6935153349b7-schedule-1",
+      "next_evaluation_at_sim_time_ms": 5000
+    },
+    "agent_id": "agent-ccbe2041c3eb4a82931e6935153349b7",
+    "attempts": 1,
+    "task_key": "event:5bc7f2c939e54097a754139be861acee311fe14be7116a99d4d2ba4573b74b14",
+    "command_id": "cmd-acce9dfaa7d04d6d887401ee5c999583",
+    "request_id": "proposal:job-40496f2507854a22973f9bc5899e3370",
+    "source_seq": 2,
+    "sim_time_ms": 230,
+    "source_type": "RunStarted",
+    "causation_id": "evt-88e68a1c-83b5-4979-b948-737fa830f4ca",
+    "correlation_id": "a1a3e0d8-e33b-4713-b78a-c9781b7c3546",
+    "source_event_id": "evt-88e68a1c-83b5-4979-b948-737fa830f4ca"
+  }
+}

@@ -16,7 +16,7 @@ class Settings(BaseSettings):
     postgres_db: str = "campus"
     database_url: SecretStr | None = None
     redis_url: SecretStr = SecretStr("redis://127.0.0.1:6379/0")
-    worker_poll_interval_seconds: float = Field(default=1.0, gt=0)
+    worker_poll_interval_seconds: float = Field(default=0.25, gt=0)
     health_timeout_seconds: float = Field(default=3.0, gt=0)
     event_stream: str = Field(default="campus:events", min_length=1)
     consumer_retry_idle_ms: int = Field(default=1000, ge=100)

@@ -57,6 +57,8 @@ class AgentRuntime:
             **{key: self.action_payload[key] for key in (
                 "from_location_id", "to_location_id", "segments",
             )},
+            **({"replaces_action_id": self.action_payload["replaces_action_id"]}
+               if "replaces_action_id" in self.action_payload else {}),
             "started_at_ms": self.action_started_at_ms,
             "ends_at_ms": self.action_ends_at_ms,
         }

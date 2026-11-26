@@ -25,9 +25,16 @@ class EventHub:
     def unsubscribe(self, kind: EventType, observer_id: str) -> None:
         self._subscriptions.get(kind, {}).pop(observer_id, None)
 
-    async def notify(self, event: DomainEvent) -> None:
+    def observer_ids(self) -> tuple[str, ...]:
+        return tuple(sorted({observer for subscriptions in self._subscriptions.values() for observer in subscriptions}))
+
+    def event_types(self, observer_id: str) -> tuple[EventType, ...]:
+        return tuple(kind for kind, subscriptions in self._subscriptions.items() if observer_id in subscriptions)
+
+    async def notify(self, event: DomainEvent, *, observer_id: str | None = None) -> None:
         for observer in tuple(self._subscriptions.get(event.type, {}).values()):
-            await observer.on_event(event)
+            if observer_id is None or observer.observer_id == observer_id:
+                await observer.on_event(event)
 
 
 class RedisStreamTransport:
@@ -83,14 +90,17 @@ async def reconcile_once(
     sessions: async_sessionmaker[AsyncSession], consumer_name: str, hub: EventHub,
     limit: int = 100,
 ) -> int:
-    """Repair missing notice observations even when Redis lost published data.
+    """Repair an observer's missing effects even when Redis lost published data.
 
     Run separately from stream reads: Redis failure must not block PG recovery.
     """
+    event_types = hub.event_types(consumer_name)
+    if not event_types:
+        return 0
     async with sessions() as session:
         records = (await session.scalars(
             select(EventRecord).where(
-                EventRecord.type == EventType.NOTICE_PUBLISHED.value,
+                EventRecord.type.in_(event_types),
                 ~exists(select(ConsumerReceipt.event_id).where(
                     ConsumerReceipt.consumer_name == consumer_name,
                     ConsumerReceipt.event_id == EventRecord.event_id,
@@ -101,7 +111,7 @@ async def reconcile_once(
     handled = 0
     for event in events:
         try:
-            await hub.notify(event)
+            await hub.notify(event, observer_id=consumer_name)
             handled += 1
         except Exception:
             logger.exception("event reconciliation failed consumer=%s event=%s", consumer_name, event.event_id)

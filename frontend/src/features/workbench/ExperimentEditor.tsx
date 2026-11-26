@@ -1,0 +1,255 @@
+import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { Alert, Button, Card, Form, Input, Select, Space, Tabs, Typography } from 'antd';
+import { useRef, useState } from 'react';
+import { ApiError } from '../../api/client';
+import type { FieldError } from '../../api/client';
+import { createExperiment, createRun, getExperiment, getTemplate, listExperiments, replaceExperiment } from '../../api/experiments';
+import type { AgentConfig, CampusConfig, Experiment, ExperimentCreation, ExperimentInput, RunCreation } from '../../api/experiments';
+import type { RunSummary } from '../../api/simulation';
+import { newRequestId } from './event-state';
+import { readSession, writeSession } from './session';
+
+interface AgentDraft extends Omit<AgentConfig, 'interests' | 'goals'> { interests: string; goals: string }
+interface EditorDraft { config: CampusConfig; name: string; agents: AgentDraft[]; experimentId?: string }
+
+const createExperimentKey = 'campus-w2-create-experiment';
+const createRunKey = 'campus-w2-create-run';
+
+function makeDraft(config: CampusConfig, name: string, experimentId?: string): EditorDraft {
+  return { config, name, experimentId, agents: config.agents.map((agent) => ({
+    ...agent, interests: agent.interests.join('\n'), goals: agent.goals.join('\n'),
+  })) };
+}
+
+function experimentInput(draft: EditorDraft): ExperimentInput {
+  const lines = (value: string) => value.split('\n').map((part) => part.trim()).filter(Boolean);
+  return {
+    name: draft.name,
+    config: { ...draft.config, name: draft.name, agents: draft.agents.map((agent) => ({
+      ...agent, interests: lines(agent.interests), goals: lines(agent.goals),
+    })) },
+  };
+}
+
+function errorMessage(error: unknown) {
+  return error instanceof Error ? error.message : '暂时无法完成操作。';
+}
+
+function uncertain(error: unknown) {
+  return !(error instanceof ApiError) || error.status === undefined || error.status >= 500;
+}
+
+export function ExperimentEditor({ onRunCreated }: { onRunCreated: (run: RunSummary) => void }) {
+  const client = useQueryClient();
+  const experiments = useQuery({ queryKey: ['experiments'], queryFn: ({ signal }) => listExperiments(signal) });
+  const [createAttempt, setCreateAttempt] = useState(() => readSession<ExperimentCreation>(createExperimentKey));
+  const [runAttempt, setRunAttempt] = useState(() => readSession<RunCreation>(createRunKey));
+  const [draft, setDraft] = useState<EditorDraft | undefined>(() => createAttempt
+    ? makeDraft(createAttempt.config, createAttempt.name) : undefined);
+  const [selectedId, setSelectedId] = useState(runAttempt?.experiment_id);
+  const [agentIndex, setAgentIndex] = useState(0);
+  const [busy, setBusy] = useState<'read' | 'save' | 'run' | undefined>();
+  const [dirty, setDirty] = useState(Boolean(createAttempt));
+  const [message, setMessage] = useState<{ text: string; type: 'success' | 'error' | 'warning' }>();
+  const [fieldErrors, setFieldErrors] = useState<FieldError[]>([]);
+  const inFlight = useRef(false);
+
+  function showError(error: unknown) {
+    const fields = error instanceof ApiError ? error.fields : [];
+    setFieldErrors(fields);
+    const agentError = fields.find((field) => field.loc[2] === 'agents' && typeof field.loc[3] === 'number');
+    if (agentError) setAgentIndex(Number(agentError.loc[3]));
+    setMessage({ text: errorMessage(error), type: 'error' });
+  }
+
+  function fieldError(...path: (string | number)[]) {
+    return fieldErrors.find((item) => {
+      const field = item.loc.slice(item.loc[1] === 'config' ? 2 : 1);
+      return path.every((part, index) => part === field[index]);
+    })?.msg;
+  }
+
+  function begin(op: 'read' | 'save' | 'run') {
+    if (inFlight.current) return false;
+    inFlight.current = true;
+    setBusy(op);
+    setMessage(undefined);
+    setFieldErrors([]);
+    return true;
+  }
+
+  function end() {
+    inFlight.current = false;
+    setBusy(undefined);
+  }
+
+  function populate(experiment: Experiment, selectedAgentIndex = 0) {
+    setSelectedId(experiment.experiment_id);
+    setAgentIndex(selectedAgentIndex);
+    setDirty(false);
+    if (experiment.config.schema_version === 2) {
+      setDraft(makeDraft(experiment.config, experiment.name, experiment.experiment_id));
+    } else {
+      setDraft(undefined);
+      setMessage({ text: '旧版实验仅供查看。使用校园模板可创建新的规则实验。', type: 'warning' });
+    }
+  }
+
+  async function openTemplate() {
+    if (!begin('read')) return;
+    try {
+      const template = await getTemplate();
+      setDraft(makeDraft(template.config, template.name));
+      setSelectedId(undefined);
+      setAgentIndex(0);
+      setDirty(true);
+    } catch (error) { showError(error); } finally { end(); }
+  }
+
+  async function openExperiment(id: string) {
+    if (!begin('read')) return;
+    try { populate(await getExperiment(id)); } catch (error) { showError(error); } finally { end(); }
+  }
+
+  function rememberExperiment(attempt?: ExperimentCreation) {
+    setCreateAttempt(attempt);
+    writeSession(createExperimentKey, attempt);
+  }
+
+  async function save() {
+    if (!draft || !begin('save')) return;
+    try {
+      let experiment: Experiment;
+      if (draft.experimentId) {
+        experiment = await replaceExperiment(draft.experimentId, experimentInput(draft));
+      } else {
+        const attempt = createAttempt ?? { ...experimentInput(draft), experiment_id: newRequestId() };
+        rememberExperiment(attempt);
+        experiment = await createExperiment(attempt);
+      }
+      rememberExperiment();
+      populate(experiment, agentIndex);
+      void client.invalidateQueries({ queryKey: ['experiments'] });
+      setMessage({ text: '实验已保存。新运行将使用这份配置。', type: 'success' });
+    } catch (error) {
+      showError(error);
+      if (!uncertain(error)) rememberExperiment();
+    } finally { end(); }
+  }
+
+  function rememberRun(attempt?: RunCreation) {
+    setRunAttempt(attempt);
+    writeSession(createRunKey, attempt);
+  }
+
+  async function launch() {
+    const attempt = runAttempt ?? (draft?.experimentId ? {
+      experiment_id: draft.experimentId, run_id: newRequestId(),
+    } : undefined);
+    if (!attempt || !begin('run')) return;
+    rememberRun(attempt);
+    try {
+      const run = await createRun(attempt);
+      rememberRun();
+      onRunCreated(run);
+      setMessage({ text: '运行已创建，选择下方的「校验配置」开始。', type: 'success' });
+    } catch (error) {
+      showError(error);
+      if (!uncertain(error)) rememberRun();
+    } finally { end(); }
+  }
+
+  function updateAgent(patch: Partial<AgentDraft>) {
+    setDraft((current) => current && { ...current, agents: current.agents.map((agent, index) =>
+      index === agentIndex ? { ...agent, ...patch } : agent) });
+    setDirty(true);
+  }
+
+  const locked = Boolean(busy || createAttempt || runAttempt);
+  const agent = draft?.agents[agentIndex];
+  const locationOptions = draft?.config.locations.map(({ location_id, name }) => ({ value: location_id, label: name }));
+  const agentError = (...path: (string | number)[]) => fieldError('agents', agentIndex, ...path);
+
+  return (
+    <Card title="实验配置" className="experiment-card">
+      <Space wrap size={12}>
+        <Button data-testid="new-experiment" onClick={() => void openTemplate()} disabled={locked}>打开校园模板</Button>
+        <Select id="experiment-select" aria-label="选择实验" placeholder="打开已保存的实验" value={selectedId} virtual={false}
+          style={{ minWidth: 220 }} disabled={locked} loading={experiments.isPending}
+          onChange={(id) => void openExperiment(id)} options={experiments.data?.items.map((experiment) => ({
+            value: experiment.experiment_id, label: experiment.name,
+          }))} />
+      </Space>
+      {experiments.isError && <Alert className="editor-feedback" type="error" title="无法读取实验列表" description={experiments.error.message}
+        action={<Button onClick={() => void experiments.refetch()}>重新获取</Button>} />}
+      {message && <Alert className="editor-feedback" data-testid="experiment-feedback" showIcon type={message.type} title={message.text}
+        description={fieldErrors.length > 0 && <ul className="field-error-list">
+          {fieldErrors.map((error, index) => <li key={index}>{error.loc.slice(1).join(' / ')} · {error.msg}</li>)}
+        </ul>} />}
+      {runAttempt && !busy && <Alert className="editor-feedback" type="warning" showIcon title="创建结果尚未确认"
+        description="重试会复用本次运行标识。"
+        action={<Button data-testid="retry-create-run" onClick={() => void launch()}>重试创建运行</Button>} />}
+      {createAttempt && !busy && <Alert className="editor-feedback" type="warning" showIcon title="保存结果尚未确认"
+        description="重试会复用原实验标识和配置。" />}
+      {draft && agent && <Form layout="vertical" className="experiment-editor" data-testid="experiment-editor"
+        onFinish={() => void save()}>
+        <Form.Item label="实验名称" htmlFor="experiment-name" help={fieldError('name')}
+          validateStatus={fieldError('name') ? 'error' : undefined}>
+          <Input id="experiment-name" data-testid="experiment-name" value={draft.name} disabled={locked}
+            onChange={(event) => { const name = event.target.value; setDraft({ ...draft, name }); setDirty(true); }} />
+        </Form.Item>
+        <Tabs activeKey={String(agentIndex)} onChange={(key) => setAgentIndex(Number(key))}
+          items={draft.agents.map((item, index) => ({ key: String(index), label: <span data-testid={`edit-agent-${item.name}`}>{item.name}</span> }))} />
+        <div className="editor-fields">
+          <Form.Item label="简介" htmlFor="agent-biography" help={agentError('biography')}>
+            <Input.TextArea id="agent-biography" value={agent.biography} disabled={locked} autoSize={{ minRows: 2 }}
+              onChange={(event) => updateAgent({ biography: event.target.value })} />
+          </Form.Item>
+          <Form.Item label="初始地点" htmlFor="agent-initial-location" help={agentError('initial_location_id')}>
+            <Select id="agent-initial-location" value={agent.initial_location_id} options={locationOptions} disabled={locked} virtual={false}
+              onChange={(initial_location_id) => updateAgent({ initial_location_id })} />
+          </Form.Item>
+          <Form.Item label="兴趣（每行一项）" htmlFor="agent-interests" help={agentError('interests')}>
+            <Input.TextArea id="agent-interests" value={agent.interests} disabled={locked} autoSize={{ minRows: 2 }}
+              onChange={(event) => updateAgent({ interests: event.target.value })} />
+          </Form.Item>
+          <Form.Item label="目标（每行一项）" htmlFor="agent-goals" help={agentError('goals')}>
+            <Input.TextArea id="agent-goals" value={agent.goals} disabled={locked} autoSize={{ minRows: 2 }}
+              onChange={(event) => updateAgent({ goals: event.target.value })} />
+          </Form.Item>
+        </div>
+        <Typography.Title level={5}>角色日程</Typography.Title>
+        {!agent.schedule.length && <Typography.Paragraph type="secondary">该角色没有日程。</Typography.Paragraph>}
+        {agent.schedule.map((item, index) => (
+          <div className="schedule-row" key={item.schedule_id ?? `new-${index}`}>
+            <Form.Item label="出发时间（仿真毫秒）" htmlFor={`schedule-time-${index}`}
+              help={agentError('schedule', index, 'at_sim_time_ms')} validateStatus={agentError('schedule', index, 'at_sim_time_ms') ? 'error' : undefined}>
+              <Input id={`schedule-time-${index}`} data-testid={`schedule-time-${index}`} type="number" value={item.at_sim_time_ms ?? ''} disabled={locked}
+                onChange={(event) => {
+                  const value = event.target.value;
+                  updateAgent({ schedule: agent.schedule.map((row, i) => i === index ? { ...row, at_sim_time_ms: value === '' ? null : Number(value) } : row) });
+                }} />
+            </Form.Item>
+            <Form.Item label="目的地" htmlFor={`schedule-target-${index}`}
+              help={agentError('schedule', index, 'target_location_id')} validateStatus={agentError('schedule', index, 'target_location_id') ? 'error' : undefined}>
+              <Select id={`schedule-target-${index}`} value={item.target_location_id} options={locationOptions} disabled={locked} virtual={false}
+                onChange={(target_location_id) => updateAgent({ schedule: agent.schedule.map((row, i) => i === index ? { ...row, target_location_id } : row) })} />
+            </Form.Item>
+            <Button className="schedule-remove" aria-label={`删除日程 ${index + 1}`} disabled={locked}
+              onClick={() => updateAgent({ schedule: agent.schedule.filter((_, i) => i !== index) })}>删除</Button>
+          </div>
+        ))}
+        <Space wrap>
+          <Button data-testid="schedule-add" disabled={locked} onClick={() => updateAgent({ schedule: [
+            ...agent.schedule, { schedule_id: null, at_sim_time_ms: 0, target_location_id: agent.initial_location_id },
+          ] })}>添加日程</Button>
+          <Button data-testid="save-experiment" type="primary" htmlType="submit" loading={busy === 'save'} disabled={Boolean(runAttempt || busy)}>
+            {createAttempt ? '重试保存原请求' : '保存实验'}
+          </Button>
+          <Button data-testid="create-run" loading={busy === 'run'} disabled={locked || dirty || !draft.experimentId}
+            onClick={() => void launch()}>创建运行</Button>
+        </Space>
+      </Form>}
+    </Card>
+  );
+}

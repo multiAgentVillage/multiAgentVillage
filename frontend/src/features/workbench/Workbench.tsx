@@ -1,9 +1,11 @@
 import { useQuery } from '@tanstack/react-query';
 import { Alert, Button, Card, Col, Empty, Row, Space, Spin, Tag, Typography } from 'antd';
 import { getAgent, getRunState } from '../../api/simulation';
-import type { DomainEvent, RunStatus } from '../../api/simulation';
+import type { AgentSummary, DomainEvent, RunState, RunStatus } from '../../api/simulation';
 import { useUiStore } from '../../stores/ui-store';
 import { NoticeComposer } from './NoticeComposer';
+import { CampusMap } from './CampusMap';
+import { RunControls } from './RunControls';
 import { useEventFeed, useRunUpdates } from './useEventFeed';
 import type { ConnectionState } from './useEventFeed';
 
@@ -11,28 +13,58 @@ const statusNames: Record<RunStatus, string> = {
   DRAFT: '草稿', READY: '就绪', RUNNING: '运行中', PAUSED: '已暂停', FINISHED: '已结束', FAILED: '运行失败',
 };
 const connectionNames: Record<ConnectionState, string> = {
-  connecting: '正在连接', connected: '实时连接正常', reconnecting: '正在重连 · 定时补拉中', offline: '网络离线 · 等待恢复',
+  connecting: '正在同步运行状态', connected: '实时连接正常', reconnecting: '正在重连', offline: '网络离线 · 等待恢复',
 };
+
+const decisionNames = { idle: '空闲', pending: '等待评估', running: '评估中', failed: '评估失败' };
+
+function locationLabel(run: RunState, locationId: string | null | undefined) {
+  return run.locations.find((location) => location.location_id === locationId)?.name ?? '—';
+}
+
+function agentLocation(run: RunState, agent: AgentSummary) {
+  if (agent.action) return `前往${locationLabel(run, agent.action.to_location_id)}`;
+  if (!agent.location_id && run.status === 'FINISHED' && agent.position) return '途中停止';
+  return agent.location_name ?? '位置未知';
+}
 
 export function simTime(ms: number) {
   const seconds = Math.floor(ms / 1000);
   return `${String(Math.floor(seconds / 60)).padStart(2, '0')}:${String(seconds % 60).padStart(2, '0')}`;
 }
 
-function EventTimeline({ events }: { events: DomainEvent[] }) {
-  if (!events.length) return <Empty description="还没有事件。发布一条通知，观察它如何生效。" image={Empty.PRESENTED_IMAGE_SIMPLE} />;
+function eventDescription(event: DomainEvent, run: RunState) {
+  const { payload } = event;
+  if (event.type === 'NoticePublished') return typeof payload.content === 'string' ? payload.content : undefined;
+  const agent = run.agents.find((item) => item.agent_id === payload.agent_id)?.name;
+  const location = (key: string) => typeof payload[key] === 'string' ? locationLabel(run, payload[key]) : '—';
+  if (event.type === 'ActionStarted') return event.payload.replaces_action_id
+    ? `${agent ?? '角色'}从途中改道前往${location('to_location_id')}。`
+    : `${agent ?? '角色'}从${location('from_location_id')}前往${location('to_location_id')}。`;
+  if (event.type === 'AgentArrived') return `${agent ?? '角色'}抵达${location('location_id')}。`;
+  if (event.type === 'DecisionRecorded') return `${agent ?? '角色'} · ${typeof payload.summary === 'string' ? payload.summary : payload.action}`;
+  if (event.type === 'ActionInterrupted') return event.payload.reason === 'schedule_changed'
+    ? `${agent ?? '角色'}的新日程已到，结束原路线。` : `${agent ?? '角色'}停在当前位置。`;
+  if (event.type === 'ActionRejected') return `${agent ?? '角色'}的行动提案被拒绝 · ${payload.reason}`;
+  if (payload.reason === 'restart_recovery') return '服务重启后等待继续。';
+  return undefined;
+}
+
+function EventTimeline({ events, run }: { events: DomainEvent[]; run: RunState }) {
+  if (!events.length) return <Empty description="还没有事件。" image={Empty.PRESENTED_IMAGE_SIMPLE} />;
   return (
     <ol className="event-timeline" data-testid="event-timeline">
       {[...events].reverse().map((event) => (
-        <li key={event.event_id} data-testid={`event-${event.event_id}`} data-command-id={event.causation_id}>
+        <li key={event.event_id} data-testid={`event-${event.event_id}`} data-command-id={event.causation_id}
+          data-event-type={event.type} data-seq={event.seq} data-sim-time-ms={event.sim_time_ms}>
           <div className="event-marker" />
           <div className="event-body">
             <div className="event-heading">
               <strong>{event.type === 'NoticePublished' ? '活动通知已发布' : event.type}</strong>
               <span>#{event.seq} · {simTime(event.sim_time_ms)}</span>
             </div>
-            {event.type === 'NoticePublished' && typeof event.payload.content === 'string' && <p className="notice-text">{event.payload.content}</p>}
-            <Typography.Text type="secondary" className="event-cause">命令 {event.causation_id}</Typography.Text>
+            {eventDescription(event, run) && <p className="notice-text">{eventDescription(event, run)}</p>}
+            <Typography.Text type="secondary" className="event-cause">来源 {event.causation_id}</Typography.Text>
           </div>
         </li>
       ))}
@@ -41,12 +73,14 @@ function EventTimeline({ events }: { events: DomainEvent[] }) {
 }
 
 export function Workbench({ runId }: { runId: string }) {
+  const connection = useRunUpdates(runId);
+  const connected = connection === 'connected';
   const state = useQuery({
     queryKey: ['run', runId], queryFn: ({ signal }) => getRunState(runId, signal),
-    refetchInterval: 2_000, refetchOnWindowFocus: true,
+    refetchInterval: connected ? 500 : false, refetchOnWindowFocus: connected, refetchOnReconnect: false,
+    staleTime: 0,
   });
-  const events = useEventFeed(runId);
-  const connection = useRunUpdates(runId);
+  const events = useEventFeed(runId, connected);
   const selectedAgentId = useUiStore((value) => value.selectedAgentId);
   const selectAgent = useUiStore((value) => value.selectAgent);
   const selected = state.data?.agents.find((agent) => agent.agent_id === selectedAgentId)
@@ -54,7 +88,7 @@ export function Workbench({ runId }: { runId: string }) {
   const memories = useQuery({
     queryKey: ['agent', runId, selected?.agent_id],
     queryFn: ({ signal }) => getAgent(runId, selected!.agent_id, signal),
-    enabled: Boolean(selected), refetchInterval: 2_000, refetchOnWindowFocus: true,
+    enabled: Boolean(selected && connected), refetchInterval: 2_000, refetchOnWindowFocus: true,
   });
 
   if (state.isPending) return <Card><Spin description="正在读取当前运行…" /></Card>;
@@ -63,6 +97,9 @@ export function Workbench({ runId }: { runId: string }) {
       action={<Button onClick={() => void state.refetch()}>重新获取</Button>} />
   );
   const run = state.data;
+  const active = connected && !state.isError;
+  const eventItems = events.data?.items ?? [];
+  const selectedGoal = selected?.current_goal;
 
   return (
     <Space orientation="vertical" size={24} style={{ width: '100%' }}>
@@ -71,30 +108,35 @@ export function Workbench({ runId }: { runId: string }) {
           <div>
             <Typography.Text className="eyebrow">当前运行</Typography.Text>
             <h2>{run.name}</h2>
-            <Typography.Text type="secondary" className="trace-id">{run.run_id}</Typography.Text>
+            <Typography.Text type="secondary" className="trace-id" data-testid="current-run-id">{run.run_id}</Typography.Text>
           </div>
-          <div className="connection-state" role="status" data-testid="stream-status">
+          <div className="connection-state" role="status" data-testid="stream-status" data-connection={connection}>
             <span className={`connection-dot ${connection === 'connected' ? 'is-connected' : ''}`} />
             {connectionNames[connection]}
           </div>
         </div>
         <div className="run-stats">
-          <div><span>运行状态</span><strong data-testid="run-status">{statusNames[run.status]}</strong></div>
-          <div><span>校园地点</span><strong>{run.locations.length}<small>个</small></strong></div>
+          <div><span>运行状态</span><strong data-testid="run-status" data-status={run.status}>{statusNames[run.status]}</strong></div>
+          <div><span>仿真时间</span><strong data-testid="sim-time" data-sim-time-ms={run.sim_time_ms}>{simTime(run.sim_time_ms)}</strong></div>
           <div><span>参与角色</span><strong>{run.agents.length}<small>名</small></strong></div>
           <div><span>已同步事件</span><strong data-testid="event-cursor">{events.data?.lastSeq ?? 0}<small>条</small></strong></div>
         </div>
+        {run.recovery_reason && <Alert className="editor-feedback" type="info" showIcon title="服务重启后，运行已暂停。继续前会校验配置。" />}
+        {run.rule_status?.status === 'degraded' && <Alert className="editor-feedback" type="warning" showIcon
+          title={`规则评估有 ${run.rule_status.failed_jobs} 个失败任务`} description={run.rule_status.message} />}
+        <RunControls runId={runId} status={run.status} events={eventItems} connected={active} />
       </Card>
       {state.isError && <Alert type="warning" showIcon title="运行状态暂时无法刷新，当前展示上次读取的结果。" description={state.error.message} />}
       <Row gutter={[24, 24]}>
         <Col xs={24} lg={15}>
           <Space orientation="vertical" size={24} style={{ width: '100%' }}>
-            <NoticeComposer runId={runId} status={run.status} events={events.data?.items ?? []} />
-            <Card title="事件时间线" extra={<Button size="small" loading={events.isFetching}
+            <CampusMap run={run} connected={active} selected={selected?.agent_id} onSelect={selectAgent} />
+            <NoticeComposer runId={runId} status={run.status} events={eventItems} connected={active} />
+            <Card title="事件时间线" extra={<Button size="small" disabled={!connected} loading={events.isFetching}
               onClick={() => void events.refetch()}>补拉事件</Button>}>
               <Typography.Paragraph type="secondary" className="section-intro">展示已生效的事实。断线后按事件序号补齐，最新事件在上方。</Typography.Paragraph>
               {events.isError && <Alert type="warning" showIcon title="事件同步暂时失败，将自动重试。" description={events.error.message} />}
-              {events.isPending ? <Spin description="正在补拉事件…" /> : <EventTimeline events={events.data?.items ?? []} />}
+              {events.isPending && connected ? <Spin description="正在补拉事件…" /> : <EventTimeline events={eventItems} run={run} />}
             </Card>
           </Space>
         </Col>
@@ -107,7 +149,7 @@ export function Workbench({ runId }: { runId: string }) {
                     aria-label={`查看${agent.name}的记忆`} onClick={() => selectAgent(agent.agent_id)}
                     className={`agent-button ${agent.agent_id === selected?.agent_id ? 'is-selected' : ''}`}>
                     <span className="agent-avatar">{agent.name.slice(0, 1)}</span>
-                    <span><strong>{agent.name}</strong><small>{agent.location_name ?? '位置未知'}</small></span>
+                    <span><strong>{agent.name}</strong><small>{agentLocation(run, agent)}</small></span>
                   </button>
                 ))}
               </div>
@@ -117,6 +159,21 @@ export function Workbench({ runId }: { runId: string }) {
                 </Tag>)}
               </div>
             </Card>
+            {selected && <Card title={`${selected.name}的状态`} className="agent-detail" data-testid="agent-detail"
+              data-agent-id={selected.agent_id} data-location-id={selected.location_id ?? ''} data-action-id={selected.action?.action_id ?? ''}>
+              <dl>
+                <div><dt>位置</dt><dd>{agentLocation(run, selected)}</dd></div>
+                <div><dt>当前目标</dt><dd>{locationLabel(run, selectedGoal)}</dd></div>
+                <div><dt>规则评估</dt><dd>{selected.decision_status ? decisionNames[selected.decision_status.status] : '—'}</dd></div>
+                {selected.decision_status?.error_code && <div><dt>失败原因</dt><dd>{selected.decision_status.error_code}</dd></div>}
+                <div><dt>上一次生效的决策</dt><dd>{selected.last_decision?.summary ?? '—'}</dd></div>
+              </dl>
+            </Card>}
+            {run.activities && run.activities.length > 0 && <Card title="校园活动">
+              {run.activities.map((item) => <div className="activity-row" key={item.activity_id}>
+                <strong>{item.name}</strong><span>{locationLabel(run, item.location_id)} · {simTime(item.starts_at_ms)}–{simTime(item.ends_at_ms)}</span>
+              </div>)}
+            </Card>}
             <Card title={selected ? `${selected.name}的观察记忆` : '观察记忆'} extra={<Tag>{memories.data?.memories.length ?? 0}条</Tag>}>
               <Typography.Paragraph type="secondary" className="section-intro">选择角色，查看其从通知中获得的信息。</Typography.Paragraph>
               {memories.isError && <Alert type="warning" showIcon title="记忆暂时无法刷新，将自动重试。" description={memories.error.message} />}

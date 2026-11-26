@@ -1,0 +1,30 @@
+Docker Compose
+Docker Compose version 2.40.3+ds1-0ubuntu1
+Six isolated services
+SERVICE     IMAGE                                  STATUS
+api         campus-sandbox-backend:w2-final-1119   Up 11 minutes (healthy)
+cognition   campus-sandbox-backend:w2-final-1119   Up About a minute
+frontend    campus-w2-final-1119-frontend          Up 5 minutes (healthy)
+postgres    postgres:17.11-alpine3.23              Up 12 minutes (healthy)
+redis       redis:7.4.12-alpine                    Up About a minute (healthy)
+runtime     campus-sandbox-backend:w2-final-1119   Up About a minute
+Isolated backend image IDs
+/campus-w2-final-1119-api-1 sha256:e8934b7da4582ea58d7b5316fead61078803ee996cf9a9f5a517ca0aaa552953
+/campus-w2-final-1119-cognition-1 sha256:e8934b7da4582ea58d7b5316fead61078803ee996cf9a9f5a517ca0aaa552953
+/campus-w2-final-1119-runtime-1 sha256:e8934b7da4582ea58d7b5316fead61078803ee996cf9a9f5a517ca0aaa552953
+Isolated app readiness
+{"status":"ready","dependencies":{"postgres":"ok","redis":"ok"}}
+Isolated database head, run count, model call count
+0003_w2_runtime
+15
+0
+Isolated stream counters
+[{"name":"cognition","consumers":3,"pending":0,"last-delivered-id":"1795080689459-0","entries-read":300,"lag":0},{"name":"display","consumers":1,"pending":0,"last-delivered-id":"1795080689459-0","entries-read":300,"lag":0}]
+Original stack read-only check
+campus-verify-bcb02f6b-cognition-1 Up 2 weeks
+campus-verify-bcb02f6b-runtime-1 Up 2 weeks
+campus-verify-bcb02f6b-frontend-1 Up 2 weeks (healthy)
+campus-verify-bcb02f6b-api-1 Up 2 weeks (healthy)
+campus-verify-bcb02f6b-postgres-1 Up 2 weeks (healthy)
+campus-verify-bcb02f6b-redis-1 Up 2 weeks (healthy)
+0002_core_schema

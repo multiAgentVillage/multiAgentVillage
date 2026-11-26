@@ -1,8 +1,14 @@
 /** Browser requests always use the same origin; dev/nginx proxies reach api. */
 export const API_PREFIX = '/api';
 
+export interface FieldError {
+  loc: (string | number)[];
+  msg: string;
+  type: string;
+}
+
 export class ApiError extends Error {
-  constructor(message: string, readonly status?: number) {
+  constructor(message: string, readonly status?: number, readonly fields: FieldError[] = []) {
     super(message);
     this.name = 'ApiError';
   }

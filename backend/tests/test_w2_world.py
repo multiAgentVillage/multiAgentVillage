@@ -130,6 +130,20 @@ def test_wait_sets_future_wakeup_without_completing_or_starting_action():
     assert agent.plan_version == 1 and agent.action_id is None
 
 
+def test_wait_calculated_just_before_due_preserves_wakeup_when_applied_after_tick():
+    current = world()
+    current.advance_time(4999)
+    before_deadline = proposal(current, action="WAIT")
+    current.advance_time(1)
+    (recorded,) = before_deadline.execute(current)
+    assert recorded.type is EventType.DECISION_RECORDED
+    assert recorded.payload["next_evaluation_at_sim_time_ms"] == 5000
+    assert current.agents["chen-yu"].action_id is None
+    assert current.agents["chen-yu"].plan["completed_schedule_ids"] == []
+    with pytest.raises(CommandRejected, match="invalid_schedule"):
+        proposal(current, action="WAIT", command_id="fresh-wait").execute(current)
+
+
 def test_wait_completes_due_schedule_already_at_target_and_does_not_spin():
     current = world()
     agent = current.agents["chen-yu"]
@@ -233,6 +247,63 @@ def test_actor_cannot_accept_a_second_action_and_completion_cannot_arrive_early(
     with pytest.raises(CommandRejected, match="invalid_action"):
         done.execute(current)
     assert current.agents["chen-yu"].action_id == done.action_id
+
+
+def test_due_schedule_redirects_from_the_occupied_edge_and_invalidates_old_completion():
+    current = world()
+    current.config_snapshot["agents"][0]["schedule"] = [
+        {"schedule_id": "library", "at_sim_time_ms": 3000, "target_location_id": "library"},
+        {"schedule_id": "dorm", "at_sim_time_ms": 4000, "target_location_id": "dormitory"},
+    ]
+    current.advance_time(3000)
+    first = proposal(current).execute(current)[-1]
+    old_completion = completion(current)
+    agent = current.agents["chen-yu"]
+    assert agent.plan["next_evaluation_at_sim_time_ms"] == 4000
+    current.advance_time(999)
+    with pytest.raises(CommandRejected, match="invalid_schedule"):
+        proposal(current).execute(current)
+    current.advance_time(1)
+    turn_point = agent.position
+    _, interrupted, redirected = proposal(current).execute(current)
+    assert interrupted.payload["action_id"] == first.payload["action_id"]
+    assert redirected.payload["replaces_action_id"] == first.payload["action_id"]
+    assert redirected.sim_time_ms == 4000
+    assert interrupted.payload["position"] == redirected.payload["segments"][0]["path"][0] == turn_point
+    assert redirected.payload["segments"][0]["path"][-1] == {"x": 100, "y": 100}
+    assert redirected.payload["ends_at_ms"] == 13000
+    assert agent.plan["superseded_schedule_ids"] == ["library"]
+    assert agent.plan["next_evaluation_at_sim_time_ms"] is None
+    current.advance_time(7000)
+    with pytest.raises(CommandRejected, match="stale_plan"):
+        old_completion.execute(current)
+    current.advance_time(2000)
+    (arrived,) = completion(current).execute(current)
+    assert arrived.payload["location_id"] == "dormitory"
+    assert agent.plan["completed_schedule_ids"] == ["dorm"]
+    assert current._schedule(agent.agent_id) == []
+
+
+def test_return_to_origin_is_a_move_and_repeated_destination_keeps_that_action():
+    current = world()
+    current.config_snapshot["agents"][0]["schedule"] = [
+        {"schedule_id": "library", "at_sim_time_ms": 3000, "target_location_id": "library"},
+        {"schedule_id": "return", "at_sim_time_ms": 4000, "target_location_id": "teaching-building"},
+        {"schedule_id": "still-return", "at_sim_time_ms": 4500, "target_location_id": "teaching-building"},
+    ]
+    current.advance_time(3000)
+    proposal(current).execute(current)
+    current.advance_time(1000)
+    rerouted = proposal(current).execute(current)[-1]
+    current.advance_time(500)
+    ready = completion(current)
+    (recorded,) = proposal(current).execute(current)
+    assert recorded.type is EventType.DECISION_RECORDED
+    assert current.agents["chen-yu"].action_id == rerouted.payload["action_id"]
+    current.advance_time(500)
+    (arrived,) = ready.execute(current)
+    assert arrived.payload["location_id"] == "teaching-building"
+    assert arrived.payload["schedule_id"] == "still-return"
 
 
 def test_weighted_route_and_lexical_tie_break_and_reverse_polyline():

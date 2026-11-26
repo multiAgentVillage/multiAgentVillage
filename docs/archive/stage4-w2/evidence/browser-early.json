@@ -1,0 +1,24 @@
+{
+  "observed_at": "2026-11-19T09:17:40.797Z",
+  "base": "http://127.0.0.1:53934",
+  "checks": [
+    {
+      "name": "浏览器打开正式模板、创建并重新编辑服务端日程 ID",
+      "result": "passed",
+      "experiment_id": "7f2e977c-c70d-4a0e-8e4d-c1781672053c",
+      "schedule_id": "agent-77625d56f0e945a58c50918caf8521bc-schedule-1"
+    },
+    {
+      "name": "浏览器创建正式 DRAFT，读取固定地图和八名角色",
+      "result": "passed",
+      "run_id": "302d4653-cc93-42cc-b539-3be133179dbd"
+    }
+  ],
+  "errors": [],
+  "runs": {
+    "default": {
+      "run_id": "302d4653-cc93-42cc-b539-3be133179dbd",
+      "experiment_id": "7f2e977c-c70d-4a0e-8e4d-c1781672053c"
+    }
+  }
+}

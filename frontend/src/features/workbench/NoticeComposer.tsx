@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Alert, Button, Card, Input, Space, Tag, Typography } from 'antd';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { ApiError } from '../../api/client';
 import { getCommand, publishNotice } from '../../api/simulation';
 import type { DomainEvent, NoticeRequest, RunStatus } from '../../api/simulation';
@@ -27,21 +27,22 @@ function restoreAttempt(runId: string): Attempt | undefined {
   } catch { return undefined; }
 }
 
-export function NoticeComposer({ runId, status, events }: {
-  runId: string; status: RunStatus; events: DomainEvent[];
+export function NoticeComposer({ runId, status, events, connected }: {
+  runId: string; status: RunStatus; events: DomainEvent[]; connected: boolean;
 }) {
   const client = useQueryClient();
   const [attempt, setAttempt] = useState<Attempt | undefined>(() => restoreAttempt(runId));
   const [content, setContent] = useState(() => restoreAttempt(runId)?.request.payload.content
     ?? '读书会将在活动室举行，欢迎同学们参加。');
   const appliedEvent = findAppliedNotice(events, attempt?.commandId);
+  const inFlight = useRef(false);
   const mutation = useMutation({
     mutationFn: (request: NoticeRequest) => publishNotice(runId, request), retry: false,
   });
   const receipt = useQuery({
     queryKey: ['command', runId, attempt?.commandId],
     queryFn: ({ signal }) => getCommand(runId, attempt!.commandId!, signal),
-    enabled: Boolean(attempt?.commandId && !appliedEvent && attempt.phase !== 'rejected'),
+    enabled: Boolean(connected && attempt?.commandId && !appliedEvent && attempt.phase !== 'rejected'),
     refetchInterval: 2_000, refetchOnWindowFocus: true,
   });
 
@@ -59,6 +60,8 @@ export function NoticeComposer({ runId, status, events }: {
   }, [receipt.data?.status, receipt.data?.reason]);
 
   async function send(request: NoticeRequest) {
+    if (!connected || inFlight.current) return;
+    inFlight.current = true;
     setAttempt({ request, phase: 'sending' });
     try {
       const result = await mutation.mutateAsync(request);
@@ -76,7 +79,7 @@ export function NoticeComposer({ runId, status, events }: {
           ? '请求标识已被用于不同内容，发生冲突。请新建一条通知。'
           : error instanceof Error ? error.message : '无法提交通知。',
       });
-    }
+    } finally { inFlight.current = false; }
   }
 
   const waiting = !appliedEvent && (attempt?.phase === 'sending' || attempt?.phase === 'accepted');
@@ -105,7 +108,7 @@ export function NoticeComposer({ runId, status, events }: {
           <Typography.Text type="secondary">通知生效后，角色会分别形成观察记忆。</Typography.Text>
           <Button type="primary" htmlType="submit" aria-label="发布全体通知"
             aria-busy={attempt?.phase === 'sending'} loading={attempt?.phase === 'sending'}
-            disabled={locked || !content.trim() || status !== 'RUNNING'}>发布全体通知</Button>
+            disabled={!connected || locked || !content.trim() || status !== 'RUNNING'}>发布全体通知</Button>
         </div>
         {status !== 'RUNNING' && <Alert type="warning" showIcon title="当前运行未处于运行中状态，暂不能发布通知。" />}
       </form>
@@ -123,7 +126,7 @@ export function NoticeComposer({ runId, status, events }: {
                 <Typography.Text className="trace-id" data-testid="command-id">
                   {attempt.commandId ? `命令 ${attempt.commandId}` : `请求 ${attempt.request.request_id}`}
                 </Typography.Text>
-                {attempt.phase === 'uncertain' && <Button onClick={() => void send(attempt.request)}>重试原请求</Button>}
+                {attempt.phase === 'uncertain' && <Button disabled={!connected} onClick={() => void send(attempt.request)}>重试原请求</Button>}
                 {receipt.isError && !appliedEvent && <Typography.Text type="warning">回执查询暂时失败，将自动重试：{receipt.error.message}</Typography.Text>}
               </Space>
             } />

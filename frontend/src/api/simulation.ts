@@ -1,4 +1,5 @@
 import { ApiError, apiRequest } from './client';
+import type { FieldError } from './client';
 
 export type RunStatus = 'DRAFT' | 'READY' | 'RUNNING' | 'PAUSED' | 'FINISHED' | 'FAILED';
 export type JsonValue = string | number | boolean | null | JsonValue[] | { [key: string]: JsonValue };
@@ -9,6 +10,35 @@ export interface RunSummary {
   status: RunStatus;
   sim_time_ms: number;
   last_seq: number;
+  experiment_id: string;
+}
+
+export interface Position { x: number; y: number }
+export interface MoveSegment { route_id: string; path: Position[]; duration_ms: number }
+export interface Route extends MoveSegment {
+  from_location_id: string;
+  to_location_id: string;
+  bidirectional: boolean;
+}
+export interface MoveAction {
+  action_id: string;
+  type: 'MOVE';
+  from_location_id: string;
+  to_location_id: string;
+  segments: MoveSegment[];
+  started_at_ms: number;
+  ends_at_ms: number;
+  replaces_action_id?: string | null;
+}
+export interface DecisionStatus {
+  status: 'idle' | 'pending' | 'running' | 'failed';
+  source: 'rule';
+  summary: string | null;
+  error_code: string | null;
+}
+export interface Decision {
+  source: 'rule'; action: 'MOVE' | 'WAIT'; target: string | null;
+  summary: string; memory_refs: string[];
 }
 
 export interface AgentSummary {
@@ -16,11 +46,24 @@ export interface AgentSummary {
   name: string;
   location_id: string | null;
   location_name: string | null;
+  position: Position | null;
+  current_goal: string | null;
+  action: MoveAction | null;
+  plan_version: number;
+  last_decision: Decision | null;
+  decision_status: DecisionStatus | null;
 }
 
 export interface RunState extends RunSummary {
   agents: AgentSummary[];
-  locations: { location_id: string; name: string; is_open: boolean }[];
+  locations: { location_id: string; name: string; is_open: boolean; position: Position | null }[];
+  routes: Route[];
+  activities?: { activity_id: string; name: string; location_id: string; starts_at_ms: number; ends_at_ms: number }[];
+  run_epoch: number;
+  sim_speed: 1;
+  sampled_at: string;
+  recovery_reason: string | null;
+  rule_status: { mode: 'rule'; status: 'ok' | 'degraded'; failed_jobs: number; message: string | null };
 }
 
 export interface DomainEvent {
@@ -49,6 +92,14 @@ export interface NoticeRequest {
   payload: { content: string; recipient_agent_ids: string[] };
 }
 
+export type ControlKind = 'ValidateConfig' | 'StartRun' | 'PauseRun' | 'ResumeRun' | 'StopRun';
+export interface ControlRequest {
+  request_id: string;
+  type: ControlKind;
+  schema_version: 1;
+  payload: Record<string, never>;
+}
+
 export interface CommandReceipt {
   command_id: string;
   status: 'accepted' | 'pending' | 'deferred' | 'applied' | 'rejected';
@@ -63,27 +114,29 @@ export interface Memory {
   sim_time_ms: number;
 }
 
-export interface AgentDetail {
-  agent_id: string;
-  name: string;
-  location_id: string | null;
+export interface AgentDetail extends AgentSummary {
   memories: Memory[];
 }
 
-async function jsonRequest<T>(path: string, init: RequestInit = {}): Promise<T> {
+export async function jsonRequest<T>(path: string, init: RequestInit = {}): Promise<T> {
   const timeout = AbortSignal.timeout(10_000);
   const signal = init.signal ? AbortSignal.any([init.signal, timeout]) : timeout;
   const response = await apiRequest(path, { ...init, signal });
   if (!response.ok) {
     let detail = `请求失败（HTTP ${response.status}）`;
+    let fields: FieldError[] = [];
     try {
       const body: unknown = await response.json();
       if (body && typeof body === 'object' && 'detail' in body) {
         if (typeof body.detail === 'string') detail = body.detail;
-        else if (Array.isArray(body.detail)) detail = '提交内容不符合要求，请检查后重试。';
+        else if (Array.isArray(body.detail)) {
+          detail = '提交内容不符合要求，请检查后重试。';
+          fields = body.detail.filter((field): field is FieldError => field != null
+            && Array.isArray(field.loc) && typeof field.msg === 'string');
+        }
       }
     } catch { /* Preserve the HTTP status when the proxy sends a non-JSON error. */ }
-    throw new ApiError(detail, response.status);
+    throw new ApiError(detail, response.status, fields);
   }
   return response.json() as Promise<T>;
 }
@@ -96,10 +149,11 @@ export const getRunState = (runId: string, signal?: AbortSignal) =>
   jsonRequest<RunState>(`${runPath(runId)}/state`, { signal });
 export const listEvents = (runId: string, afterSeq: number, signal?: AbortSignal) =>
   jsonRequest<EventPage>(`${runPath(runId)}/events?after_seq=${afterSeq}&limit=100`, { signal });
-export const publishNotice = (runId: string, request: NoticeRequest) =>
+export const submitCommand = (runId: string, request: NoticeRequest | ControlRequest) =>
   jsonRequest<CommandReceipt>(`${runPath(runId)}/commands`, {
     method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(request),
   });
+export const publishNotice = (runId: string, request: NoticeRequest) => submitCommand(runId, request);
 export const getCommand = (runId: string, commandId: string, signal?: AbortSignal) =>
   jsonRequest<CommandReceipt>(`${runPath(runId)}/commands/${encodeURIComponent(commandId)}`, { signal });
 export const getAgent = (runId: string, agentId: string, signal?: AbortSignal) =>
