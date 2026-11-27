@@ -6,7 +6,8 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.application.decision_service import DecisionStatus, RuleStatus
 from app.application.workbench import (
-    AgentDetail, AgentView, DecisionSummaries, EventPage, LocationView, MemoryView, RunSummary, RunView,
+    AgentDetail, AgentView, DecisionSummaries, EventPage, LocationNoteView,
+    LocationView, MemoryView, RunBudgetView, RunSummary, RunView,
 )
 from app.domain.commands import CommandReceipt
 from app.domain.movement import action_position
@@ -25,17 +26,40 @@ def summary(run: Run) -> RunSummary:
     )
 
 
+def _xy(raw: dict | None) -> dict | None:
+    if not isinstance(raw, dict) or "x" not in raw or "y" not in raw:
+        return None
+    return {"x": raw["x"], "y": raw["y"]}
+
+
 def location_position(location: LocationState | None, locations: dict[str, dict]) -> dict | None:
     if location is None:
         return None
-    return location.state.get("position") or locations.get(location.location_id, {}).get("position")
+    return _xy(location.state.get("position") or locations.get(location.location_id, {}).get("position"))
+
+
+def _active_chatting_with(row: AgentState, sim_time_ms: int) -> str | None:
+    active_conv = row.state.get("active_conversation") if isinstance(row.state, dict) else None
+    if isinstance(active_conv, dict):
+        if row.action_type == "TALK" and row.action_payload.get("conversation_id") == active_conv.get("conversation_id"):
+            return active_conv.get("partner_agent_id")
+        if sim_time_ms < active_conv.get("locked_until_ms", 0):
+            return active_conv.get("partner_agent_id")
+        return None
+    return row.state.get("chatting_with") if isinstance(row.state, dict) else None
 
 
 def agent_view(row: AgentState, profile: dict, location: LocationState | None,
                location_configs: dict[str, dict], sim_time_ms: int, *, rule_enabled: bool) -> AgentView:
-    position = row.position or location_position(location, location_configs)
+    raw_pos = row.position or None
+    position = _xy(raw_pos) or location_position(location, location_configs)
+    arena_id = (raw_pos.get("arena_id") if isinstance(raw_pos, dict) else None) or (
+        location.state.get("arena_id") if location and isinstance(location.state, dict) else None
+    )
     action = None
     current_goal = None
+    emoji = None
+    activity_description = None
     if rule_enabled:
         completed = set(row.plan.get("completed_schedule_ids", []))
         completed.update(row.plan.get("superseded_schedule_ids", []))
@@ -53,12 +77,43 @@ def agent_view(row: AgentState, profile: dict, location: LocationState | None,
                 "replaces_action_id": row.action_payload.get("replaces_action_id"),
             }
             current_goal = action["to_location_id"]
-            position = action_position(action, sim_time_ms)
+            position = _xy(action_position(action, sim_time_ms))
+            emoji = row.action_payload.get("emoji")
+        elif row.action_id is not None and row.action_type in ("TALK", "WAIT", "JOIN_ACTIVITY"):
+            emoji = row.action_payload.get("emoji")
+            activity_description = row.action_payload.get("description")
+            if arena_id is None:
+                arena_id = row.action_payload.get("arena_id")
+    tier = profile.get("tier", "core")
+    if tier not in ("core", "background"):
+        tier = "core"
     return AgentView(
         agent_id=row.agent_id, name=profile.get("name", row.agent_id),
         location_id=row.location_id, location_name=location.name if location else None,
         position=position, current_goal=current_goal, action=action,
         plan_version=row.plan_version, last_decision=row.plan.get("last_decision") if rule_enabled else None,
+        sprite_key=profile.get("sprite_key", "default"),
+        tier=tier,
+        arena_id=arena_id,
+        emoji=emoji,
+        activity_description=activity_description,
+        chatting_with=_active_chatting_with(row, sim_time_ms) if rule_enabled else None,
+    )
+
+
+def _location_view(row: LocationState, location_configs: dict[str, dict]) -> LocationView:
+    state = row.state if isinstance(row.state, dict) else {}
+    raw_notes = state.get("notes") or ()
+    notes = tuple(LocationNoteView.model_validate(item) for item in raw_notes)
+    return LocationView(
+        location_id=row.location_id,
+        name=row.name,
+        is_open=row.is_open,
+        position=location_position(row, location_configs),
+        sector_id=state.get("sector_id"),
+        arena_id=state.get("arena_id"),
+        object_name=state.get("object_name"),
+        notes=notes,
     )
 
 
@@ -96,16 +151,29 @@ class PostgresWorkbenchQueries:
             config = run.config_snapshot
             location_configs = {location["location_id"]: location for location in config.get("locations", [])}
             profiles = {agent["agent_id"]: agent for agent in config.get("agents", [])}
-            rule_enabled = config.get("schema_version") == 2
+            schema_version = config.get("schema_version")
+            rule_enabled = schema_version in (2, 3)
+            simulation_mode = config.get("simulation_mode", "rule")
+            if simulation_mode not in ("rule", "hybrid"):
+                simulation_mode = "rule"
+            budget = (
+                RunBudgetView(
+                    used=run.model_requests_used,
+                    reserved=run.model_requests_reserved,
+                    max=run.max_model_requests,
+                )
+                if schema_version == 3
+                else None
+            )
             view = RunView(
                 **summary(run).model_dump(),
                 run_epoch=run.run_epoch, sampled_at=sample_time, recovery_reason=run.recovery_reason,
                 routes=config.get("routes", []) if rule_enabled else (),
                 activities=config.get("activities", []) if rule_enabled else (),
-                locations=tuple(LocationView(
-                    location_id=row.location_id, name=row.name, is_open=row.is_open,
-                    position=location_position(row, location_configs),
-                ) for row in locations),
+                map_id=config.get("map_id") if schema_version == 3 else None,
+                simulation_mode=simulation_mode,
+                budget=budget,
+                locations=tuple(_location_view(row, location_configs) for row in locations),
                 agents=tuple(agent_view(
                     row, profiles.get(row.agent_id, {}), by_location_id.get(row.location_id),
                     location_configs, run.sim_time_ms, rule_enabled=rule_enabled,
@@ -146,7 +214,7 @@ class PostgresWorkbenchQueries:
             config = run.config_snapshot
             profile = next((a for a in config.get("agents", []) if a["agent_id"] == agent_id), {})
             location_configs = {item["location_id"]: item for item in config.get("locations", [])}
-            rule_enabled = config.get("schema_version") == 2
+            rule_enabled = config.get("schema_version") in (2, 3)
             actor = agent_view(state, profile, location, location_configs, run.sim_time_ms,
                                rule_enabled=rule_enabled)
             memories = (await session.scalars(select(Memory).where(

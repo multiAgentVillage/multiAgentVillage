@@ -15,17 +15,65 @@ export interface AgentConfig {
   goals: string[];
   initial_location_id: string;
   schedule: ScheduleItem[];
+  tier?: 'core' | 'background';
+  sprite_key?: string;
+  initial_memories?: string[];
+  relationships?: Record<string, string>;
 }
 
-export interface CampusConfig {
+export interface LocationConfig {
+  location_id: string;
+  name: string;
+  position: Position;
+  capacity: number | null;
+}
+
+export interface ActivityConfig {
+  activity_id: string;
+  name: string;
+  location_id: string;
+  starts_at_ms: number;
+  ends_at_ms: number;
+}
+
+export interface CampusConfigV2 {
   schema_version: 2;
   name: string;
   seed: number;
-  locations: { location_id: string; name: string; position: Position; capacity: number | null }[];
+  locations: LocationConfig[];
   routes: Route[];
   agents: AgentConfig[];
-  activities: { activity_id: string; name: string; location_id: string; starts_at_ms: number; ends_at_ms: number }[];
+  activities: ActivityConfig[];
 }
+
+export interface CampusConfigV3 {
+  schema_version: 3;
+  name: string;
+  seed: number;
+  map_id: string;
+  simulation_mode: 'rule' | 'hybrid';
+  budget: {
+    max_model_requests: number;
+    max_input_tokens_per_call: number;
+    max_output_tokens_per_call: number;
+  };
+  perception: {
+    vision_radius_tiles: number;
+    attention_bandwidth: number;
+    encounter_cooldown_ms: number;
+  };
+  dialogue: {
+    max_turns: number;
+    turn_duration_ms: number;
+    max_message_chars: number;
+  };
+  locations: LocationConfig[];
+  routes: Route[];
+  agents: AgentConfig[];
+  activities: ActivityConfig[];
+}
+
+export type CampusConfig = CampusConfigV2 | CampusConfigV3;
 
 export interface ExperimentSummary { experiment_id: string; name: string; updated_at: string }
 export interface Experiment extends ExperimentSummary { config: CampusConfig | { schema_version?: 1 } }
@@ -38,7 +86,12 @@ const data = (method: 'POST' | 'PUT', payload: object) => ({
   method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload),
 });
 
-export const getTemplate = () => jsonRequest<{ template_id: 'campus-w2'; name: string; config: CampusConfig }>('/templates/campus-w2');
+export const getTemplate = () =>
+  jsonRequest<{ template_id: 'campus-w2'; name: string; config: CampusConfigV2 }>('/templates/campus-w2');
+export const getV3Template = (preset: 'demo8' = 'demo8') =>
+  jsonRequest<{ template_id: 'campus-v3'; name: string; config: CampusConfigV3 }>(
+    `/templates/campus-v3?preset=${encodeURIComponent(preset)}`,
+  );
 export const listExperiments = (signal?: AbortSignal) =>
   jsonRequest<{ items: ExperimentSummary[] }>('/experiments', { signal });
 export const getExperiment = (id: string) => jsonRequest<Experiment>(experimentPath(id));

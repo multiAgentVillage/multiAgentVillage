@@ -50,8 +50,11 @@ class PostgresSchedulerSource:
             if run.status != RunStatus.RUNNING.value:
                 return ()
             agents = (await session.scalars(select(AgentState).where(
-                AgentState.run_id == run_id, AgentState.action_id.is_not(None),
-                AgentState.action_type == "MOVE", AgentState.action_ends_at_ms <= run.sim_time_ms,
+                AgentState.run_id == run_id,
+                AgentState.action_id.is_not(None),
+                AgentState.action_type.in_(("MOVE", "TALK", "WAIT", "JOIN_ACTIVITY")),
+                AgentState.action_ends_at_ms.is_not(None),
+                AgentState.action_ends_at_ms <= run.sim_time_ms,
             ).order_by(AgentState.agent_id))).all()
             actions = []
             for agent in agents:

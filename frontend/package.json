@@ -8,6 +8,7 @@
   },
   "scripts": {
     "test": "node --experimental-strip-types --test tests/*.test.ts",
+    "assets:generate": "node scripts/generate-pixel-assets.mjs",
     "dev": "vite --host 0.0.0.0",
     "typecheck": "tsc -p tsconfig.app.json --noEmit && tsc -p tsconfig.node.json --noEmit",
     "build": "npm run typecheck && vite build",
@@ -16,6 +17,7 @@
   "dependencies": {
     "@tanstack/react-query": "5.105.3",
     "antd": "6.7.0",
+    "phaser": "^3.90.0",
     "react": "19.3.1",
     "react-dom": "19.3.1",
     "zustand": "5.0.16"

@@ -4,7 +4,7 @@ from typing import Literal
 
 from pydantic import Field, StrictBool, StrictStr, model_validator
 
-from app.domain.configuration import PositionConfig
+from app.domain.configuration import BoundedId, PositionConfig
 from app.domain.contract_types import ContractModel, Identifier, NonNegativeInt, PositiveInt
 
 
@@ -84,3 +84,11 @@ class ActionProposal(ContractModel):
     source: Literal["model", "rule"]
     summary: StrictStr
     memory_refs: tuple[Identifier, ...] = ()
+    # --- v3 optional fields (defaults preserve full W2 compatibility) ---
+    message: StrictStr | None = None
+    end_conversation: StrictBool = False
+    conversation_id: BoundedId | None = None
+    activity_description: StrictStr | None = None
+    emoji: StrictStr | None = None
+    duration_ms: PositiveInt | None = None
+    location_note: StrictStr | None = None

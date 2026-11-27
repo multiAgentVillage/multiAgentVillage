@@ -1,10 +1,11 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import type { MoveAction } from '../src/api/simulation.ts';
+import type { MoveAction, RunState } from '../src/api/simulation.ts';
 import {
-  advanceDisplayClock, displayTurnPosition, movePosition, moveTime, prepareDisplayTurn,
-  startDisplayClock, syncDisplayClock, unfinishedArrival,
+  advanceDisplayClock, displayTurnPose, displayTurnPosition, movePose, movePosition, moveTime, prepareDisplayTurn,
+  resolveDirection, startDisplayClock, syncDisplayClock, unfinishedArrival,
 } from '../src/features/workbench/map-motion.ts';
+import { CampusMotionEngine } from '../src/features/workbench/map/motion-engine.ts';
 
 const move: MoveAction = {
   action_id: 'move-1', type: 'MOVE', from_location_id: 'teaching', to_location_id: 'hall',
@@ -76,5 +77,169 @@ test('a redirect joins the old displayed pose to the authoritative turn point in
     assert.deepEqual(displayTurnPosition(turn, displayTime), movePosition(move, displayTime));
     assert.deepEqual(displayTurnPosition(turn, turn.endsOnDisplayMs), movePosition(move, next.started_at_ms));
     assert.ok(turn.endsOnDisplayMs > displayTime);
+  }
+});
+
+test('movePose resolves 4-way facing along orthogonal legs and preserves fallback on zero delta', () => {
+  assert.equal(resolveDirection(32, 0), 'right');
+  assert.equal(resolveDirection(-32, 0), 'left');
+  assert.equal(resolveDirection(0, 32), 'down');
+  assert.equal(resolveDirection(0, -32), 'up');
+  assert.equal(resolveDirection(0, 0, 'left'), 'left');
+
+  const leg1 = movePose(move, 6800);
+  assert.deepEqual(leg1, { x: 200, y: 0, direction: 'right' });
+
+  const leg2 = movePose(move, 8000);
+  assert.equal(leg2?.direction, 'down');
+
+  const old = { action: move, startsOnDisplayMs: move.started_at_ms };
+  const next = { ...move, action_id: 'redirect', replaces_action_id: move.action_id, started_at_ms: 6000 };
+  const turn = prepareDisplayTurn(old, next, 6500);
+  assert.ok(turn);
+  // Turning backwards from 6500 toward 6000 along a rightward leg faces left.
+  assert.equal(displayTurnPose(turn, 6516)?.direction, 'left');
+});
+
+test('CampusMotionEngine freezes coordinates and clock immediately on PAUSED, disconnect, and reload', () => {
+  const makeRun = (status: RunState['status'], simTimeMs: number, posX: number): RunState => ({
+    run_id: 'run-freeze',
+    experiment_id: 'exp-1',
+    name: 'v3 冻结校验',
+    status,
+    sim_time_ms: simTimeMs,
+    last_seq: 10,
+    map_id: 'campus-grid-v1',
+    run_epoch: 1,
+    sim_speed: 1,
+    sampled_at: '2026-11-28T00:00:00Z',
+    recovery_reason: null,
+    routes: [],
+    locations: [{ location_id: 'teaching', name: '教学楼', is_open: true, position: { x: 0, y: 0 } }],
+    rule_status: { mode: 'rule', status: 'ok', failed_jobs: 0, message: null },
+    agents: [{
+      agent_id: 'a1',
+      name: '陈宇',
+      location_id: null,
+      location_name: null,
+      position: { x: posX, y: 0 },
+      current_goal: 'hall',
+      action: move,
+      plan_version: 2,
+      last_decision: null,
+      decision_status: null,
+      sprite_key: 'student-1',
+    }],
+  });
+
+  const engine = new CampusMotionEngine();
+  engine.syncSnapshot(makeRun('RUNNING', 6000, 93), true, 1000, 'a1');
+  const running1 = engine.step(1200);
+  assert.equal(running1.frozen, false);
+  assert.equal(running1.poses[0].phase, 'moving');
+  assert.equal(running1.poses[0].direction, 'right');
+  const movedX = running1.poses[0].x;
+  assert.ok(movedX > 93);
+
+  // Disconnect while RUNNING: hold last visible pose & clock completely frozen.
+  engine.syncSnapshot(makeRun('RUNNING', 6000, 93), false, 1250, 'a1');
+  const offline1 = engine.step(1400);
+  const offline2 = engine.step(2800);
+  assert.equal(offline1.frozen, true);
+  assert.equal(offline1.poses[0].phase, 'disconnected');
+  assert.equal(offline1.poses[0].x, movedX);
+  assert.equal(offline2.poses[0].x, movedX);
+  assert.equal(offline2.displayTimeMs, offline1.displayTimeMs);
+
+  // PAUSED: snap immediately to authoritative server position and never extrapolate.
+  engine.syncSnapshot(makeRun('PAUSED', 6800, 200), true, 3000, 'a1');
+  const paused1 = engine.step(3000);
+  const paused2 = engine.step(6000);
+  assert.equal(paused1.frozen, true);
+  assert.equal(paused1.poses[0].phase, 'paused');
+  assert.equal(paused1.poses[0].x, 200);
+  assert.equal(paused2.poses[0].x, 200);
+  assert.equal(paused2.displayTimeMs, 6800);
+});
+
+test('fresh CampusMotionEngine restores 4-way direction on PAUSED reload while strictly locking authoritative coords', () => {
+  const multiLegMove: MoveAction = {
+    action_id: 'move-grid-1',
+    type: 'MOVE',
+    from_location_id: 'dorm-lounge',
+    to_location_id: 'cafeteria-counter',
+    started_at_ms: 1000,
+    ends_at_ms: 10000,
+    segments: [
+      {
+        route_id: 'grid:campus-grid-v1',
+        duration_ms: 9000,
+        // 3 equal-length orthogonal legs (300px each -> 3000ms each): right -> up -> left
+        path: [
+          { x: 300, y: 752 },
+          { x: 600, y: 752 },
+          { x: 600, y: 452 },
+          { x: 300, y: 452 },
+        ],
+      },
+    ],
+  };
+
+  const cases: Array<{ simTimeMs: number; authX: number; authY: number; expectedDir: 'right' | 'up' | 'left' }> = [
+    { simTimeMs: 2500, authX: 448.9, authY: 752, expectedDir: 'right' },
+    { simTimeMs: 5500, authX: 600, authY: 601.2, expectedDir: 'up' },
+    { simTimeMs: 8500, authX: 451.4, authY: 452, expectedDir: 'left' },
+  ];
+
+  for (const tc of cases) {
+    // Fresh instance simulates full browser page reload (empty lastDirections).
+    const reloadedEngine = new CampusMotionEngine();
+    const pausedRun: RunState = {
+      run_id: 'run-paused-reload',
+      experiment_id: 'exp-v3',
+      name: 'v3 暂停刷新朝向校验',
+      status: 'PAUSED',
+      sim_time_ms: tc.simTimeMs,
+      last_seq: 20,
+      map_id: 'campus-grid-v1',
+      run_epoch: 1,
+      sim_speed: 1,
+      sampled_at: '2026-11-28T02:00:00Z',
+      recovery_reason: null,
+      routes: [],
+      locations: [],
+      rule_status: { mode: 'rule', status: 'ok', failed_jobs: 0, message: null },
+      agents: [{
+        agent_id: 'agent-walker',
+        name: '王悦',
+        location_id: null,
+        location_name: null,
+        position: { x: tc.authX, y: tc.authY },
+        current_goal: 'cafeteria-counter',
+        action: multiLegMove,
+        plan_version: 2,
+        last_decision: null,
+        decision_status: null,
+        sprite_key: 'student-5',
+        activity_description: '赶去食堂吃午饭',
+      }],
+    };
+
+    reloadedEngine.syncSnapshot(pausedRun, true, 1000);
+    const first = reloadedEngine.step(1000);
+    const later = reloadedEngine.step(5000);
+
+    assert.equal(first.frozen, true);
+    assert.equal(later.frozen, true);
+    assert.equal(first.poses[0].phase, 'paused');
+    assert.equal(first.poses[0].direction, tc.expectedDir);
+    assert.equal(later.poses[0].direction, tc.expectedDir);
+    // Coordinates MUST stay strictly locked to authoritative server position (zero interpolation overwrite & zero drift).
+    assert.equal(first.poses[0].x, tc.authX);
+    assert.equal(first.poses[0].y, tc.authY);
+    assert.equal(later.poses[0].x, tc.authX);
+    assert.equal(later.poses[0].y, tc.authY);
+    assert.equal(later.displayTimeMs, tc.simTimeMs);
+    assert.equal(first.poses[0].activityDescription, '赶去食堂吃午饭');
   }
 });

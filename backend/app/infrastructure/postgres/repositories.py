@@ -26,9 +26,9 @@ from app.domain.errors import CommandDecodeError
 from app.domain.events import DomainEvent, EventDraft
 from app.domain.memento import WorldMemento
 from app.domain.run_states import RunStatus
-from app.domain.world import World, AgentRuntime, LocationRuntime, ExecutionContext
+from app.domain.world import ActivityRuntime, AgentRuntime, ExecutionContext, LocationRuntime, World
 from app.infrastructure.postgres.models import (
-    AgentState, CommandRecord, EventRecord, LocationState, OutboxRecord, Run,
+    Activity, AgentState, CommandRecord, EventRecord, LocationState, OutboxRecord, Run,
 )
 
 
@@ -208,6 +208,9 @@ class PostgresWorldRepository:
         location_rows = (await self.session.scalars(select(LocationState).where(
             LocationState.run_id == run_id,
         ))).all()
+        activity_rows = (await self.session.scalars(select(Activity).where(
+            Activity.run_id == run_id,
+        ))).all()
         has_started = await self.session.scalar(select(EventRecord.event_id).where(
             EventRecord.run_id == run_id, EventRecord.type == "RunStarted",
         ).limit(1)) is not None
@@ -222,12 +225,19 @@ class PostgresWorldRepository:
                 plan=deepcopy(row.plan), position=deepcopy(row.position), action_id=row.action_id,
                 action_type=row.action_type, action_payload=deepcopy(row.action_payload),
                 action_started_at_ms=row.action_started_at_ms, action_ends_at_ms=row.action_ends_at_ms,
-                state=deepcopy(row.state),
+                state=deepcopy(row.state), activity_id=row.activity_id,
             ) for row in agent_rows},
             locations={row.location_id: LocationRuntime(
                 location_id=row.location_id, is_open=row.is_open, resource_version=row.resource_version,
                 position=dict(row.state.get("position", {})),
+                state=deepcopy(row.state),
             ) for row in location_rows},
+            activities={row.activity_id: ActivityRuntime(
+                activity_id=row.activity_id, location_id=row.location_id, name=row.name,
+                starts_at_ms=row.starts_at_ms, ends_at_ms=row.ends_at_ms, status=row.status,
+                resource_version=row.resource_version, participants=list(row.participants),
+                state=deepcopy(row.state),
+            ) for row in activity_rows},
         )
         self.loaded[run_id] = (record, world)
         return world
@@ -242,9 +252,31 @@ class PostgresWorldRepository:
         record.recovery_reason = world.recovery_reason
         for agent_id, agent in world.agents.items():
             row = await self.session.get(AgentState, (world.run_id, agent_id))
-            for field in ("location_id", "plan_version", "plan", "position", "action_id", "action_type",
-                          "action_payload", "action_started_at_ms", "action_ends_at_ms", "state"):
+            for field in ("location_id", "activity_id", "plan_version", "plan", "position", "action_id",
+                          "action_type", "action_payload", "action_started_at_ms", "action_ends_at_ms", "state"):
                 setattr(row, field, deepcopy(getattr(agent, field)))
+        for location_id, location in world.locations.items():
+            row = await self.session.get(LocationState, (world.run_id, location_id))
+            if row is not None and (
+                row.is_open != location.is_open
+                or row.resource_version != location.resource_version
+                or row.state != location.state
+            ):
+                row.is_open = location.is_open
+                row.resource_version = location.resource_version
+                row.state = deepcopy(location.state)
+        for activity_id, activity in world.activities.items():
+            row = await self.session.get(Activity, (world.run_id, activity_id))
+            if row is not None and (
+                row.status != activity.status
+                or row.resource_version != activity.resource_version
+                or row.participants != activity.participants
+                or row.state != activity.state
+            ):
+                row.status = activity.status
+                row.resource_version = activity.resource_version
+                row.participants = list(activity.participants)
+                row.state = deepcopy(activity.state)
         # EventStore owns seq allocation after this save; never replace it here.
         await self.session.flush()
 

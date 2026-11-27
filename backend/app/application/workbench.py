@@ -22,19 +22,33 @@ class RunSummary(ContractModel):
     last_seq: NonNegativeInt
 
 
+class LocationNoteView(ContractModel):
+    note_id: Identifier
+    author_agent_id: Identifier
+    text: str
+    sim_time_ms: NonNegativeInt
+
+
 class LocationView(ContractModel):
     location_id: Identifier
     name: str
     is_open: bool
     position: PositionConfig | None
+    sector_id: str | None = None
+    arena_id: str | None = None
+    object_name: str | None = None
+    notes: tuple[LocationNoteView, ...] = ()
 
 
 class LastDecisionView(ContractModel):
-    source: Literal["rule"]
-    action: Literal["MOVE", "WAIT"]
+    source: Literal["rule", "model"]
+    action: Literal["MOVE", "TALK", "WAIT", "JOIN_ACTIVITY"]
     target: Identifier | None
     summary: str
     memory_refs: tuple[Identifier, ...]
+    emoji: str | None = None
+    activity_description: str | None = None
+    message: str | None = None
 
 
 class AgentView(ContractModel):
@@ -48,6 +62,18 @@ class AgentView(ContractModel):
     plan_version: NonNegativeInt
     last_decision: LastDecisionView | None
     decision_status: DecisionStatus = Field(default_factory=DecisionStatus)
+    sprite_key: str = "default"
+    tier: Literal["core", "background"] = "core"
+    arena_id: str | None = None
+    emoji: str | None = None
+    activity_description: str | None = None
+    chatting_with: str | None = None
+
+
+class RunBudgetView(ContractModel):
+    used: NonNegativeInt
+    reserved: NonNegativeInt
+    max: NonNegativeInt
 
 
 class RunView(RunSummary):
@@ -60,6 +86,9 @@ class RunView(RunSummary):
     routes: tuple[RouteConfig, ...] = ()
     activities: tuple[ActivityConfig, ...] = ()
     rule_status: RuleStatus = Field(default_factory=RuleStatus)
+    map_id: str | None = None
+    simulation_mode: Literal["rule", "hybrid"] = "rule"
+    budget: RunBudgetView | None = None
 
 
 class MemoryView(ContractModel):

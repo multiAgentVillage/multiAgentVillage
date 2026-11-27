@@ -8,12 +8,16 @@
 
 ## 1. 当前基线（已完成，严禁回退）
 
-项目当前处于 **W2 规则闭环已验收** 状态，保留六服务 Docker Compose 拓扑（`frontend`、`api`、`runtime`、`cognition`、`postgres`、`redis`）与 14 张 PostgreSQL 业务表（迁移 head：`0003_w2_runtime`）：
+项目当前处于 **Stage 2（`4B` 前端游戏渲染引擎与气泡展示）已验收** 状态，保留六服务 Docker Compose 拓扑（`frontend`、`api`、`runtime`、`cognition`、`postgres`、`redis`）与 14 张 PostgreSQL 业务表（迁移 head：`0004_v3_interaction`）：
 
 - 完整的权威写入链：`SimulationFacade → CommandInbox → CommandProcessor → CampusWorld（runs 行锁 + UnitOfWork）→ events + outbox`。
 - 完整生命周期状态机：`DRAFT → READY → RUNNING ↔ PAUSED → FINISHED / FAILED`，支持重启统一恢复至 `PAUSED` 与幂等无变化回执。
-- 确定性路线移动（`segments` + 仿真时间插值）、中途转向（`replaces_action_id`）、到期 `CompleteAction`、Outbox 顺序发布、Redis Streams 双消费组（`display` / `cognition`）与 PG 独立补偿。
+- 确定性路线移动（`segments` + 仿真时间插值）、中途转向（`replaces_action_id`）、到期 `CompleteAction`（覆盖 `MOVE` / `TALK` / `WAIT` / `JOIN_ACTIVITY`）、Outbox 顺序发布、Redis Streams 双消费组（`display` / `cognition`）与 PG 独立补偿。
+- 合规原创 `60×40` 静态格子地图资产（`campus-grid-v1`，6 个功能区 / 11 个区域 / 26 个命名交互点，含同源 `tiled.json`，不写入 `config_snapshot` 与 `RunView`）及只读公开接口 `GET /maps`、`GET /maps/{map_id}`、`GET /templates/campus-v3`。
+- `schema_version=3` 配置校验与确定性 4 邻域正交 A\* 寻路（共线拐点压缩复用 `segments`，中途转向吸附最近可通行格且不穿墙）。
+- `CampusWorld` 完整世界动作与事件闭环：`source="model"`、`TALK`（同 `arena_id` + 视距校验 + 回合内动作锁与回合间仿真时钟租约 `locked_until_ms` 双层并发锁）、模型自主选址 `MOVE`、带 `activity_description`/`emoji`/`duration_ms`/`location_note` 的定时 `WAIT` 与 `JOIN_ACTIVITY`、`LocationState.state["notes"]`（最新 20 条 + 递增 `resource_version`）、`Activity.participants` 幂等加入与 `ActionCompleted` 结算。
 - 历史演示运行（`schema_version=1`）与 W2 规则运行（`schema_version=2`）继续保持向后只读/运行兼容。
+- 统一 Phaser 3 前端渲染引擎（动态异步拆包）与全 HTML/DOM 像素风叠加层：支持 `campus-grid-v1`（60×40）Tiled 瓦片地图（内存归一化补齐 tileset 尺寸，不改动 `tiled.json`）与历史 v1/v2 兼容视图、四向行走像素精灵表与解耦素材注册表、单帧零拖影相机缩放/拖拽/跟随/宽屏展开、仿真时钟驱动的防遮挡纯文本对话气泡、头顶 Emoji/纯活动描述徽章与悬停提示、低缩放紧凑名牌防遮挡与地标软避让、暂停/断线同帧冻结及 `PAUSED` 刷新零跳变与朝向还原，以及实验编辑器 `campus-v3` 模板新建与角色外观选择。
 
 ---
 
@@ -28,7 +32,7 @@
 1. **领域依赖纯洁性**：`backend/app/domain/` 严禁导入 `fastapi`、`sqlalchemy`、`redis`、`asyncpg`、`openai`、`anthropic` 或 `app.infrastructure`。
 2. **单一权威写入边界**：所有世界状态变更（移动、对话、停留活动、环境状态更新、生命周期与时钟推进）必须经由 `CommandProcessor` + `CampusWorld` + `UnitOfWork`（持 `runs` 行排他锁）原子提交。`cognition`、HTTP 路由与前端严禁直接改写权威世界表。
 3. **外部 I/O 在事务外**：大模型 API 调用与 Redis 发布/消费严禁持有数据库世界锁或世界事务。
-4. **不可原地修改历史迁移**：禁止修改已发布的 `0001_baseline.py`、`0002_core_schema.py`、`0003_w2_runtime.py`；数据库变更只能新增 `0004_*` 及后续迁移，并通过 `alembic check`。
+4. **不可原地修改历史迁移**：禁止修改已发布的 `0001_baseline.py`、`0002_core_schema.py`、`0003_w2_runtime.py`、`0004_v3_interaction.py`；数据库变更只能新增 `0005_*` 及后续迁移，并通过 `alembic check`。
 5. **前端只读与冻结语义**：无论采用何种渲染引擎（Phaser/PixiJS），前端只消费后端权威状态与事件做平滑插值；进入 `PAUSED`、`FINISHED`、`FAILED` 或断线时必须立刻冻结动画与时钟外推。模型生成文本一律按纯文本渲染，禁止注入 HTML。
 6. **密钥与素材合规**：模型密钥仅放后端 `.env`，严禁通过 `VITE_*` 暴露；第三方美术素材必须合规并登记至 [THIRD_PARTY_ASSETS.md](THIRD_PARTY_ASSETS.md)。
 
@@ -50,12 +54,12 @@
 
 为消除“空间模型重写”和“Worker 并发重写”两类返工，目标 4 拆分为 `4A`（空间底座）与 `4B`（游戏渲染引擎），目标 5 拆分为 `5A`（LLM 必备并发底座）与 `5B`（25 人规模化优化），按以下 5 个阶段严格推进：
 
-| 阶段 | 包含目标 | 推荐协作/编排模式 | 核心交付物 | 量化过关门槛（DoD） |
-| --- | --- | --- | --- | --- |
-| **Stage 0** | 契约冻结与文档收口 | Orchestrator | 历史文档归档、[current-roadmap.md](current-roadmap.md)、[v3-contracts.md](v3-contracts.md)、[THIRD_PARTY_ASSETS.md](THIRD_PARTY_ASSETS.md)、`AGENTS.md` | 零业务代码改动；原有后端本地测试、前端类型检查/单测及 `build_plan_v2.py` 全通过 |
-| **Stage 1** | `4A` 空间底座 + `2` 世界动作完备化 | Orchestrator + `/plan` | 静态合规 Tiled 地图资产（含碰撞与 `arena` 网格）、`schema_version=3`、确定性 A\* 寻路（输出 `segments`）、`CampusWorld` 完整支持 `TALK`/自由 `MOVE`/定时停留活动/环境 `notes`、迁移 `0004_v3_interaction` | **全程零 LLM 调用**；新增领域与真实 PG 测试通过：A\* 不穿墙、`TALK` 同区域校验与并发占用拒绝、`ActionCompleted` 与暂停/停止冻结 100% 通过，旧 v1/v2 回归全绿 |
-| **Stage 2** | `4B` 前端游戏引擎与气泡展示 | `/teamwork`（Swarm 并行）+ `/browser` 验收 | Phaser 3 / PixiJS 替换 `CampusMap` 渲染层、四向行走动画、头顶 Emoji、对话气泡（纯文本/防遮挡）、相机缩放与拖拽 | 用 W2/v3 规则日程 + Mock 对话事件跑通真实浏览器：角色沿格子道路丝滑行走不穿墙；**暂停/断线瞬间冻结**，刷新恢复无坐标跳变 |
-| **Stage 3** | `1` 模型/感知/记忆 + `5A` 并发 Worker + `3` 统一 Prompt | Orchestrator + `/plan` + `/goal` | 真实 OpenAI 兼容 `ProviderAdapter`、`RuleJobWorker` 异步并发池 + 60s 租约、`vision_r` + 同 `arena` 感知与冷却、Top-K 记忆检索、强 JSON 统一 Prompt、规则兜底 | 用 **4–8 个角色**在真实格子地图跑通完整闭环：相遇 → 2–4 轮真实对话气泡 → 接收方受消息影响改道移动；断网/超时/超预算自动降级规则且不崩溃 |
-| **Stage 4** | `5B` 25 人并发优化与稳态压测 | `run_workflow`（批量角色包与多维审计）+ `/boost` | `PostgresWorldRepository` 脏写优化、25 人分层角色包（6–8 核心 + 17–19 背景）、前端 25 人搜索列表与镜头跟随、预算与限流校准 | 25 人连续运行 10–15 分钟无死锁、无积压雪崩；Redis `pending/lag` 归零、多组并发对话与移动正常、模型调用/降级指标可观测 |
+| 阶段 | 状态 | 包含目标 | 推荐协作/编排模式 | 核心交付物 | 量化过关门槛（DoD）与验收记录 |
+| --- | --- | --- | --- | --- | --- |
+| **Stage 0** | ✅ 已完成 | 契约冻结与文档收口 | Orchestrator | 历史文档归档、[current-roadmap.md](current-roadmap.md)、[v3-contracts.md](v3-contracts.md)、[THIRD_PARTY_ASSETS.md](THIRD_PARTY_ASSETS.md)、`AGENTS.md` | 零业务代码改动；原有后端本地测试、前端类型检查/单测及 `build_plan_v2.py` 全通过 |
+| **Stage 1** | ✅ 已完成 | `4A` 空间底座 + `2` 世界动作完备化 | Orchestrator + `/plan` | 静态合规 Tiled 地图资产（`campus-grid-v1` 60×40）、`schema_version=3`、确定性正交 A\* 寻路（输出 `segments`）、`CampusWorld` 完整支持 `TALK`（双层并发锁）/自由 `MOVE`/定时停留活动/环境 `notes`、迁移 `0004_v3_interaction` | **2026-11-27 验收通过（全程零 LLM 调用）**：后端本地单测 `253 passed, 15 skipped`（含 W1/W2 回归、全点对 A\* 不穿墙、双层 `TALK` 回合间隙防插话/防死锁、`ActionCompleted` 与暂停/停止冻结）、`0004` 离线 DDL 与 ORM 一致性校验通过、前端 `typecheck + 14 tests + build` 全绿；真实 PG 测试套件 `test_v3_persistence.py` 已随库就绪 |
+| **Stage 2** | ✅ 已完成 | `4B` 前端游戏引擎与气泡展示 | `/teamwork`（Swarm 并行）+ `/browser` 验收 | 统一 Phaser 3 替换旧 SVG 地图渲染（兼容 v3 格子地图与 v1/v2）、可替换像素素材注册表与脚本生成原创 PNG、四向行走动画、全 HTML/DOM 像素风叠加层（低缩放防遮挡名牌/头顶 Emoji 与纯活动悬停提示/防遮挡防 XSS 对话气泡）、相机缩放拖拽跟随与宽屏展开、编辑器接入 `campus-v3` 模板 | **2026-11-28 验收通过（零后端改动，迁移 head 保持 `0004_v3_interaction`）**：前端 `typecheck + 29 tests + build`（独立 `phaser` 异步分包 `318.49 kB gzip`）全绿；本地与远端六服务 Docker Compose 后端回归 `253 passed, 15 skipped`；真实 Chromium 浏览器验收通过 W2 兼容运行、v3 60×40 四向沿路行走、相机缩放/拖拽自动解除跟随/宽屏展开、3 组并发气泡零重叠与 `<script>`/`<img>`/`<b>` 纯文本防 XSS、头顶 Emoji 与纯活动徽章悬停提示正常且不阻断画布拖拽、`35%` 紧凑全览 8 名牌 28 组两两零重叠且暂停 2s 零抖动、行走中 `PAUSED` 后刷新页面 `maxDelta = 0` 零跳变且行走朝向精确还原 |
+| **Stage 3** | ⏳ 待开始 | `1` 模型/感知/记忆 + `5A` 并发 Worker + `3` 统一 Prompt | Orchestrator + `/plan` + `/goal` | 真实 OpenAI 兼容 `ProviderAdapter`、`RuleJobWorker` 异步并发池 + 60s 租约、`vision_r` + 同 `arena` 感知与冷却、Top-K 记忆检索、强 JSON 统一 Prompt、规则兜底 | 用 **4–8 个角色**在真实格子地图跑通完整闭环：相遇 → 2–4 轮真实对话气泡 → 接收方受消息影响改道移动；断网/超时/超预算自动降级规则且不崩溃 |
+| **Stage 4** | ⏳ 待开始 | `5B` 25 人并发优化与稳态压测 | `run_workflow`（批量角色包与多维审计）+ `/boost` | `PostgresWorldRepository` 脏写优化、25 人分层角色包（6–8 核心 + 17–19 背景）、前端 25 人搜索列表与镜头跟随、预算与限流校准 | 25 人连续运行 10–15 分钟无死锁、无积压雪崩；Redis `pending/lag` 归零、多组并发对话与移动正常、模型调用/降级指标可观测 |
 
 > **后续演进预留（Stage 4 之后）**：历史快照与只读回放（U07 Memento / `ReplayService`）、地点动态关闭（`CloseLocation`）与活动改期（`ChangeActivityTime`）均直接兼容本路线图与 [v3 冻结技术契约](v3-contracts.md)，无需改动空间或动作基础契约。

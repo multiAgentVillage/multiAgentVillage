@@ -7,6 +7,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.application.runs import CreateRunResult, CreationRunSummary, RunCreationService
 from app.domain.configuration import validate_config
+from app.domain.maps import load_map_manifest
 from app.infrastructure.postgres.experiments import ExperimentNotFound, validate_identifier
 from app.infrastructure.postgres.models import Activity, AgentState, Experiment, LocationState, Run
 from app.infrastructure.postgres.repositories import RequestConflict
@@ -40,15 +41,74 @@ class PostgresRunCreationStore:
             if experiment is None:
                 raise ExperimentNotFound(experiment_id)
             config = validate_config(deepcopy(experiment.config))
-            created_id = (await session.execute(insert(Run).values(
+            run_values = dict(
                 run_id=run_id, experiment_id=experiment_id, status="DRAFT", config_snapshot=config,
                 sim_time_ms=0, last_seq=0, run_epoch=0,
+            )
+            if config["schema_version"] == 3:
+                budget = config.get("budget") or {}
+                run_values.update(
+                    max_model_requests=budget.get("max_model_requests", 2000),
+                    max_input_tokens_per_call=budget.get("max_input_tokens_per_call", 3000),
+                    max_output_tokens_per_call=budget.get("max_output_tokens_per_call", 400),
+                )
+            created_id = (await session.execute(insert(Run).values(
+                **run_values,
             ).on_conflict_do_nothing(index_elements=[Run.run_id]).returning(Run.run_id))).scalar_one_or_none()
             record = (await session.scalars(select(Run).where(Run.run_id == run_id).with_for_update())).one()
             if record.experiment_id != experiment_id:
                 raise RequestConflict("运行标识已用于其他实验")
             if created_id is None:
                 return CreateRunResult(created=False, run=creation_summary(record))
+
+            if config["schema_version"] == 3:
+                manifest = load_map_manifest(config["map_id"])
+                spots = manifest.spot_map()
+                location_rows = []
+                agent_positions = {}
+                for location in config["locations"]:
+                    spot = spots[location["location_id"]]
+                    pos_dict = {"x": spot.position.x, "y": spot.position.y}
+                    tile_dict = {"x": spot.tile.x, "y": spot.tile.y}
+                    location_rows.append(LocationState(
+                        run_id=run_id,
+                        location_id=location["location_id"],
+                        name=location["name"],
+                        capacity=location["capacity"],
+                        state={
+                            "position": pos_dict,
+                            "tile": tile_dict,
+                            "sector_id": spot.sector_id,
+                            "arena_id": spot.arena_id,
+                            "object_name": spot.object_name,
+                            "notes": [],
+                        },
+                    ))
+                    agent_positions[location["location_id"]] = {
+                        "x": spot.position.x,
+                        "y": spot.position.y,
+                        "tile_x": spot.tile.x,
+                        "tile_y": spot.tile.y,
+                        "arena_id": spot.arena_id,
+                    }
+                session.add_all(location_rows)
+                await session.flush()
+                if config["activities"]:
+                    session.add_all([Activity(
+                        run_id=run_id, activity_id=activity["activity_id"], name=activity["name"],
+                        location_id=activity["location_id"], starts_at_ms=activity["starts_at_ms"],
+                        ends_at_ms=activity["ends_at_ms"],
+                    ) for activity in config["activities"]])
+                    await session.flush()
+                session.add_all([AgentState(
+                    run_id=run_id, agent_id=agent["agent_id"], location_id=agent["initial_location_id"],
+                    position=deepcopy(agent_positions[agent["initial_location_id"]]),
+                    plan={"completed_schedule_ids": [], "next_evaluation_at_sim_time_ms": None,
+                          "last_proposal_command_id": None, "last_decision": None},
+                ) for agent in config["agents"]])
+                await session.flush()
+                return CreateRunResult(created=True, run=creation_summary(record))
+
             positions = {location["location_id"]: location["position"] for location in config["locations"]}
             session.add_all([LocationState(
                 run_id=run_id, location_id=location["location_id"], name=location["name"],

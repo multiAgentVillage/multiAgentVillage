@@ -1,7 +1,7 @@
 """HTTP endpoints for the W2 template, experiments and run creation."""
-from typing import Annotated
+from typing import Annotated, Literal
 
-from fastapi import APIRouter, Depends, Path, Request, Response
+from fastapi import APIRouter, Depends, Path, Query, Request, Response
 from pydantic import Field
 
 from app.application.experiments import ExperimentList, ExperimentService, ExperimentView, TemplateView
@@ -44,6 +44,14 @@ Runs = Annotated[RunCreationService, Depends(runs)]
 @router.get("/templates/campus-w2", response_model=TemplateView)
 async def default_template(service: Experiments) -> TemplateView:
     return service.default_template()
+
+
+@router.get("/templates/campus-v3", response_model=TemplateView)
+async def v3_template(
+    service: Experiments,
+    preset: Annotated[Literal["demo8"], Query()] = "demo8",
+) -> TemplateView:
+    return service.v3_template(preset=preset)
 
 
 @router.get("/experiments", response_model=ExperimentList)

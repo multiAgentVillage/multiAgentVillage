@@ -20,7 +20,7 @@ from app.infrastructure.postgres.repositories import PostgresTransactionalComman
 logger = logging.getLogger(__name__)
 RULE_EVENTS = (
     EventType.RUN_STARTED, EventType.RUN_RESUMED, EventType.AGENT_ARRIVED,
-    EventType.ACTION_REJECTED, EventType.RUN_STOPPED,
+    EventType.ACTION_COMPLETED, EventType.ACTION_REJECTED, EventType.RUN_STOPPED,
 )
 ACTIVE = ("pending", "running")
 TERMINAL = ("FINISHED", "FAILED")
@@ -46,7 +46,7 @@ async def _share_run(session: AsyncSession, run_id: str) -> Run | None:
 
 
 def _rule_run(run: Run) -> bool:
-    return run.config_snapshot.get("schema_version") == 2 and run.status not in TERMINAL
+    return run.config_snapshot.get("schema_version") in (2, 3) and run.status not in TERMINAL
 
 
 def _pending_proposal(run_id, agent_id):
@@ -83,7 +83,7 @@ class PostgresRuleJobStore:
                          result=_result(error_code="run_terminal")))
             elif _rule_run(run):
                 actors = select(AgentState).where(AgentState.run_id == run.run_id)
-                if event.type in (EventType.AGENT_ARRIVED, EventType.ACTION_REJECTED):
+                if event.type in (EventType.AGENT_ARRIVED, EventType.ACTION_COMPLETED, EventType.ACTION_REJECTED):
                     actors = actors.where(AgentState.agent_id == event.payload.get("agent_id"))
                 for actor in (await session.scalars(actors.order_by(AgentState.agent_id))).all():
                     await self._event_task(session, run, actor, event)
@@ -103,7 +103,7 @@ class PostgresRuleJobStore:
                 return False
         rejection_count = 0
         rejection_schedule_id = None
-        if event.type in (EventType.AGENT_ARRIVED, EventType.ACTION_REJECTED):
+        if event.type in (EventType.AGENT_ARRIVED, EventType.ACTION_COMPLETED, EventType.ACTION_REJECTED):
             command = await session.get(CommandRecord, event.causation_id)
             if command is None or command.run_id != run.run_id or command.payload.get("run_epoch") != run.run_epoch:
                 return False
@@ -176,7 +176,7 @@ class PostgresRuleJobStore:
             run_ids = (await session.scalars(select(Run.run_id).join(
                 AgentState, AgentState.run_id == Run.run_id,
             ).where(
-                Run.status == "RUNNING", Run.config_snapshot["schema_version"].astext == "2",
+                Run.status == "RUNNING", Run.config_snapshot["schema_version"].astext.in_(("2", "3")),
                 due <= Run.sim_time_ms,
             ).distinct().order_by(Run.run_id))).all()
         created = 0

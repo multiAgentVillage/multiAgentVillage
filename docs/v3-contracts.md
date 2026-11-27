@@ -1,6 +1,6 @@
 # v3 冻结技术契约：格子空间、斯坦福完整动作、认知提示词与 25 人并发
 
-> 本文件冻结 Stage 1 至 Stage 4 的全部数据、接口、事件、Prompt 与并发契约，并保证与既有 `schema_version=1/2`、14 张 ORM 表（`0002_core_schema` + `0003_w2_runtime`）及未来 W5 只读回放（Memento）完全兼容。
+> 本文件冻结 Stage 1 至 Stage 4 的全部数据、接口、事件、Prompt 与并发契约，并保证与既有 `schema_version=1/2`、14 张 ORM 表（`0002_core_schema` + `0003_w2_runtime` + `0004_v3_interaction`）及未来 W5 只读回放（Memento）完全兼容。
 > 实现者（含所有 AI Agent）不得擅自重命名已冻结字段或绕过权威写入边界。
 
 ---
@@ -14,7 +14,7 @@
 | `3`（v3 当前目标） | 静态 Tiled 格子地图（`map_id` 引用）+ 后端 A\* | 1–50（目标 25） | `rule` 或 `hybrid` | 本文档冻结的全部新能力均在 `schema_version=3` 生效 |
 
 - **命令与事件信封**继续保持 `schema_version=1`，沿用既有 `CommandEnvelope`、`DomainEvent`、`FrozenJsonObject`、字符串 ID（`<= 128` 字符）与 UTC 时间规范。
-- 严禁修改已发布的 `0001_baseline.py`、`0002_core_schema.py`、`0003_w2_runtime.py`。
+- 严禁修改已发布的 `0001_baseline.py`、`0002_core_schema.py`、`0003_w2_runtime.py`、`0004_v3_interaction.py`。
 
 ---
 
@@ -173,8 +173,8 @@ class ActionProposal(ContractModel):
 
 | 动作 | 权威校验条件（`CampusWorld` 持 `runs` 排他锁） | 接受后状态变更与产出事件 |
 | --- | --- | --- |
-| **`MOVE`** | `RUNNING`、epoch/plan_version 有效、未过期；目标 `location_id` 存在且 `is_open=True`、A\* 可达。`source="rule"` 仍校验 `schedule_id`；`source="model"` 允许 `schedule_id=None` 自由选址。不处于与他人的 `TALK` 中。 | `plan_version += 1`；若替换旧移动发 `ActionInterrupted`；写入 `action_type="MOVE"` + `segments`；发 `DecisionRecorded` + `ActionStarted`。到期由 `Scheduler` 提 `CompleteAction` → 发 `AgentArrived`。 |
-| **`TALK`** | `RUNNING`、epoch/plan_version 有效；`target` 为同 run 其他角色且 `target != actor`；`message` 非空且 `<= max_message_chars`；**空间接近**：双方在同一非空 `arena_id` 且格子距离 `<= vision_radius_tiles`（v2 退化为同 `location_id`）；**并发占用**：发起者与接收者均未处于 `MOVE` 或与第三方的 `TALK` 中（否则拒并返回 `actor_busy` / `target_busy`）；轮次 `turn <= dialogue.max_turns`（否则拒并返回 `dialogue_turn_limit`）。 | `plan_version += 1`；生成或沿用 `conversation_id` 与递增 `turn`；设置短暂 `action_type="TALK"` 占用（时长 `turn_duration_ms`）并记录 `chatting_with`（若 `end_conversation=True` 或 `turn == max_turns` 则在完成时释放对话）；发 `DecisionRecorded` + **`MessageDelivered`**。 |
+| **`MOVE`** | `RUNNING`、epoch/plan_version 有效、未过期；目标 `location_id` 存在且 `is_open=True`、A\* 可达。`source="rule"` 仍校验 `schedule_id`；`source="model"` 允许 `schedule_id=None` 自由选址。不处于活跃 `TALK` 发声/听话中或作为刚发言方等待对方回复的回合间隙（回合间隙内待回复方允许主动 `MOVE` 并自动结束该段对话、释放双方锁）。 | `plan_version += 1`；若替换旧移动或静态停留发 `ActionInterrupted`；写入 `action_type="MOVE"` + `segments`；发 `DecisionRecorded` + `ActionStarted`。到期由 `Scheduler` 提 `CompleteAction` → 发 `AgentArrived`。 |
+| **`TALK`** | `RUNNING`、epoch/plan_version 有效；`target` 为同 run 其他角色且 `target != actor`；`message` 非空且 `<= max_message_chars`；**空间接近**：双方在同一非空 `arena_id` 且格子距离 `<= vision_radius_tiles`（v2 退化为同 `location_id`）；**双层并发占用**：发起者与接收者均未处于 `MOVE` 或与第三方的活跃/未过期对话（否则拒并返回 `actor_busy` / `target_busy`；静态 `WAIT`/`JOIN_ACTIVITY` 可被搭话优雅中断并发 `ActionInterrupted(reason="conversation_started")`）；轮次 `turn <= dialogue.max_turns` 且对话未结束（否则拒并返回 `dialogue_turn_limit`）。 | `plan_version += 1`；生成或沿用 `conversation_id` 与递增 `turn`（`state["conversations"]` 有界保留最近 20 段）；设置发起者 `action_type="TALK"`（时长 `turn_duration_ms`）并在双方 `state["active_conversation"]` 写入仿真时钟租约 `locked_until_ms`（未结束时为 `ends_at_ms + 25000ms` 防止回合间隙被第三方插话或重叠回合误解锁；终结回合为 `ends_at_ms`，到期 `ActionCompleted` 立即释放，超时则由 `sim_time_ms` 自动防死锁释放且暂停冻结）；发 `DecisionRecorded` + `ActionStarted(type="TALK", ...)` + **`MessageDelivered`**。 |
 | **`WAIT`** | 角色当前空闲（或 W2 兼容的到期前 WAIT）。若 `duration_ms is None`：沿用 W2 即时等待逻辑；若 `duration_ms > 0`：创建定时停留活动（如“在书桌前写笔记”），保存 `activity_description`/`emoji`。若带 `location_note` 且 `actor.location_id` 非空，则追加到 `LocationState.state["notes"]` 并递增 `LocationState.resource_version`。 | `plan_version += 1`；即时 WAIT 仅发 `DecisionRecorded`；定时 WAIT 发 `DecisionRecorded` + `ActionStarted(type="WAIT", ...)`，到期 `CompleteAction` → **`ActionCompleted`**。 |
 | **`JOIN_ACTIVITY`** | 角色位于活动对应的 `location_id` 或 `arena_id`；活动存在且未取消；可选保存 `activity_description`/`emoji`/`duration_ms`/`location_note`，将 `agent_id` 幂等加入 `Activity.participants`。 | `plan_version += 1`；发 `DecisionRecorded` + `ActionStarted(type="JOIN_ACTIVITY", ...)`，到期 `CompleteAction` → **`ActionCompleted`**。 |
 
@@ -263,8 +263,8 @@ class ActionProposal(ContractModel):
 ### 7.3 只读视图 DTO 扩展（向后兼容旧前端）
 - `RunView` 新增可选/默认字段：`map_id: str | None = None`、`simulation_mode: Literal["rule", "hybrid"] = "rule"`、`budget: {used, reserved, max} | None = None`。
 - `LocationView` 新增：`sector_id: str | None = None`、`arena_id: str | None = None`、`object_name: str | None = None`、`notes: tuple[LocationNoteView, ...] = ()`。
-- `AgentView` / `AgentDetail` 新增：`sprite_key: str = "default"`、`tier: Literal["core", "background"] = "core"`、`arena_id: str | None = None`、`emoji: str | None = None`、`activity_description: str | None = None`、`chatting_with: str | None = None`；放宽 `LastDecisionView.source` 为 `"rule" | "model"`、`action` 为 `"MOVE" | "TALK" | "WAIT" | "JOIN_ACTIVITY"`、`DecisionStatus.source` 为 `"rule" | "model"`。
-- **前端渲染硬规则（Phaser / PixiJS）**：
-  - 位置继续复用 `useMapMotion` / `map-motion.ts` 的 `segments` 折线插值与时钟纠偏；行走方向由当前折线段 `(dx, dy)` 决定四向动画；
-  - 对话气泡只由权威 `events` 中的 `MessageDelivered` 驱动，按纯文本渲染（防 XSS），支持自动淡出与多气泡防遮挡；
-  - `PAUSED` / `FINISHED` / `FAILED` / 断线时必须立刻停止动画帧外推并冻结角色坐标。
+- `AgentView` / `AgentDetail` 新增：`sprite_key: str = "default"`、`tier: Literal["core", "background"] = "core"`、`arena_id: str | None = None`、`emoji: str | None = None`、`activity_description: str | None = None`、`chatting_with: str | None = None`（按 `active_conversation` 未过期租约或活跃 `TALK` 计算）；放宽 `LastDecisionView.source` 为 `"rule" | "model"`、`action` 为 `"MOVE" | "TALK" | "WAIT" | "JOIN_ACTIVITY"` 并增加可选 `emoji`、`activity_description`、`message`；放宽 `DecisionStatus.source` 为 `"rule" | "model"`、`RuleStatus.mode` 为 `"rule" | "hybrid"`。
+- **前端渲染硬规则（Phaser 3，已于 Stage 2 落地冻结）**：
+  - 位置与时钟纠偏复用 `map-motion.ts` + 框架无关的 `CampusMotionEngine`（`motion-engine.ts`）驱动 `segments` 折线插值，由 Phaser 3 单帧循环同步四向行走动画与 HTML/DOM 叠加层投影（不在 60fps 循环中触发 React 重渲染）；行走方向由当前折线段 `(dx, dy)` 决定；
+  - 对话气泡只由权威 `events` 中的 `MessageDelivered` 驱动（开发态 / `?previewBubbles=1` 可启用本地只读预览样本），头顶徽章同时兼容 `emoji` 与纯 `activity_description` 悬停提示；所有动态文本严格按 React 纯文本渲染（防 XSS），支持仿真时钟自动淡出、多气泡防遮挡及低缩放紧凑名牌确定性防遮挡（不篡改外层锚点世界坐标）；
+  - `PAUSED` / `FINISHED` / `FAILED` / 断线时必须立刻停止动画帧外推并冻结显示时钟、气泡倒计时与权威角色坐标；行走途中 `PAUSED` 刷新页面时，坐标严格锁定服务端 `agent.position`（零跳变），同时按未完成 `MoveAction` 当前折线段还原四向朝向。

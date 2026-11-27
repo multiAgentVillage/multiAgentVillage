@@ -1,4 +1,5 @@
 import type { AgentSummary, MoveAction, Position } from '../../api/simulation.ts';
+import type { FacingDirection } from './map/types.ts';
 
 type ClockSample = { simTimeMs: number; receivedAtMs: number; speed: number };
 
@@ -20,6 +21,23 @@ export type DisplayTurn = {
   startsOnDisplayMs: number;
   endsOnDisplayMs: number;
 };
+
+export interface MotionPose {
+  x: number;
+  y: number;
+  direction: FacingDirection;
+}
+
+export function resolveDirection(
+  dx: number,
+  dy: number,
+  fallback: FacingDirection = 'down',
+): FacingDirection {
+  const epsilon = 1e-6;
+  if (Math.abs(dx) < epsilon && Math.abs(dy) < epsilon) return fallback;
+  if (Math.abs(dx) >= Math.abs(dy)) return dx >= 0 ? 'right' : 'left';
+  return dy >= 0 ? 'down' : 'up';
+}
 
 export function moveTime(move: DisplayMove, displayTimeMs: number): number {
   // A new action can reach the browser after it has already begun. Begin at
@@ -44,14 +62,35 @@ export function prepareDisplayTurn(previous: DisplayMove | undefined, next: Move
   const turnTimeMs = Math.max(action.started_at_ms, Math.min(action.ends_at_ms, next.started_at_ms));
   const duration = Math.abs(turnTimeMs - fromTimeMs);
   if (duration === 0) return;
-  return { action, fromTimeMs, turnTimeMs, startsOnDisplayMs: displayTimeMs,
-    endsOnDisplayMs: displayTimeMs + duration / pathCatchUpSpeed };
+  return {
+    action, fromTimeMs, turnTimeMs, startsOnDisplayMs: displayTimeMs,
+    endsOnDisplayMs: displayTimeMs + duration / pathCatchUpSpeed,
+  };
 }
 
 export function displayTurnPosition(turn: DisplayTurn, displayTimeMs: number): Position | undefined {
+  const pose = displayTurnPose(turn, displayTimeMs);
+  return pose ? { x: pose.x, y: pose.y } : undefined;
+}
+
+export function displayTurnPose(
+  turn: DisplayTurn,
+  displayTimeMs: number,
+  fallback: FacingDirection = 'down',
+): MotionPose | undefined {
   const elapsed = Math.max(0, displayTimeMs - turn.startsOnDisplayMs);
   const ratio = Math.min(1, elapsed / (turn.endsOnDisplayMs - turn.startsOnDisplayMs));
-  return movePosition(turn.action, turn.fromTimeMs + (turn.turnTimeMs - turn.fromTimeMs) * ratio);
+  const simTime = turn.fromTimeMs + (turn.turnTimeMs - turn.fromTimeMs) * ratio;
+  const pose = movePose(turn.action, simTime, fallback);
+  if (!pose) return undefined;
+  // If turning backward along the previous route to catch up to an earlier turn point, flip direction.
+  if (turn.turnTimeMs < turn.fromTimeMs) {
+    const opposite: Record<FacingDirection, FacingDirection> = {
+      down: 'up', up: 'down', left: 'right', right: 'left',
+    };
+    return { ...pose, direction: opposite[pose.direction] };
+  }
+  return pose;
 }
 
 export function startDisplayClock(sample: ClockSample, timeMs = sample.simTimeMs): DisplayClock {
@@ -85,29 +124,66 @@ export function unfinishedArrival(
   if (agent.location_id === previous.action.to_location_id && sampledTimeMs >= previous.action.ends_at_ms) return previous;
 }
 
-function pointAlongPath(path: Position[], ratio: number): Position | undefined {
-  if (path.length < 2) return path[0];
+function lastPathDirection(path: Position[], fallback: FacingDirection): FacingDirection {
+  for (let i = path.length - 1; i >= 1; i -= 1) {
+    const dx = path[i].x - path[i - 1].x;
+    const dy = path[i].y - path[i - 1].y;
+    if (Math.abs(dx) > 1e-6 || Math.abs(dy) > 1e-6) {
+      return resolveDirection(dx, dy, fallback);
+    }
+  }
+  return fallback;
+}
+
+function pointPoseAlongPath(path: Position[], ratio: number, fallback: FacingDirection): MotionPose | undefined {
+  if (path.length === 0) return undefined;
+  if (path.length === 1) return { x: path[0].x, y: path[0].y, direction: fallback };
   const distances = path.slice(1).map((next, i) => Math.hypot(next.x - path[i].x, next.y - path[i].y));
-  let remaining = ratio * distances.reduce((sum, distance) => sum + distance, 0);
+  const totalDistance = distances.reduce((sum, distance) => sum + distance, 0);
+  if (totalDistance <= 0) {
+    const end = path.at(-1)!;
+    return { x: end.x, y: end.y, direction: fallback };
+  }
+  let remaining = Math.max(0, Math.min(1, ratio)) * totalDistance;
   for (let i = 0; i < distances.length; i += 1) {
     const distance = distances[i];
     if (distance > 0 && remaining <= distance) {
       const start = path[i];
       const end = path[i + 1];
       const fraction = remaining / distance;
-      return { x: start.x + (end.x - start.x) * fraction, y: start.y + (end.y - start.y) * fraction };
+      return {
+        x: start.x + (end.x - start.x) * fraction,
+        y: start.y + (end.y - start.y) * fraction,
+        direction: resolveDirection(end.x - start.x, end.y - start.y, fallback),
+      };
     }
     remaining -= distance;
   }
-  return path.at(-1);
+  const end = path.at(-1)!;
+  return { x: end.x, y: end.y, direction: lastPathDirection(path, fallback) };
+}
+
+/** Apply each edge's duration first, then interpolate position and 4-way facing by distance. */
+export function movePose(
+  action: MoveAction,
+  simTimeMs: number,
+  fallback: FacingDirection = 'down',
+): MotionPose | undefined {
+  let elapsed = Math.max(0, Math.min(simTimeMs, action.ends_at_ms) - action.started_at_ms);
+  for (const segment of action.segments) {
+    if (elapsed <= segment.duration_ms) {
+      return pointPoseAlongPath(segment.path, elapsed / segment.duration_ms, fallback);
+    }
+    elapsed -= segment.duration_ms;
+  }
+  const lastSegment = action.segments.at(-1);
+  const lastPoint = lastSegment?.path.at(-1);
+  if (!lastPoint || !lastSegment) return undefined;
+  return { x: lastPoint.x, y: lastPoint.y, direction: lastPathDirection(lastSegment.path, fallback) };
 }
 
 /** Apply each edge's duration first, then interpolate by distance on its polyline. */
 export function movePosition(action: MoveAction, simTimeMs: number): Position | undefined {
-  let elapsed = Math.max(0, Math.min(simTimeMs, action.ends_at_ms) - action.started_at_ms);
-  for (const segment of action.segments) {
-    if (elapsed <= segment.duration_ms) return pointAlongPath(segment.path, elapsed / segment.duration_ms);
-    elapsed -= segment.duration_ms;
-  }
-  return action.segments.at(-1)?.path.at(-1);
+  const pose = movePose(action, simTimeMs);
+  return pose ? { x: pose.x, y: pose.y } : undefined;
 }

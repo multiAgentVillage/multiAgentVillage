@@ -1,6 +1,7 @@
 """GoF Command receiver: the sole owner of authoritative runtime changes."""
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
+from math import hypot
 from uuid import uuid4
 
 from app.domain.commands import (
@@ -12,10 +13,23 @@ from app.domain.commands import (
 from app.domain.decisions import ActionType
 from app.domain.errors import CommandRejected
 from app.domain.events import DomainEvent, EventDraft, EventType
+from app.domain.maps import GridMapManifest, MapNotFoundError, load_map_manifest
 from app.domain.memento import WorldMemento
-from app.domain.movement import action_position, redirect_route, shortest_route
+from app.domain.movement import (
+    action_position, grid_route, redirect_grid_route, redirect_route, shortest_route,
+)
 from app.domain.run_states import CampusRunState, Disposition, RunStatus, state_for_status
-from app.domain.world import AgentRuntime, ExecutionContext, LocationRuntime, ValidationResult
+from app.domain.world import (
+    ActivityRuntime, AgentRuntime, ExecutionContext, LocationRuntime, ValidationResult,
+)
+
+CONVERSATION_REPLY_GRACE_MS = 25000
+MAX_TIMED_ACTION_DURATION_MS = 300000
+DEFAULT_ACTIVITY_JOIN_DURATION_MS = 15000
+MAX_LOCATION_NOTE_CHARS = 120
+MAX_ACTIVITY_DESCRIPTION_CHARS = 120
+MAX_EMOJI_CHARS = 16
+MAX_CONVERSATION_HISTORY = 20
 
 
 @dataclass(frozen=True)
@@ -50,8 +64,23 @@ class CampusWorld:
     locations: dict[str, LocationRuntime] = field(default_factory=dict)
     recovery_reason: str | None = None
     has_started: bool = False
+    activities: dict[str, ActivityRuntime] = field(default_factory=dict)
     result_reason: str | None = field(default=None, init=False)
     execution_context: ExecutionContext | None = field(default=None, init=False, repr=False)
+
+    def __post_init__(self) -> None:
+        if not self.activities and self.config_snapshot.get("activities"):
+            for item in self.config_snapshot["activities"]:
+                activity_id = item.get("activity_id")
+                if not activity_id:
+                    continue
+                self.activities[activity_id] = ActivityRuntime(
+                    activity_id=activity_id,
+                    location_id=item["location_id"],
+                    name=item["name"],
+                    starts_at_ms=item["starts_at_ms"],
+                    ends_at_ms=item["ends_at_ms"],
+                )
 
     @property
     def state(self) -> CampusRunState:
@@ -71,14 +100,153 @@ class CampusWorld:
             causation_id=cause, payload=payload,
         )
 
+    def _schema_version(self) -> int | None:
+        version = self.config_snapshot.get("schema_version")
+        return version if isinstance(version, int) else None
+
+    def _grid_manifest(self) -> GridMapManifest | None:
+        if self._schema_version() != 3:
+            return None
+        map_id = self.config_snapshot.get("map_id")
+        if not isinstance(map_id, str):
+            return None
+        try:
+            return load_map_manifest(map_id)
+        except MapNotFoundError:
+            return None
+
+    def _perception_config(self) -> dict:
+        raw = self.config_snapshot.get("perception") or {}
+        return {
+            "vision_radius_tiles": raw.get("vision_radius_tiles", 6),
+            "attention_bandwidth": raw.get("attention_bandwidth", 6),
+            "encounter_cooldown_ms": raw.get("encounter_cooldown_ms", 60000),
+        }
+
+    def _dialogue_config(self) -> dict:
+        raw = self.config_snapshot.get("dialogue") or {}
+        return {
+            "max_turns": raw.get("max_turns", 4),
+            "turn_duration_ms": raw.get("turn_duration_ms", 4000),
+            "max_message_chars": raw.get("max_message_chars", 160),
+        }
+
+    def _position_for_world(self, pos: dict) -> dict:
+        manifest = self._grid_manifest()
+        if manifest is None:
+            return {"x": pos["x"], "y": pos["y"]}
+        return manifest.enrich_position(pos["x"], pos["y"])
+
+    def _agent_arena_and_tile(self, agent: AgentRuntime) -> tuple[str | None, tuple[int, int] | None]:
+        pos = agent.position or {}
+        arena_id = pos.get("arena_id")
+        tile: tuple[int, int] | None = None
+        if "tile_x" in pos and "tile_y" in pos:
+            tile = (int(pos["tile_x"]), int(pos["tile_y"]))
+        location = self.locations.get(agent.location_id) if agent.location_id else None
+        if arena_id is None and location is not None:
+            arena_id = location.arena_id
+        if tile is None and location is not None:
+            tile = location.tile
+        manifest = self._grid_manifest()
+        if manifest is not None and tile is None and "x" in pos and "y" in pos:
+            tile = manifest.pixel_to_tile(pos["x"], pos["y"])
+        if manifest is not None and arena_id is None and tile is not None:
+            arena_id = manifest.arena_at(*tile)
+        return arena_id, tile
+
+    def _active_conversation(self, agent: AgentRuntime) -> dict | None:
+        conv = agent.state.get("active_conversation")
+        if not isinstance(conv, dict):
+            return None
+        conv_id = conv.get("conversation_id")
+        partner_id = conv.get("partner_agent_id")
+        if agent.action_type == "TALK" and agent.action_payload.get("conversation_id") == conv_id:
+            return conv
+        partner = self.agents.get(partner_id) if partner_id else None
+        if partner is not None and partner.action_type == "TALK" and partner.action_payload.get("conversation_id") == conv_id:
+            return conv
+        if self.sim_time_ms < conv.get("locked_until_ms", 0):
+            return conv
+        return None
+
+    def _is_partner_speaking_to(self, agent: AgentRuntime) -> bool:
+        return any(
+            other.action_type == "TALK" and other.action_payload.get("target_agent_id") == agent.agent_id
+            for other in self.agents.values()
+        )
+
+    def _conversation_history_lookup(self, conversation_id: str) -> dict | None:
+        for actor in self.agents.values():
+            history = actor.state.get("conversations")
+            if isinstance(history, dict) and conversation_id in history:
+                return history[conversation_id]
+        return None
+
+    @staticmethod
+    def _record_conversation_meta(agent: AgentRuntime, conversation_id: str, meta: dict) -> None:
+        history = dict(agent.state.get("conversations", {}))
+        history.pop(conversation_id, None)
+        history[conversation_id] = dict(meta)
+        while len(history) > MAX_CONVERSATION_HISTORY:
+            oldest = next(iter(history))
+            history.pop(oldest)
+        agent.state["conversations"] = history
+
+    def _release_conversation_lock(
+        self,
+        agent_a: AgentRuntime,
+        agent_b: AgentRuntime | None,
+        *,
+        mark_ended_conv_id: str | None = None,
+    ) -> None:
+        for actor in (agent_a, agent_b):
+            if actor is None:
+                continue
+            active = actor.state.get("active_conversation")
+            if mark_ended_conv_id is None or (
+                isinstance(active, dict) and active.get("conversation_id") == mark_ended_conv_id
+            ):
+                actor.state["active_conversation"] = None
+                actor.state["chatting_with"] = None
+            if mark_ended_conv_id is not None:
+                history = actor.state.get("conversations")
+                if isinstance(history, dict) and mark_ended_conv_id in history:
+                    updated = dict(history[mark_ended_conv_id])
+                    updated["ended"] = True
+                    self._record_conversation_meta(actor, mark_ended_conv_id, updated)
+
+    def _expire_stale_conversations(self) -> None:
+        for agent in self.agents.values():
+            active = agent.state.get("active_conversation")
+            if isinstance(active, dict) and self._active_conversation(agent) is None:
+                conv_id = active.get("conversation_id")
+                partner = self.agents.get(active.get("partner_agent_id"))
+                self._release_conversation_lock(agent, partner, mark_ended_conv_id=conv_id)
+
+    def _resolve_activity(self, target: str | None) -> ActivityRuntime | None:
+        if not target:
+            return None
+        direct = self.activities.get(target)
+        if direct is not None:
+            return direct
+        candidates = [
+            item for item in self.activities.values()
+            if item.location_id == target and item.status not in ("cancelled", "finished")
+        ]
+        if not candidates:
+            return None
+        return min(candidates, key=lambda item: (item.starts_at_ms, item.activity_id))
+
     def _snapshot_valid(self) -> bool:
         try:
-            if self.config_snapshot.get("schema_version") == 2:
+            version = self.config_snapshot.get("schema_version")
+            if version in (2, 3):
                 from app.domain.configuration import validate_config
                 validate_config(self.config_snapshot)
                 return True
             # Historical snapshots retain their original map and notice-only behavior.
-            if self.config_snapshot.get("schema_version") != 1:
+            if version != 1:
                 return False
             locations = self.config_snapshot["locations"]
             agents = self.config_snapshot["agents"]
@@ -95,7 +263,7 @@ class CampusWorld:
         agent = self.agents[agent_id]
         completed = set(agent.plan.get("completed_schedule_ids", []))
         completed.update(agent.plan.get("superseded_schedule_ids", []))
-        if agent.action_id:
+        if agent.action_id and agent.action_payload.get("schedule_id") is not None:
             completed.add(agent.action_payload.get("schedule_id"))
         return sorted((item for item in config.get("schedule", [])
                        if item["schedule_id"] not in completed),
@@ -116,57 +284,218 @@ class CampusWorld:
             return "stale_plan"
         if command.expires_at_sim_time_ms < self.sim_time_ms:
             return "proposal_expired"
-        if proposal.source != "rule" or proposal.action not in (ActionType.MOVE, ActionType.WAIT):
+        version = self._schema_version()
+        if version not in (2, 3):
             return "invalid_action"
-        if self.config_snapshot.get("schema_version") != 2:
+
+        # Validate v3 optional field bounds
+        if proposal.emoji is not None and len(proposal.emoji) > MAX_EMOJI_CHARS:
             return "invalid_action"
-        schedule = self._schedule(agent.agent_id)
-        item = schedule[0] if schedule else None
-        schedule_id = getattr(command, "schedule_id", None)
-        if agent.action_id and (agent.action_type != "MOVE" or (
-            command.proposal.action == ActionType.MOVE and (item is None or schedule_id != item["schedule_id"])
-        )):
-            return "actor_busy"
-        if schedule_id is not None and (item is None or item["schedule_id"] != schedule_id):
-            return "invalid_schedule"
-        if item is not None and schedule_id != item["schedule_id"]:
-            return "invalid_schedule"
+        if proposal.activity_description is not None and len(proposal.activity_description) > MAX_ACTIVITY_DESCRIPTION_CHARS:
+            return "invalid_action"
+        if proposal.duration_ms is not None and proposal.duration_ms > MAX_TIMED_ACTION_DURATION_MS:
+            return "invalid_action"
+        if proposal.location_note is not None:
+            if not proposal.location_note.strip() or len(proposal.location_note) > MAX_LOCATION_NOTE_CHARS:
+                return "invalid_action"
+
         for location_id, revision in command.resource_revisions:
             location = self.locations.get(location_id)
             if location is None or location.resource_version != revision:
                 return "stale_resource"
+
+        schedule = self._schedule(agent.agent_id)
+        item = schedule[0] if schedule else None
+        schedule_id = getattr(command, "schedule_id", None)
+
+        if proposal.action == ActionType.TALK:
+            return self._validate_talk(agent, command)
+        if proposal.action == ActionType.JOIN_ACTIVITY:
+            return self._validate_join_activity(agent, command)
         if proposal.action == ActionType.WAIT:
-            if proposal.target is not None:
-                return "invalid_target"
-            if item and item["at_sim_time_ms"] <= self.sim_time_ms and (
-                agent.action_id or item["target_location_id"] != agent.location_id
-            ):
-                # A WAIT based on a pre-deadline context may cross a clock tick
-                # in the inbox. Keep its now-due wake point so cognition can
-                # recompute MOVE from a fresh context.
-                evaluated_at = command.expires_at_sim_time_ms - PROPOSAL_VALIDITY_MS
-                if not 0 <= evaluated_at < item["at_sim_time_ms"]:
-                    return "invalid_schedule"
-            return None
-        if item is None or item["schedule_id"] != schedule_id or item["at_sim_time_ms"] > self.sim_time_ms:
-            return "invalid_schedule"
-        target = self.locations.get(proposal.target)
-        if target is None or not target.is_open or proposal.target != item["target_location_id"]:
+            return self._validate_wait(agent, command, item, schedule_id)
+        if proposal.action == ActionType.MOVE:
+            return self._validate_move(agent, command, item, schedule_id)
+        return "invalid_action"
+
+    def _validate_wait(
+        self, agent: AgentRuntime, command: ProposeActionCommand, item: dict | None, schedule_id: str | None
+    ) -> str | None:
+        proposal = command.proposal
+        if proposal.target is not None:
             return "invalid_target"
-        if not agent.action_id and proposal.target == agent.location_id:
+        if proposal.location_note is not None:
+            if agent.location_id is None or agent.location_id not in self.locations:
+                return "invalid_target"
+        if proposal.source == "rule":
+            if proposal.duration_ms is not None:
+                if agent.action_id is not None or self._active_conversation(agent) is not None or self._is_partner_speaking_to(agent):
+                    return "actor_busy"
+            else:
+                if agent.action_id and agent.action_type != "MOVE":
+                    return "actor_busy"
+                if schedule_id is not None and (item is None or item["schedule_id"] != schedule_id):
+                    return "invalid_schedule"
+                if item is not None and schedule_id != item["schedule_id"]:
+                    return "invalid_schedule"
+                if item and item["at_sim_time_ms"] <= self.sim_time_ms and (
+                    agent.action_id or item["target_location_id"] != agent.location_id
+                ):
+                    # A WAIT based on a pre-deadline context may cross a clock tick
+                    # in the inbox. Keep its now-due wake point so cognition can
+                    # recompute MOVE from a fresh context.
+                    evaluated_at = command.expires_at_sim_time_ms - PROPOSAL_VALIDITY_MS
+                    if not 0 <= evaluated_at < item["at_sim_time_ms"]:
+                        return "invalid_schedule"
+            return None
+
+        # source == "model"
+        if schedule_id is not None and (item is None or item["schedule_id"] != schedule_id):
+            return "invalid_schedule"
+        if agent.action_id is not None or self._is_partner_speaking_to(agent):
+            return "actor_busy"
+        if proposal.duration_ms is not None and self._active_conversation(agent) is not None:
+            return "actor_busy"
+        return None
+
+    def _validate_move(
+        self, agent: AgentRuntime, command: ProposeActionCommand, item: dict | None, schedule_id: str | None
+    ) -> str | None:
+        proposal = command.proposal
+        if agent.action_type == "TALK" or self._is_partner_speaking_to(agent):
+            return "actor_busy"
+        active_conv = self._active_conversation(agent)
+        if active_conv is not None:
+            if proposal.source == "rule" or active_conv.get("last_speaker_id") == agent.agent_id:
+                return "actor_busy"
+
+        if proposal.source == "rule":
+            if agent.action_id and (
+                agent.action_type != "MOVE" or item is None or schedule_id != item["schedule_id"]
+            ):
+                return "actor_busy"
+            if schedule_id is not None and (item is None or item["schedule_id"] != schedule_id):
+                return "invalid_schedule"
+            if item is None or item["schedule_id"] != schedule_id or item["at_sim_time_ms"] > self.sim_time_ms:
+                return "invalid_schedule"
+            target = self.locations.get(proposal.target)
+            if target is None or not target.is_open or proposal.target != item["target_location_id"]:
+                return "invalid_target"
+        else:
+            if schedule_id is not None:
+                if item is None or item["schedule_id"] != schedule_id or item["at_sim_time_ms"] > self.sim_time_ms:
+                    return "invalid_schedule"
+            target = self.locations.get(proposal.target)
+            if target is None or not target.is_open:
+                return "invalid_target"
+
+        currently_moving = agent.action_id is not None and agent.action_type == "MOVE"
+        if not currently_moving and proposal.target == agent.location_id:
             return "invalid_action"
         if (proposal.target, target.resource_version) not in command.resource_revisions:
             return "stale_resource"
-        if agent.action_id and proposal.target == agent.action_payload["to_location_id"]:
+        if currently_moving and proposal.target == agent.action_payload["to_location_id"]:
             return None
         path = self._proposed_route(agent, proposal.target)
-        if path is None or (not agent.action_id and not path):
+        if path is None or (not currently_moving and not path):
             return "no_route"
         return None
 
+    def _validate_talk(self, agent: AgentRuntime, command: ProposeActionCommand) -> str | None:
+        proposal = command.proposal
+        target_agent = self.agents.get(proposal.target) if proposal.target else None
+        if target_agent is None or target_agent.agent_id == agent.agent_id:
+            return "invalid_target"
+        dialogue = self._dialogue_config()
+        if (
+            proposal.message is None
+            or not proposal.message.strip()
+            or len(proposal.message) > dialogue["max_message_chars"]
+        ):
+            return "invalid_message"
+
+        # Spatial proximity check
+        if self._schema_version() == 3:
+            actor_arena, actor_tile = self._agent_arena_and_tile(agent)
+            target_arena, target_tile = self._agent_arena_and_tile(target_agent)
+            radius = self._perception_config()["vision_radius_tiles"]
+            if (
+                actor_arena is None
+                or actor_arena != target_arena
+                or actor_tile is None
+                or target_tile is None
+                or hypot(actor_tile[0] - target_tile[0], actor_tile[1] - target_tile[1]) > radius
+            ):
+                return "not_nearby"
+        else:
+            if agent.location_id is None or agent.location_id != target_agent.location_id:
+                return "not_nearby"
+
+        # Concurrency & occupation check (active action + inter-turn lease)
+        if agent.action_type in ("MOVE", "TALK"):
+            return "actor_busy"
+        actor_conv = self._active_conversation(agent)
+        if actor_conv is not None and actor_conv.get("partner_agent_id") != target_agent.agent_id:
+            return "actor_busy"
+
+        if target_agent.action_type == "MOVE":
+            return "target_busy"
+        if target_agent.action_type == "TALK" and target_agent.action_payload.get("target_agent_id") != agent.agent_id:
+            return "target_busy"
+        target_conv = self._active_conversation(target_agent)
+        if target_conv is not None and target_conv.get("partner_agent_id") != agent.agent_id:
+            return "target_busy"
+
+        # Conversation turn limit & ownership check
+        max_turns = dialogue["max_turns"]
+        conv_id = proposal.conversation_id
+        if conv_id is not None:
+            meta = self._conversation_history_lookup(conv_id)
+            if meta is not None:
+                if set(meta.get("participants", [])) != {agent.agent_id, target_agent.agent_id}:
+                    return "invalid_action"
+                if meta.get("ended", False) or meta.get("turn", 0) + 1 > max_turns:
+                    return "dialogue_turn_limit"
+        elif actor_conv is not None and actor_conv.get("partner_agent_id") == target_agent.agent_id:
+            if actor_conv.get("ended", False) or actor_conv.get("turn", 0) + 1 > max_turns:
+                return "dialogue_turn_limit"
+        return None
+
+    def _validate_join_activity(self, agent: AgentRuntime, command: ProposeActionCommand) -> str | None:
+        proposal = command.proposal
+        activity = self._resolve_activity(proposal.target)
+        if activity is None or activity.status in ("cancelled", "finished"):
+            return "invalid_target"
+        activity_location = self.locations.get(activity.location_id)
+        if activity_location is None or not activity_location.is_open:
+            return "invalid_target"
+        actor_arena, _ = self._agent_arena_and_tile(agent)
+        activity_arena = activity_location.arena_id
+        same_location = agent.location_id == activity.location_id
+        same_arena = actor_arena is not None and actor_arena == activity_arena
+        if not (same_location or same_arena):
+            return "not_nearby"
+        if agent.action_id is not None or self._active_conversation(agent) is not None or self._is_partner_speaking_to(agent):
+            return "actor_busy"
+        return None
+
     def _proposed_route(self, agent: AgentRuntime, target: str) -> list[dict] | None:
+        if self._schema_version() == 3:
+            manifest = self._grid_manifest()
+            if manifest is None:
+                return None
+            if agent.action_id and agent.action_type == "MOVE":
+                return redirect_grid_route(manifest, agent.current_action(), self.sim_time_ms, target)
+            _, tile = self._agent_arena_and_tile(agent)
+            if tile is None and agent.location_id:
+                spot = manifest.spot(agent.location_id)
+                if spot is not None:
+                    tile = (spot.tile.x, spot.tile.y)
+            if tile is None:
+                return None
+            return grid_route(manifest, tile, target)
         routes = self.config_snapshot.get("routes", [])
-        if agent.action_id:
+        if agent.action_id and agent.action_type == "MOVE":
             return redirect_route(routes, agent.current_action(), self.sim_time_ms, target)
         if agent.location_id:
             return shortest_route(routes, agent.location_id, target)
@@ -186,7 +515,7 @@ class CampusWorld:
             return None
         if command.agent_plan_version != agent.plan_version:
             return "stale_plan"
-        if agent.action_id != command.action_id or agent.action_type != "MOVE":
+        if agent.action_id != command.action_id or agent.action_type not in ("MOVE", "TALK", "WAIT", "JOIN_ACTIVITY"):
             return "invalid_action"
         if command.due_sim_time_ms != agent.action_ends_at_ms or self.sim_time_ms < command.due_sim_time_ms:
             return "invalid_action"
@@ -289,19 +618,28 @@ class CampusWorld:
         self.run_epoch += 1
         events = list(self._lifecycle(command, EventType.RUN_STOPPED, "user_stop"))
         for agent in sorted(self.agents.values(), key=lambda item: item.agent_id):
+            if agent.state.get("active_conversation") is not None or agent.state.get("chatting_with") is not None:
+                conv = agent.state.get("active_conversation")
+                conv_id = conv.get("conversation_id") if isinstance(conv, dict) else None
+                self._release_conversation_lock(agent, None, mark_ended_conv_id=conv_id)
             if agent.action_id is None:
                 continue
             action = agent.current_action()
-            position = action_position(action, self.sim_time_ms)
+            if agent.action_type == "MOVE":
+                position = self._position_for_world(action_position(action, self.sim_time_ms))
+                agent.position = position
+                if self.sim_time_ms >= action["ends_at_ms"]:
+                    agent.location_id = action["to_location_id"]
+                elif self.sim_time_ms > action["started_at_ms"] or action.get("replaces_action_id"):
+                    agent.location_id = None
+            else:
+                position = dict(agent.position)
+                if agent.action_type == "JOIN_ACTIVITY":
+                    agent.activity_id = None
             events.append(self._draft(EventType.ACTION_INTERRUPTED, {
                 "agent_id": agent.agent_id, "action_id": agent.action_id,
                 "reason": "run_stopped", "position": position,
             }, command.command_id))
-            agent.position = position
-            if self.sim_time_ms >= action["ends_at_ms"]:
-                agent.location_id = action["to_location_id"]
-            elif self.sim_time_ms > action["started_at_ms"] or action.get("replaces_action_id"):
-                agent.location_id = None
             self._clear_action(agent)
             agent.plan["next_evaluation_at_sim_time_ms"] = None
         return tuple(events)
@@ -313,8 +651,11 @@ class CampusWorld:
             return False
         self.sim_time_ms += elapsed_ms
         for agent in self.agents.values():
-            if agent.action_id is not None:
-                agent.position = action_position(agent.current_action(), self.sim_time_ms)
+            if agent.action_id is not None and agent.action_type == "MOVE":
+                agent.position = self._position_for_world(
+                    action_position(agent.current_action(), self.sim_time_ms)
+                )
+        self._expire_stale_conversations()
         return True
 
     def recover(self) -> tuple[EventDraft, ...]:
@@ -330,71 +671,392 @@ class CampusWorld:
             "reason": "restart_recovery", "recovered_from": previous.value,
         }),)
 
+    def _interrupt_stationary_action(
+        self, agent: AgentRuntime, reason: str, command_id: str
+    ) -> EventDraft | None:
+        if agent.action_id is None or agent.action_type not in ("WAIT", "JOIN_ACTIVITY"):
+            return None
+        old_id = agent.action_id
+        if agent.action_type == "JOIN_ACTIVITY":
+            agent.activity_id = None
+        self._clear_action(agent)
+        return self._draft(EventType.ACTION_INTERRUPTED, {
+            "agent_id": agent.agent_id,
+            "action_id": old_id,
+            "reason": reason,
+            "position": dict(agent.position),
+        }, command_id)
+
     def propose_action(self, command: ProposeActionCommand) -> tuple[EventDraft, ...]:
         self._require(command)
         proposal = command.proposal
         agent = self.agents[proposal.agent_id]
+        if proposal.action == ActionType.TALK:
+            return self._execute_talk(agent, command)
+        if proposal.action == ActionType.JOIN_ACTIVITY:
+            return self._execute_join_activity(agent, command)
+        if proposal.action == ActionType.WAIT:
+            return self._execute_wait(agent, command)
+        return self._execute_move(agent, command)
+
+    def _build_decision_record(self, proposal, *, default_emoji: str | None = None) -> dict:
+        decision = {
+            "source": proposal.source,
+            "action": proposal.action.value,
+            "target": proposal.target,
+            "summary": proposal.summary,
+            "memory_refs": list(proposal.memory_refs),
+        }
+        emoji = proposal.emoji if proposal.emoji is not None else default_emoji
+        if emoji is not None or proposal.activity_description is not None or proposal.message is not None:
+            decision["emoji"] = emoji
+            decision["activity_description"] = proposal.activity_description
+            decision["message"] = proposal.message
+        return decision
+
+    def _execute_move(self, agent: AgentRuntime, command: ProposeActionCommand) -> tuple[EventDraft, ...]:
+        proposal = command.proposal
         schedule_id = getattr(command, "schedule_id", None)
         previous_action = agent.current_action()
-        moving = proposal.action == ActionType.MOVE
-        same_destination = moving and previous_action and proposal.target == previous_action["to_location_id"]
+        previous_moving = previous_action is not None and previous_action.get("type") == "MOVE"
+        same_destination = previous_moving and proposal.target == previous_action["to_location_id"]
+
+        # If a conversation responder chooses to MOVE in the inter-turn gap, release the pair's lock.
+        active_conv = self._active_conversation(agent)
+        if active_conv is not None and active_conv.get("last_speaker_id") != agent.agent_id:
+            partner = self.agents.get(active_conv.get("partner_agent_id"))
+            self._release_conversation_lock(agent, partner, mark_ended_conv_id=active_conv.get("conversation_id"))
+
         completed = agent.plan.setdefault("completed_schedule_ids", [])
         remaining_before = self._schedule(agent.agent_id)
-        if (not moving and previous_action is None and schedule_id is not None
-                and remaining_before[0]["at_sim_time_ms"] <= self.sim_time_ms
-                and remaining_before[0]["target_location_id"] == agent.location_id):
-            completed.append(schedule_id)
-        if previous_action is None or (moving and not same_destination):
+        if previous_action is None or not same_destination:
             agent.plan_version += 1
-        if moving:
-            interrupted_schedule = agent.action_payload.get("schedule_id")
-            if interrupted_schedule is not None:
-                agent.plan.setdefault("superseded_schedule_ids", []).append(interrupted_schedule)
-            remaining = [item for item in remaining_before if item["schedule_id"] != schedule_id]
-        else:
-            remaining = self._schedule(agent.agent_id)
+
+        interrupted_schedule = agent.action_payload.get("schedule_id") if previous_moving else None
+        if interrupted_schedule is not None:
+            agent.plan.setdefault("superseded_schedule_ids", []).append(interrupted_schedule)
+        remaining = [item for item in remaining_before if item["schedule_id"] != schedule_id] if schedule_id is not None else remaining_before
         due = remaining[0]["at_sim_time_ms"] if remaining else None
-        decision = {"source": "rule", "action": proposal.action.value, "target": proposal.target,
-                    "summary": proposal.summary, "memory_refs": list(proposal.memory_refs)}
-        agent.plan.update({"next_evaluation_at_sim_time_ms": due,
-                           "last_proposal_command_id": command.command_id, "last_decision": decision})
+
+        decision = self._build_decision_record(proposal)
+        agent.plan.update({
+            "next_evaluation_at_sim_time_ms": due,
+            "last_proposal_command_id": command.command_id,
+            "last_decision": decision,
+        })
         events = [self._draft(EventType.DECISION_RECORDED, {
             "agent_id": agent.agent_id, **decision, "schedule_id": schedule_id,
             "next_evaluation_at_sim_time_ms": due,
         }, command.command_id)]
+
         if same_destination:
-            # A new entry for the same destination takes over the existing trip.
-            agent.action_payload["schedule_id"] = schedule_id
-        elif moving:
-            segments = self._proposed_route(agent, proposal.target)
-            if previous_action:
-                agent.position = action_position(previous_action, self.sim_time_ms)
-                events.append(self._draft(EventType.ACTION_INTERRUPTED, {
-                    "agent_id": agent.agent_id, "action_id": previous_action["action_id"],
-                    "reason": "schedule_changed", "position": agent.position,
-                    "target_location_id": proposal.target,
-                }, command.command_id))
-            if not segments:
-                # The turn point is already at the new destination.
-                agent.location_id = proposal.target
-                self._clear_action(agent)
+            if schedule_id is not None:
+                agent.action_payload["schedule_id"] = schedule_id
+            return tuple(events)
+
+        segments = self._proposed_route(agent, proposal.target)
+        replaced_id = None
+        if previous_moving:
+            agent.position = self._position_for_world(action_position(previous_action, self.sim_time_ms))
+            replaced_id = previous_action["action_id"]
+            events.append(self._draft(EventType.ACTION_INTERRUPTED, {
+                "agent_id": agent.agent_id, "action_id": replaced_id,
+                "reason": "schedule_changed" if proposal.source == "rule" else "redirected",
+                "position": dict(agent.position),
+                "target_location_id": proposal.target,
+            }, command.command_id))
+        elif previous_action is not None:
+            replaced_id = previous_action["action_id"]
+            interrupted = self._interrupt_stationary_action(agent, "action_replaced", command.command_id)
+            if interrupted is not None:
+                events.append(interrupted)
+
+        if not segments:
+            agent.location_id = proposal.target
+            self._clear_action(agent)
+            if schedule_id is not None and schedule_id not in completed:
                 completed.append(schedule_id)
-                return tuple(events)
-            duration = sum(segment["duration_ms"] for segment in segments)
+            return tuple(events)
+
+        duration = sum(segment["duration_ms"] for segment in segments)
+        agent.action_id = f"action-{uuid4().hex}"
+        agent.action_type = "MOVE"
+        agent.action_payload = {
+            "from_location_id": agent.location_id,
+            "to_location_id": proposal.target,
+            "segments": segments,
+            "schedule_id": schedule_id,
+        }
+        if proposal.emoji is not None:
+            agent.action_payload["emoji"] = proposal.emoji
+        if replaced_id is not None:
+            agent.action_payload["replaces_action_id"] = replaced_id
+        agent.action_started_at_ms = self.sim_time_ms
+        agent.action_ends_at_ms = self.sim_time_ms + duration
+        started_payload = {
+            "agent_id": agent.agent_id,
+            **agent.current_action(),
+            "schedule_id": schedule_id,
+        }
+        if proposal.emoji is not None:
+            started_payload["emoji"] = proposal.emoji
+        events.append(self._draft(EventType.ACTION_STARTED, started_payload, command.command_id))
+        return tuple(events)
+
+    def _execute_wait(self, agent: AgentRuntime, command: ProposeActionCommand) -> tuple[EventDraft, ...]:
+        proposal = command.proposal
+        schedule_id = getattr(command, "schedule_id", None)
+        previous_action = agent.current_action()
+        completed = agent.plan.setdefault("completed_schedule_ids", [])
+        remaining_before = self._schedule(agent.agent_id)
+        if (
+            proposal.source == "rule"
+            and proposal.duration_ms is None
+            and previous_action is None
+            and schedule_id is not None
+            and remaining_before
+            and remaining_before[0]["at_sim_time_ms"] <= self.sim_time_ms
+            and remaining_before[0]["target_location_id"] == agent.location_id
+        ):
+            completed.append(schedule_id)
+        if previous_action is None:
+            agent.plan_version += 1
+
+        if proposal.location_note is not None and agent.location_id in self.locations:
+            self.locations[agent.location_id].append_note(
+                agent.agent_id, proposal.location_note, self.sim_time_ms
+            )
+
+        remaining = self._schedule(agent.agent_id)
+        due = remaining[0]["at_sim_time_ms"] if remaining else None
+        decision = self._build_decision_record(proposal)
+        agent.plan.update({
+            "next_evaluation_at_sim_time_ms": due,
+            "last_proposal_command_id": command.command_id,
+            "last_decision": decision,
+        })
+        events = [self._draft(EventType.DECISION_RECORDED, {
+            "agent_id": agent.agent_id, **decision, "schedule_id": schedule_id,
+            "next_evaluation_at_sim_time_ms": due,
+        }, command.command_id)]
+
+        if proposal.duration_ms is not None:
+            arena_id, _ = self._agent_arena_and_tile(agent)
+            description = proposal.activity_description or proposal.summary
             agent.action_id = f"action-{uuid4().hex}"
-            agent.action_type = "MOVE"
-            agent.action_payload = {"from_location_id": agent.location_id,
-                                    "to_location_id": proposal.target, "segments": segments,
-                                    "schedule_id": schedule_id}
-            if previous_action:
-                agent.action_payload["replaces_action_id"] = previous_action["action_id"]
+            agent.action_type = "WAIT"
+            agent.action_payload = {
+                "description": description,
+                "emoji": proposal.emoji,
+                "location_id": agent.location_id,
+                "arena_id": arena_id,
+                "location_note": proposal.location_note,
+            }
             agent.action_started_at_ms = self.sim_time_ms
-            agent.action_ends_at_ms = self.sim_time_ms + duration
+            agent.action_ends_at_ms = self.sim_time_ms + proposal.duration_ms
             events.append(self._draft(EventType.ACTION_STARTED, {
-                "agent_id": agent.agent_id, **agent.current_action(),
-                "schedule_id": schedule_id,
+                "agent_id": agent.agent_id,
+                "action_id": agent.action_id,
+                "type": "WAIT",
+                "description": description,
+                "emoji": proposal.emoji,
+                "location_id": agent.location_id,
+                "arena_id": arena_id,
+                "started_at_ms": agent.action_started_at_ms,
+                "ends_at_ms": agent.action_ends_at_ms,
             }, command.command_id))
         return tuple(events)
+
+    def _execute_talk(self, agent: AgentRuntime, command: ProposeActionCommand) -> tuple[EventDraft, ...]:
+        proposal = command.proposal
+        target_agent = self.agents[proposal.target]
+        dialogue = self._dialogue_config()
+        turn_duration_ms = dialogue["turn_duration_ms"]
+        max_turns = dialogue["max_turns"]
+        emoji = proposal.emoji if proposal.emoji is not None else "💬"
+
+        events: list[EventDraft] = []
+        # Gracefully interrupt stationary WAIT/JOIN_ACTIVITY on either participant
+        for participant in (agent, target_agent):
+            interrupted = self._interrupt_stationary_action(participant, "conversation_started", command.command_id)
+            if interrupted is not None:
+                if participant is target_agent:
+                    target_agent.plan_version += 1
+                events.append(interrupted)
+
+        # Resolve or create conversation_id & turn
+        actor_conv = self._active_conversation(agent)
+        if proposal.conversation_id is not None:
+            conv_id = proposal.conversation_id
+            existing = self._conversation_history_lookup(conv_id)
+            turn = (existing["turn"] + 1) if existing is not None else 1
+        elif actor_conv is not None and actor_conv.get("partner_agent_id") == target_agent.agent_id:
+            conv_id = actor_conv["conversation_id"]
+            turn = actor_conv["turn"] + 1
+        else:
+            conv_id = f"conv-{uuid4().hex}"
+            turn = 1
+
+        ended = bool(proposal.end_conversation or turn >= max_turns)
+        agent.plan_version += 1
+
+        remaining = self._schedule(agent.agent_id)
+        due = remaining[0]["at_sim_time_ms"] if remaining else None
+        decision = self._build_decision_record(proposal, default_emoji=emoji)
+        agent.plan.update({
+            "next_evaluation_at_sim_time_ms": due,
+            "last_proposal_command_id": command.command_id,
+            "last_decision": decision,
+        })
+        events.insert(0, self._draft(EventType.DECISION_RECORDED, {
+            "agent_id": agent.agent_id, **decision, "schedule_id": None,
+            "next_evaluation_at_sim_time_ms": due,
+        }, command.command_id))
+
+        actor_arena, _ = self._agent_arena_and_tile(agent)
+        action_id = f"action-{uuid4().hex}"
+        ends_at_ms = self.sim_time_ms + turn_duration_ms
+        locked_until_ms = ends_at_ms if ended else ends_at_ms + CONVERSATION_REPLY_GRACE_MS
+
+        agent.action_id = action_id
+        agent.action_type = "TALK"
+        agent.action_payload = {
+            "target_agent_id": target_agent.agent_id,
+            "conversation_id": conv_id,
+            "turn": turn,
+            "end_conversation": ended,
+            "description": proposal.message,
+            "emoji": emoji,
+            "location_id": agent.location_id,
+            "arena_id": actor_arena,
+        }
+        agent.action_started_at_ms = self.sim_time_ms
+        agent.action_ends_at_ms = ends_at_ms
+
+        history_meta = {
+            "participants": sorted([agent.agent_id, target_agent.agent_id]),
+            "turn": turn,
+            "ended": ended,
+            "last_speaker_id": agent.agent_id,
+        }
+        self._record_conversation_meta(agent, conv_id, history_meta)
+        self._record_conversation_meta(target_agent, conv_id, history_meta)
+
+        agent.state["chatting_with"] = target_agent.agent_id
+        agent.state["active_conversation"] = {
+            "conversation_id": conv_id,
+            "partner_agent_id": target_agent.agent_id,
+            "turn": turn,
+            "last_speaker_id": agent.agent_id,
+            "ended": ended,
+            "locked_until_ms": locked_until_ms,
+        }
+        target_agent.state["chatting_with"] = agent.agent_id
+        target_agent.state["active_conversation"] = {
+            "conversation_id": conv_id,
+            "partner_agent_id": agent.agent_id,
+            "turn": turn,
+            "last_speaker_id": agent.agent_id,
+            "ended": ended,
+            "locked_until_ms": locked_until_ms,
+        }
+
+        events.append(self._draft(EventType.ACTION_STARTED, {
+            "agent_id": agent.agent_id,
+            "action_id": action_id,
+            "type": "TALK",
+            "target_agent_id": target_agent.agent_id,
+            "conversation_id": conv_id,
+            "turn": turn,
+            "end_conversation": ended,
+            "description": proposal.message,
+            "emoji": emoji,
+            "started_at_ms": self.sim_time_ms,
+            "ends_at_ms": ends_at_ms,
+        }, command.command_id))
+
+        events.append(self._draft(EventType.MESSAGE_DELIVERED, {
+            "conversation_id": conv_id,
+            "turn": turn,
+            "from_agent_id": agent.agent_id,
+            "to_agent_id": target_agent.agent_id,
+            "message": proposal.message,
+            "end_conversation": ended,
+            "location_id": agent.location_id,
+            "arena_id": actor_arena,
+            "position": dict(agent.position),
+            "emoji": emoji,
+        }, command.command_id))
+        return tuple(events)
+
+    def _execute_join_activity(self, agent: AgentRuntime, command: ProposeActionCommand) -> tuple[EventDraft, ...]:
+        proposal = command.proposal
+        activity = self._resolve_activity(proposal.target)
+        assert activity is not None
+        activity.add_participant(agent.agent_id)
+        agent.plan_version += 1
+        agent.activity_id = activity.activity_id
+
+        note_location_id = agent.location_id or activity.location_id
+        if proposal.location_note is not None and note_location_id in self.locations:
+            self.locations[note_location_id].append_note(
+                agent.agent_id, proposal.location_note, self.sim_time_ms
+            )
+
+        if proposal.duration_ms is not None:
+            duration_ms = proposal.duration_ms
+        elif activity.ends_at_ms > self.sim_time_ms:
+            duration_ms = min(MAX_TIMED_ACTION_DURATION_MS, max(1, activity.ends_at_ms - self.sim_time_ms))
+        else:
+            duration_ms = DEFAULT_ACTIVITY_JOIN_DURATION_MS
+
+        actor_arena, _ = self._agent_arena_and_tile(agent)
+        if actor_arena is None and activity.location_id in self.locations:
+            actor_arena = self.locations[activity.location_id].arena_id
+        description = proposal.activity_description or activity.name
+        emoji = proposal.emoji if proposal.emoji is not None else "🎉"
+
+        remaining = self._schedule(agent.agent_id)
+        due = remaining[0]["at_sim_time_ms"] if remaining else None
+        decision = self._build_decision_record(proposal, default_emoji=emoji)
+        agent.plan.update({
+            "next_evaluation_at_sim_time_ms": due,
+            "last_proposal_command_id": command.command_id,
+            "last_decision": decision,
+        })
+
+        action_id = f"action-{uuid4().hex}"
+        agent.action_id = action_id
+        agent.action_type = "JOIN_ACTIVITY"
+        agent.action_payload = {
+            "activity_id": activity.activity_id,
+            "location_id": agent.location_id or activity.location_id,
+            "arena_id": actor_arena,
+            "description": description,
+            "emoji": emoji,
+            "location_note": proposal.location_note,
+        }
+        agent.action_started_at_ms = self.sim_time_ms
+        agent.action_ends_at_ms = self.sim_time_ms + duration_ms
+
+        return (
+            self._draft(EventType.DECISION_RECORDED, {
+                "agent_id": agent.agent_id, **decision, "schedule_id": None,
+                "next_evaluation_at_sim_time_ms": due,
+            }, command.command_id),
+            self._draft(EventType.ACTION_STARTED, {
+                "agent_id": agent.agent_id,
+                "action_id": action_id,
+                "type": "JOIN_ACTIVITY",
+                "activity_id": activity.activity_id,
+                "location_id": agent.location_id or activity.location_id,
+                "arena_id": actor_arena,
+                "description": description,
+                "emoji": emoji,
+                "started_at_ms": agent.action_started_at_ms,
+                "ends_at_ms": agent.action_ends_at_ms,
+            }, command.command_id),
+        )
 
     @staticmethod
     def _clear_action(agent: AgentRuntime) -> None:
@@ -410,18 +1072,61 @@ class CampusWorld:
         if command.action_id in agent.state.get("completed_action_ids", []):
             self.result_reason = "already_completed"
             return ()
+        action_type = agent.action_type
         action = agent.current_action()
-        agent.position = action_position(action, self.sim_time_ms)
-        agent.location_id = action["to_location_id"]
-        schedule_id = agent.action_payload.get("schedule_id")
-        completed = agent.plan.setdefault("completed_schedule_ids", [])
-        if schedule_id is not None and schedule_id not in completed:
-            completed.append(schedule_id)
+        payload = dict(agent.action_payload)
+
+        if action_type == "MOVE":
+            agent.position = self._position_for_world(action_position(action, self.sim_time_ms))
+            agent.location_id = action["to_location_id"]
+            schedule_id = payload.get("schedule_id")
+            completed = agent.plan.setdefault("completed_schedule_ids", [])
+            if schedule_id is not None and schedule_id not in completed:
+                completed.append(schedule_id)
+            agent.state.setdefault("completed_action_ids", []).append(command.action_id)
+            self._clear_action(agent)
+            return (self._draft(EventType.AGENT_ARRIVED, {
+                "agent_id": agent.agent_id, "action_id": command.action_id,
+                "location_id": agent.location_id, "schedule_id": schedule_id,
+            }, command.command_id),)
+
+        # Non-MOVE timed action completion: TALK | WAIT | JOIN_ACTIVITY
+        if action_type == "JOIN_ACTIVITY":
+            agent.activity_id = None
+
+        conv_id = payload.get("conversation_id")
+        if action_type == "TALK":
+            completed_turn = payload.get("turn")
+            partner_id = payload.get("target_agent_id")
+            partner = self.agents.get(partner_id) if partner_id else None
+            active_conv = agent.state.get("active_conversation")
+            if isinstance(active_conv, dict) and active_conv.get("conversation_id") == conv_id:
+                partner_still_talking = (
+                    partner is not None
+                    and partner.action_type == "TALK"
+                    and partner.action_payload.get("conversation_id") == conv_id
+                )
+                same_turn = active_conv.get("turn") == completed_turn
+                should_release = (
+                    not partner_still_talking
+                    and same_turn
+                    and (active_conv.get("ended", False) or self.sim_time_ms >= active_conv.get("locked_until_ms", 0))
+                )
+                if should_release:
+                    self._release_conversation_lock(agent, partner, mark_ended_conv_id=conv_id)
+
         agent.state.setdefault("completed_action_ids", []).append(command.action_id)
         self._clear_action(agent)
-        return (self._draft(EventType.AGENT_ARRIVED, {
-            "agent_id": agent.agent_id, "action_id": command.action_id,
-            "location_id": agent.location_id, "schedule_id": schedule_id,
+        arena_id = payload.get("arena_id")
+        if arena_id is None:
+            arena_id, _ = self._agent_arena_and_tile(agent)
+        return (self._draft(EventType.ACTION_COMPLETED, {
+            "agent_id": agent.agent_id,
+            "action_id": command.action_id,
+            "type": action_type,
+            "location_id": agent.location_id,
+            "arena_id": arena_id,
+            "conversation_id": conv_id,
         }, command.command_id),)
 
     def create_memento(self) -> WorldMemento:

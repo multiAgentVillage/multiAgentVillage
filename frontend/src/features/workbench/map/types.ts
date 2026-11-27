@@ -1,0 +1,96 @@
+export type FacingDirection = 'down' | 'left' | 'right' | 'up';
+
+export type SpritePhase = 'idle' | 'moving' | 'paused' | 'disconnected' | 'stopped';
+
+export interface ResolvedAgentPose {
+  agentId: string;
+  name: string;
+  spriteKey: string;
+  x: number;
+  y: number;
+  direction: FacingDirection;
+  phase: SpritePhase;
+  moving: boolean;
+  actionId: string | null;
+  emoji: string | null;
+  activityDescription: string | null;
+  chattingWith: string | null;
+  selected: boolean;
+}
+
+export interface SpeechBubbleModel {
+  id: string;
+  eventId: string;
+  agentId: string;
+  speakerName: string;
+  toAgentId: string | null;
+  text: string;
+  emoji: string | null;
+  startedAtMs: number;
+  expiresAtMs: number;
+  opacity: number;
+  isPreview: boolean;
+}
+
+export interface MapLabelModel {
+  id: string;
+  text: string;
+  worldX: number;
+  worldY: number;
+  kind: 'arena' | 'spot' | 'legacy';
+  noteCount: number;
+  isOpen: boolean;
+}
+
+export interface ProjectedAgentOverlay {
+  agentId: string;
+  screenX: number;
+  screenY: number;
+  worldX: number;
+  worldY: number;
+  direction: FacingDirection;
+  phase: SpritePhase;
+  actionId: string | null;
+  spriteKey: string;
+  nameplateOffsetX: number;
+  nameplateOffsetY: number;
+  nameplateShifted: boolean;
+  visible: boolean;
+}
+
+export interface ProjectedBubbleOverlay {
+  id: string;
+  agentId: string;
+  screenX: number;
+  screenY: number;
+  anchorX: number;
+  anchorY: number;
+  tailSide: 'bottom' | 'left' | 'right';
+  opacity: number;
+  visible: boolean;
+}
+
+export interface ProjectedLabelOverlay {
+  id: string;
+  screenX: number;
+  screenY: number;
+  visible: boolean;
+}
+
+export interface ProjectedOverlayFrame {
+  displayTimeMs: number;
+  frozen: boolean;
+  zoom: number;
+  viewportWidth: number;
+  viewportHeight: number;
+  agents: ProjectedAgentOverlay[];
+  bubbles: ProjectedBubbleOverlay[];
+  labels: ProjectedLabelOverlay[];
+}
+
+export type CameraCommandKind = 'reset' | 'zoom-in' | 'zoom-out' | 'focus-selected';
+
+export interface CameraCommand {
+  id: number;
+  kind: CameraCommandKind;
+}

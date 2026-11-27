@@ -1,12 +1,21 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { Alert, Button, Card, Form, Input, Select, Space, Tabs, Typography } from 'antd';
+import { Alert, Button, Card, Form, Input, Select, Space, Tabs, Tag, Typography } from 'antd';
 import { useRef, useState } from 'react';
 import { ApiError } from '../../api/client';
 import type { FieldError } from '../../api/client';
-import { createExperiment, createRun, getExperiment, getTemplate, listExperiments, replaceExperiment } from '../../api/experiments';
+import {
+  createExperiment,
+  createRun,
+  getExperiment,
+  getTemplate,
+  getV3Template,
+  listExperiments,
+  replaceExperiment,
+} from '../../api/experiments';
 import type { AgentConfig, CampusConfig, Experiment, ExperimentCreation, ExperimentInput, RunCreation } from '../../api/experiments';
 import type { RunSummary } from '../../api/simulation';
 import { newRequestId } from './event-state';
+import { AVAILABLE_SPRITE_OPTIONS } from './map/asset-registry';
 import { readSession, writeSession } from './session';
 
 interface AgentDraft extends Omit<AgentConfig, 'interests' | 'goals'> { interests: string; goals: string }
@@ -87,7 +96,7 @@ export function ExperimentEditor({ onRunCreated }: { onRunCreated: (run: RunSumm
     setSelectedId(experiment.experiment_id);
     setAgentIndex(selectedAgentIndex);
     setDirty(false);
-    if (experiment.config.schema_version === 2) {
+    if (experiment.config.schema_version === 2 || experiment.config.schema_version === 3) {
       setDraft(makeDraft(experiment.config, experiment.name, experiment.experiment_id));
     } else {
       setDraft(undefined);
@@ -95,10 +104,10 @@ export function ExperimentEditor({ onRunCreated }: { onRunCreated: (run: RunSumm
     }
   }
 
-  async function openTemplate() {
+  async function openTemplate(kind: 'w2' | 'v3' = 'w2') {
     if (!begin('read')) return;
     try {
-      const template = await getTemplate();
+      const template = kind === 'v3' ? await getV3Template('demo8') : await getTemplate();
       setDraft(makeDraft(template.config, template.name));
       setSelectedId(undefined);
       setAgentIndex(0);
@@ -170,10 +179,22 @@ export function ExperimentEditor({ onRunCreated }: { onRunCreated: (run: RunSumm
   const locationOptions = draft?.config.locations.map(({ location_id, name }) => ({ value: location_id, label: name }));
   const agentError = (...path: (string | number)[]) => fieldError('agents', agentIndex, ...path);
 
+  const v3MapId = draft?.config.schema_version === 3 ? draft.config.map_id : undefined;
+  const isV3 = Boolean(v3MapId);
+
   return (
-    <Card title="实验配置" className="experiment-card">
+    <Card
+      title="实验配置"
+      extra={v3MapId ? <Tag color="cyan">v3 格子地图 · {v3MapId}</Tag> : draft ? <Tag>W2 规则模板</Tag> : undefined}
+      className="experiment-card"
+    >
       <Space wrap size={12}>
-        <Button data-testid="new-experiment" onClick={() => void openTemplate()} disabled={locked}>打开校园模板</Button>
+        <Button type="primary" data-testid="new-v3-experiment" onClick={() => void openTemplate('v3')} disabled={locked}>
+          打开 v3 格子地图模板
+        </Button>
+        <Button data-testid="new-experiment" onClick={() => void openTemplate('w2')} disabled={locked}>
+          打开 W2 校园模板
+        </Button>
         <Select id="experiment-select" aria-label="选择实验" placeholder="打开已保存的实验" value={selectedId} virtual={false}
           style={{ minWidth: 220 }} disabled={locked} loading={experiments.isPending}
           onChange={(id) => void openExperiment(id)} options={experiments.data?.items.map((experiment) => ({
@@ -209,6 +230,18 @@ export function ExperimentEditor({ onRunCreated }: { onRunCreated: (run: RunSumm
             <Select id="agent-initial-location" value={agent.initial_location_id} options={locationOptions} disabled={locked} virtual={false}
               onChange={(initial_location_id) => updateAgent({ initial_location_id })} />
           </Form.Item>
+          {isV3 && (
+            <Form.Item label="角色像素外观" htmlFor="agent-sprite-key" help={agentError('sprite_key')}>
+              <Select
+                id="agent-sprite-key"
+                value={agent.sprite_key ?? 'default'}
+                options={AVAILABLE_SPRITE_OPTIONS}
+                disabled={locked}
+                virtual={false}
+                onChange={(sprite_key) => updateAgent({ sprite_key })}
+              />
+            </Form.Item>
+          )}
           <Form.Item label="兴趣（每行一项）" htmlFor="agent-interests" help={agentError('interests')}>
             <Input.TextArea id="agent-interests" value={agent.interests} disabled={locked} autoSize={{ minRows: 2 }}
               onChange={(event) => updateAgent({ interests: event.target.value })} />

@@ -222,8 +222,8 @@ EVENT_TYPES = (
     "ConfigValidated",
     "RunStarted", "RunPaused", "RunResumed", "RunStopped", "NoticePublished",
     "LocationClosed", "ActivityTimeChanged", "AgentObserved", "DecisionRequested",
-    "DecisionRecorded", "ActionStarted", "AgentArrived", "MessageDelivered",
-    "ActionInterrupted", "ActionRejected",
+    "DecisionRecorded", "ActionStarted", "ActionCompleted", "AgentArrived",
+    "MessageDelivered", "ActionInterrupted", "ActionRejected",
 )
 COMMAND_TYPES = (
     "ValidateConfig", "StartRun", "PauseRun", "ResumeRun", "StopRun",
@@ -356,6 +356,7 @@ class Memory(Base):
         ),
         CheckConstraint("sim_time_ms >= 0 AND importance >= 0", name="ck_memories_values"),
         Index("ix_memories_agent_time", "run_id", "agent_id", "sim_time_ms"),
+        Index("ix_memories_agent_importance", "run_id", "agent_id", "importance"),
         Index("ix_memories_source_event", "run_id", "source_event_id"),
     )
 
@@ -396,6 +397,7 @@ class DecisionJob(Timestamps, Base):
             name="ck_decision_jobs_versions_attempts",
         ),
         Index("ix_decision_jobs_pending", "status", "next_attempt_at"),
+        Index("ix_decision_jobs_run_status", "run_id", "status"),
         # Section 3.7: coalesce additional stimuli while one job is unfinished.
         Index(
             "uq_decision_jobs_unfinished_agent", "run_id", "agent_id", unique=True,

@@ -1,7 +1,7 @@
 """Experiment use cases; persistence adapters own each atomic save."""
-from typing import Protocol
+from typing import Literal, Protocol
 
-from app.domain.configuration import default_config
+from app.domain.configuration import default_config, default_v3_config
 from app.domain.contract_types import ContractModel, FrozenJsonObject, Identifier, UtcTimestamp
 
 
@@ -44,6 +44,10 @@ class ExperimentService:
     def default_template(self) -> TemplateView:
         config = default_config()
         return TemplateView(name=config["name"], config=config)
+
+    def v3_template(self, preset: Literal["demo8"] = "demo8") -> TemplateView:
+        config = default_v3_config(preset=preset)
+        return TemplateView(template_id="campus-v3", name=config["name"], config=config)
 
     async def list(self) -> ExperimentList:
         return await self.store.list()

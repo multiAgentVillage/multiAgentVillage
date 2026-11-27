@@ -4,14 +4,16 @@ import hashlib
 import json
 from uuid import uuid4
 
-from sqlalchemy import select
+from sqlalchemy import delete, select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.application.experiments import (
     CreateExperimentResult, ExperimentList, ExperimentService, ExperimentSummary, ExperimentView,
 )
-from app.domain.configuration import ConfigurationError, normalize_config, preserve_schedule_ids
+from app.domain.configuration import (
+    ConfigurationError, normalize_config, preserve_schedule_ids, preserve_v3_schedule_ids,
+)
 from app.infrastructure.postgres.models import AgentProfile, Experiment
 from app.infrastructure.postgres.repositories import RequestConflict
 
@@ -41,9 +43,13 @@ def view(record: Experiment) -> ExperimentView:
 
 
 def _profile_values(experiment_id: str, agent: dict) -> dict:
+    extra_config = {"initial_location_id": agent["initial_location_id"]}
+    for key in ("tier", "sprite_key", "initial_memories", "relationships"):
+        if key in agent:
+            extra_config[key] = agent[key]
     return {"agent_id": agent["agent_id"], "experiment_id": experiment_id, "name": agent["name"],
             "biography": agent["biography"], "interests": agent["interests"], "goals": agent["goals"],
-            "schedule": agent["schedule"], "config": {"initial_location_id": agent["initial_location_id"]}}
+            "schedule": agent["schedule"], "config": extra_config}
 
 
 class PostgresExperimentStore:
@@ -71,10 +77,21 @@ class PostgresExperimentStore:
         normalized = normalize_config(name, config)
         intent_hash = creation_intent_hash(experiment_id, name, config)
         # Generated IDs never depend on the caller's temporary template identifiers.
+        id_map: dict[str, str] = {}
         for agent in normalized["agents"]:
-            agent["agent_id"] = f"agent-{uuid4().hex}"
+            old_id = agent["agent_id"]
+            new_id = f"agent-{uuid4().hex}"
+            id_map[old_id] = new_id
+            agent["agent_id"] = new_id
             for index, item in enumerate(agent["schedule"]):
-                item["schedule_id"] = f"{agent['agent_id']}-schedule-{index + 1}"
+                item["schedule_id"] = f"{new_id}-schedule-{index + 1}"
+        if normalized["schema_version"] == 3:
+            for agent in normalized["agents"]:
+                relationships = agent.get("relationships")
+                if relationships:
+                    agent["relationships"] = {
+                        id_map.get(key, key): value for key, value in relationships.items()
+                    }
         async with self.sessions() as session, session.begin():
             created_id = (await session.execute(insert(Experiment).values(
                 experiment_id=experiment_id, name=name, config=normalized, creation_intent_hash=intent_hash,
@@ -99,22 +116,46 @@ class PostgresExperimentStore:
             ).with_for_update())).one_or_none()
             if record is None:
                 raise ExperimentNotFound(experiment_id)
-            if record.config.get("schema_version") != 2:
-                raise ConfigurationError("旧版实验仅供查看，请从campus-w2模板新建", ("schema_version",))
-            original_ids = {agent["agent_id"] for agent in record.config["agents"]}
-            if {agent["agent_id"] for agent in normalized["agents"]} != original_ids:
-                raise ConfigurationError("编辑实验必须保留原有8名角色ID", ("agents",))
-            normalized = normalize_config(name, preserve_schedule_ids(config, record.config))
-            if normalized["locations"] != record.config["locations"] or normalized["routes"] != record.config["routes"]:
-                raise ConfigurationError("W2地图和路线不可编辑", ("locations",))
-            record.name, record.config = name, normalized
+            stored_version = record.config.get("schema_version")
+            if stored_version not in (2, 3):
+                raise ConfigurationError("旧版实验仅供查看，请从campus-w2或campus-v3模板新建", ("schema_version",))
+            if stored_version != normalized["schema_version"]:
+                raise ConfigurationError("编辑实验不能切换schema_version", ("schema_version",))
+            if stored_version == 2:
+                original_ids = {agent["agent_id"] for agent in record.config["agents"]}
+                if {agent["agent_id"] for agent in normalized["agents"]} != original_ids:
+                    raise ConfigurationError("编辑实验必须保留原有8名角色ID", ("agents",))
+                normalized = normalize_config(name, preserve_schedule_ids(config, record.config))
+                if normalized["locations"] != record.config["locations"] or normalized["routes"] != record.config["routes"]:
+                    raise ConfigurationError("W2地图和路线不可编辑", ("locations",))
+                record.name, record.config = name, normalized
+                for agent in normalized["agents"]:
+                    profile = await session.get(AgentProfile, agent["agent_id"])
+                    if profile is None or profile.experiment_id != experiment_id:
+                        raise ValueError("实验角色档案缺失或归属不一致")
+                    for field, value in _profile_values(experiment_id, agent).items():
+                        setattr(profile, field, value)
+            else:
+                normalized = normalize_config(name, preserve_v3_schedule_ids(config, record.config))
+                original_ids = {agent["agent_id"] for agent in record.config["agents"]}
+                submitted_ids = {agent["agent_id"] for agent in normalized["agents"]}
+                removed_ids = original_ids - submitted_ids
+                if removed_ids:
+                    await session.execute(delete(AgentProfile).where(
+                        AgentProfile.experiment_id == experiment_id,
+                        AgentProfile.agent_id.in_(removed_ids),
+                    ))
+                record.name, record.config = name, normalized
+                for agent in normalized["agents"]:
+                    profile = await session.get(AgentProfile, agent["agent_id"])
+                    if profile is None:
+                        session.add(AgentProfile(**_profile_values(experiment_id, agent)))
+                    else:
+                        if profile.experiment_id != experiment_id:
+                            raise ValueError("实验角色档案归属不一致")
+                        for field, value in _profile_values(experiment_id, agent).items():
+                            setattr(profile, field, value)
             # creation_intent_hash deliberately remains the original POST intention.
-            for agent in normalized["agents"]:
-                profile = await session.get(AgentProfile, agent["agent_id"])
-                if profile is None or profile.experiment_id != experiment_id:
-                    raise ValueError("实验角色档案缺失或归属不一致")
-                for field, value in _profile_values(experiment_id, agent).items():
-                    setattr(profile, field, value)
             await session.flush()
             await session.refresh(record)
             return view(record)

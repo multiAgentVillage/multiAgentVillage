@@ -1,79 +1,202 @@
-import { Card, Empty, Tag } from 'antd';
-import { memo } from 'react';
-import type { Route, RunState } from '../../api/simulation';
-import { AgentSprite } from './AgentSprite';
-import type { SpritePhase } from './AgentSprite';
-import { displayTurnPosition, isMoveVisible, movePosition, moveTime } from './map-motion';
-import { useMapMotion } from './useMapMotion';
+import { useQuery } from '@tanstack/react-query';
+import { Alert, Card, Empty, Space, Spin, Tag } from 'antd';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { getMap } from '../../api/maps';
+import type { DomainEvent, RunState } from '../../api/simulation';
+import { useUiStore } from '../../stores/ui-store';
+import { buildPreviewDialogueEvents, isBubblePreviewAvailable } from './map/bubble-state';
+import type { PreviewDialogueBundle } from './map/bubble-state';
+import type { OverlayContentSnapshot } from './map/CampusPhaserScene';
+import { MapOverlayLayer } from './map/MapOverlayLayer';
+import type { MapOverlayHandle } from './map/MapOverlayLayer';
+import { MapToolbar } from './map/MapToolbar';
+import { PhaserCampusStage } from './map/PhaserCampusStage';
+import type { CameraCommand, CameraCommandKind, ProjectedOverlayFrame } from './map/types';
 
-const viewWidth = 800;
-const viewHeight = 500;
-const emptyRoutes: Route[] = [];
-
-const RouteLayer = memo(function RouteLayer({ routes }: { routes: Route[] }) {
-  return <svg className="map-routes" viewBox={`0 0 ${viewWidth} ${viewHeight}`}
-    preserveAspectRatio="none" fill="none" stroke="#adbbb1" strokeWidth="4" strokeLinecap="round"
-    strokeLinejoin="round" aria-hidden="true">
-    {routes.map((route) => <polyline key={route.route_id}
-      points={route.path.map(({ x, y }) => `${x},${y}`).join(' ')} />)}
-  </svg>;
-});
-
-const LocationLayer = memo(function LocationLayer({ locations }: { locations: RunState['locations'] }) {
-  return locations.map(({ location_id, name, position }) => position && (
-    <div key={location_id} className="map-location"
-      style={{ left: `${position.x / viewWidth * 100}%`, top: `${position.y / viewHeight * 100}%` }}>
-      <span className="map-location-pin" /><span>{name}</span>
-    </div>
-  ));
-});
-
-function spritePhase(locationId: string | null, moving: boolean, status: RunState['status'], connected: boolean): SpritePhase {
-  if (status === 'FINISHED' && !locationId) return 'stopped';
-  if (!moving) return 'idle';
-  if (!connected) return 'disconnected';
-  if (status === 'PAUSED') return 'paused';
-  return status === 'RUNNING' ? 'moving' : 'idle';
-}
+const emptyEvents: DomainEvent[] = [];
+const emptyStringMap = new Map<string, string>();
+const initialOverlayContent: OverlayContentSnapshot = { agents: [], bubbles: [], labels: [] };
 
 type MapProps = {
-  run: RunState; connected: boolean; selected?: string; onSelect: (id: string) => void;
+  run: RunState;
+  events?: DomainEvent[];
+  connected: boolean;
+  selected?: string;
+  onSelect: (id: string) => void;
 };
 
-function CampusMapSurface({ run, connected, selected, onSelect }: MapProps) {
-  const { timeMs, motions, agents } = useMapMotion(run, connected);
-  const byId = new Map(run.locations.map(location => [location.location_id, location.position]));
-  return <div className="campus-map" data-testid="campus-map" data-sim-time-ms={Math.floor(timeMs)}>
-    <RouteLayer routes={run.routes ?? emptyRoutes} />
-    <LocationLayer locations={run.locations} />
-    {agents.map((agent) => {
-      const motion = motions.get(agent.agent_id);
-      const action = isMoveVisible(motion?.arriving, timeMs) ? motion.arriving : motion?.current;
-      const turn = motion?.turn && timeMs < motion.turn.endsOnDisplayMs ? motion.turn : undefined;
-      const moving = Boolean(turn) || isMoveVisible(action, timeMs);
-      const phase = spritePhase(agent.location_id, moving, run.status, connected);
-      let trackedPosition;
-      if (run.status === 'RUNNING') {
-        if (turn) trackedPosition = displayTurnPosition(turn, timeMs);
-        else if (action) trackedPosition = movePosition(action.action, moveTime(action, timeMs));
-      }
-      const position = trackedPosition ?? agent.position ?? (agent.location_id ? byId.get(agent.location_id) : undefined);
-      if (!position) return null;
-      return <button key={agent.agent_id} type="button" aria-label={`定位${agent.name}`} aria-pressed={agent.agent_id === selected}
-        className="map-agent" data-testid={`map-agent-${agent.agent_id}`} data-x={position.x} data-y={position.y}
-        data-action-id={agent.action?.action_id} data-phase={phase}
-        style={{ left: `${position.x / viewWidth * 100}%`, top: `${position.y / viewHeight * 100}%` }}
-        onClick={() => onSelect(agent.agent_id)}>
-        <AgentSprite agent={agent} phase={phase} selected={agent.agent_id === selected} />
-      </button>;
-    })}
-  </div>;
-}
+export function CampusMap({ run, events = emptyEvents, connected, selected, onSelect }: MapProps) {
+  const mapId = run.map_id ?? null;
+  const mapQuery = useQuery({
+    queryKey: ['map', mapId],
+    queryFn: ({ signal }) => getMap(mapId!, signal),
+    enabled: Boolean(mapId),
+    staleTime: Number.POSITIVE_INFINITY,
+  });
 
-export function CampusMap(props: MapProps) {
-  const { run } = props;
-  return <Card title="校园地图" extra={(run.routes?.length ?? 0) === 0 ? <Tag>旧版演示</Tag> : undefined}>
-    {run.locations.some(location => location.position) ? <CampusMapSurface {...props} />
-      : <Empty description="这次运行没有地图坐标。" image={Empty.PRESENTED_IMAGE_SIMPLE} />}
-  </Card>;
+  const followSelectedAgent = useUiStore((state) => state.followSelectedAgent);
+  const setFollowSelectedAgent = useUiStore((state) => state.setFollowSelectedAgent);
+  const toggleFollowSelectedAgent = useUiStore((state) => state.toggleFollowSelectedAgent);
+  const showLabels = useUiStore((state) => state.showMapLabels);
+  const toggleShowLabels = useUiStore((state) => state.toggleShowMapLabels);
+  const expanded = useUiStore((state) => state.mapExpanded);
+  const setExpanded = useUiStore((state) => state.setMapExpanded);
+  const toggleExpanded = useUiStore((state) => state.toggleMapExpanded);
+  const previewEnabled = useUiStore((state) => state.previewBubblesEnabled);
+  const togglePreview = useUiStore((state) => state.togglePreviewBubbles);
+
+  const previewAvailable = useMemo(
+    () => isBubblePreviewAvailable(import.meta.env.DEV, typeof window !== 'undefined' ? window.location.search : ''),
+    [],
+  );
+
+  const [zoomPercent, setZoomPercent] = useState(100);
+  const [cameraCommand, setCameraCommand] = useState<CameraCommand | null>(null);
+  const [overlayContent, setOverlayContent] = useState<OverlayContentSnapshot>(initialOverlayContent);
+  const [previewBundle, setPreviewBundle] = useState<PreviewDialogueBundle | null>(null);
+
+  const commandSeqRef = useRef(0);
+  const overlayRef = useRef<MapOverlayHandle | null>(null);
+  const stageShellRef = useRef<HTMLDivElement | null>(null);
+  const latestDisplayTimeRef = useRef(run.sim_time_ms);
+
+  // Sync Escape key to exit expanded viewport gracefully.
+  useEffect(() => {
+    if (!expanded) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setExpanded(false);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [expanded, setExpanded]);
+
+  // Anchor read-only preview bubbles to the current display time when toggled on.
+  useEffect(() => {
+    if (!previewAvailable || !previewEnabled) {
+      setPreviewBundle(null);
+      return;
+    }
+    setPreviewBundle(buildPreviewDialogueEvents(run, latestDisplayTimeRef.current));
+    // Re-anchor only when preview is toggled on or run switches.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [previewAvailable, previewEnabled, run.run_id]);
+
+  const dispatchCameraCommand = useCallback((kind: CameraCommandKind) => {
+    commandSeqRef.current += 1;
+    setCameraCommand({ id: commandSeqRef.current, kind });
+  }, []);
+
+  const handleToggleFollow = useCallback(() => {
+    const next = !followSelectedAgent;
+    toggleFollowSelectedAgent();
+    if (next) {
+      dispatchCameraCommand('focus-selected');
+    }
+  }, [dispatchCameraCommand, followSelectedAgent, toggleFollowSelectedAgent]);
+
+  const handleUserPanBreakFollow = useCallback(() => {
+    setFollowSelectedAgent(false);
+  }, [setFollowSelectedAgent]);
+
+  const handleFrameProjected = useCallback((frame: ProjectedOverlayFrame) => {
+    overlayRef.current?.applyFrame(frame);
+  }, []);
+
+  const handleContainerMetrics = useCallback((simTimeMs: number, frozen: boolean, zoom: number) => {
+    latestDisplayTimeRef.current = simTimeMs;
+    const shell = stageShellRef.current;
+    if (!shell) return;
+    shell.dataset.simTimeMs = String(Math.floor(simTimeMs));
+    shell.dataset.frozen = String(frozen);
+    shell.dataset.zoom = zoom.toFixed(2);
+  }, []);
+
+  const handleZoomChange = useCallback((zoom: number) => {
+    setZoomPercent(Math.round(zoom * 100));
+  }, []);
+
+  const selectedAgentName = run.agents.find((agent) => agent.agent_id === selected)?.name;
+  const hasCoordinates = Boolean(mapId) || run.locations.some((location) => location.position);
+  const frozen = run.status !== 'RUNNING' || !connected;
+
+  const extraBadges = (
+    <Space size={6} wrap>
+      {mapId ? (
+        <Tag color="cyan">Phaser 3 · {mapId}</Tag>
+      ) : (
+        <Tag>Phaser 3 · 兼容视图</Tag>
+      )}
+      {frozen && <Tag color={connected ? 'gold' : 'red'}>{connected ? '画面已冻结' : '离线冻结'}</Tag>}
+    </Space>
+  );
+
+  return (
+    <Card title="校园地图" extra={extraBadges} className={`campus-map-card${expanded ? ' is-expanded' : ''}`}>
+      {!hasCoordinates ? (
+        <Empty description="这次运行没有地图坐标。" image={Empty.PRESENTED_IMAGE_SIMPLE} />
+      ) : mapId && mapQuery.isPending ? (
+        <div className="campus-map-loading">
+          <Spin description="正在读取地图元数据…" />
+        </div>
+      ) : mapId && mapQuery.isError ? (
+        <Alert
+          type="error"
+          showIcon
+          title="无法加载格子地图元数据"
+          description={mapQuery.error.message}
+        />
+      ) : (
+        <>
+          <MapToolbar
+            zoomPercent={zoomPercent}
+            selectedAgentName={selectedAgentName}
+            followSelectedAgent={followSelectedAgent}
+            showLabels={showLabels}
+            expanded={expanded}
+            previewAvailable={previewAvailable}
+            previewEnabled={previewEnabled}
+            onCameraCommand={dispatchCameraCommand}
+            onToggleFollow={handleToggleFollow}
+            onToggleLabels={toggleShowLabels}
+            onToggleExpand={toggleExpanded}
+            onTogglePreview={togglePreview}
+          />
+          <div
+            ref={stageShellRef}
+            className={`campus-stage-shell${expanded ? ' is-expanded' : ''}`}
+            data-testid="campus-map"
+            data-map-mode={mapId ? 'grid' : 'legacy'}
+            data-sim-time-ms={Math.floor(run.sim_time_ms)}
+            data-frozen={String(frozen)}
+            data-zoom={(zoomPercent / 100).toFixed(2)}
+          >
+            <PhaserCampusStage
+              run={run}
+              mapInfo={mapQuery.data ?? null}
+              connected={connected}
+              selectedAgentId={selected}
+              events={events}
+              previewEvents={previewBundle?.events ?? emptyEvents}
+              previewEmojiOverrides={previewBundle?.emojiOverrides ?? emptyStringMap}
+              previewActivityOverrides={previewBundle?.activityOverrides ?? emptyStringMap}
+              followSelectedAgent={followSelectedAgent}
+              showLabels={showLabels}
+              cameraCommand={cameraCommand}
+              onSelectAgent={onSelect}
+              onUserPanBreakFollow={handleUserPanBreakFollow}
+              onFrameProjected={handleFrameProjected}
+              onOverlayContentChange={setOverlayContent}
+              onZoomChange={handleZoomChange}
+            />
+            <MapOverlayLayer
+              ref={overlayRef}
+              content={overlayContent}
+              onSelectAgent={onSelect}
+              onContainerMetrics={handleContainerMetrics}
+            />
+          </div>
+        </>
+      )}
+    </Card>
+  );
 }

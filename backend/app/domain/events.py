@@ -22,6 +22,7 @@ class EventType(StrEnum):
     DECISION_REQUESTED = "DecisionRequested"
     DECISION_RECORDED = "DecisionRecorded"
     ACTION_STARTED = "ActionStarted"
+    ACTION_COMPLETED = "ActionCompleted"
     AGENT_ARRIVED = "AgentArrived"
     MESSAGE_DELIVERED = "MessageDelivered"
     ACTION_INTERRUPTED = "ActionInterrupted"

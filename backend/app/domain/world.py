@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from typing import Protocol, TYPE_CHECKING
+from uuid import uuid4
 
 from pydantic import StrictBool, StrictStr
 
@@ -17,6 +18,8 @@ if TYPE_CHECKING:
         PauseRunCommand, ProposeActionCommand, PublishNoticeCommand, ResumeRunCommand,
         StartRunCommand, StopRunCommand, ValidateConfigCommand, WorldCommand,
     )
+
+MAX_LOCATION_NOTES = 20
 
 
 class ValidationResult(ContractModel):
@@ -48,17 +51,26 @@ class AgentRuntime:
     action_started_at_ms: int | None = None
     action_ends_at_ms: int | None = None
     state: dict = field(default_factory=dict)
+    activity_id: str | None = None
 
     def current_action(self) -> dict | None:
         if self.action_id is None:
             return None
+        if self.action_type == "MOVE":
+            return {
+                "action_id": self.action_id, "type": self.action_type,
+                **{key: self.action_payload[key] for key in (
+                    "from_location_id", "to_location_id", "segments",
+                )},
+                **({"replaces_action_id": self.action_payload["replaces_action_id"]}
+                   if "replaces_action_id" in self.action_payload else {}),
+                "started_at_ms": self.action_started_at_ms,
+                "ends_at_ms": self.action_ends_at_ms,
+            }
         return {
-            "action_id": self.action_id, "type": self.action_type,
-            **{key: self.action_payload[key] for key in (
-                "from_location_id", "to_location_id", "segments",
-            )},
-            **({"replaces_action_id": self.action_payload["replaces_action_id"]}
-               if "replaces_action_id" in self.action_payload else {}),
+            "action_id": self.action_id,
+            "type": self.action_type,
+            **{key: value for key, value in self.action_payload.items() if key != "schedule_id"},
             "started_at_ms": self.action_started_at_ms,
             "ends_at_ms": self.action_ends_at_ms,
         }
@@ -70,6 +82,57 @@ class LocationRuntime:
     is_open: bool = True
     resource_version: int = 0
     position: dict = field(default_factory=dict)
+    state: dict = field(default_factory=dict)
+
+    def __post_init__(self) -> None:
+        if self.position and "position" not in self.state:
+            self.state["position"] = dict(self.position)
+        elif "position" in self.state and not self.position:
+            self.position = dict(self.state["position"])
+
+    @property
+    def arena_id(self) -> str | None:
+        return self.state.get("arena_id")
+
+    @property
+    def tile(self) -> tuple[int, int] | None:
+        raw = self.state.get("tile")
+        if isinstance(raw, dict) and "x" in raw and "y" in raw:
+            return (int(raw["x"]), int(raw["y"]))
+        return None
+
+    def append_note(self, author_agent_id: str, text: str, sim_time_ms: int) -> dict:
+        notes = list(self.state.get("notes", []))
+        entry = {
+            "note_id": f"note-{uuid4().hex}",
+            "author_agent_id": author_agent_id,
+            "text": text,
+            "sim_time_ms": sim_time_ms,
+        }
+        notes.append(entry)
+        self.state["notes"] = notes[-MAX_LOCATION_NOTES:]
+        self.resource_version += 1
+        return entry
+
+
+@dataclass
+class ActivityRuntime:
+    activity_id: str
+    location_id: str
+    name: str
+    starts_at_ms: int
+    ends_at_ms: int
+    status: str = "scheduled"
+    resource_version: int = 0
+    participants: list[str] = field(default_factory=list)
+    state: dict = field(default_factory=dict)
+
+    def add_participant(self, agent_id: str) -> bool:
+        if agent_id in self.participants:
+            return False
+        self.participants.append(agent_id)
+        self.resource_version += 1
+        return True
 
 
 class World(Protocol):

@@ -41,8 +41,11 @@ class DecisionReadService:
                 status = "pending"
             else:
                 status = "idle"
+            source = proposal.get("source")
+            if source not in ("rule", "model"):
+                source = "rule"
             summaries[record.agent_id] = DecisionStatus(
-                status=status, summary=proposal.get("summary"), error_code=error if failed else None,
+                status=status, source=source, summary=proposal.get("summary"), error_code=error if failed else None,
             )
         rule = RuleStatus(
             status="degraded" if failures else "ok", failed_jobs=failures,

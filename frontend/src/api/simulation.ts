@@ -13,7 +13,13 @@ export interface RunSummary {
   experiment_id: string;
 }
 
-export interface Position { x: number; y: number }
+export interface Position {
+  x: number;
+  y: number;
+  tile_x?: number;
+  tile_y?: number;
+  arena_id?: string | null;
+}
 export interface MoveSegment { route_id: string; path: Position[]; duration_ms: number }
 export interface Route extends MoveSegment {
   from_location_id: string;
@@ -32,13 +38,37 @@ export interface MoveAction {
 }
 export interface DecisionStatus {
   status: 'idle' | 'pending' | 'running' | 'failed';
-  source: 'rule';
+  source: 'rule' | 'model';
   summary: string | null;
   error_code: string | null;
 }
 export interface Decision {
-  source: 'rule'; action: 'MOVE' | 'WAIT'; target: string | null;
-  summary: string; memory_refs: string[];
+  source: 'rule' | 'model';
+  action: 'MOVE' | 'TALK' | 'WAIT' | 'JOIN_ACTIVITY';
+  target: string | null;
+  summary: string;
+  memory_refs: string[];
+  emoji?: string | null;
+  activity_description?: string | null;
+  message?: string | null;
+}
+
+export interface LocationNoteView {
+  note_id: string;
+  author_agent_id: string;
+  text: string;
+  sim_time_ms: number;
+}
+
+export interface LocationView {
+  location_id: string;
+  name: string;
+  is_open: boolean;
+  position: Position | null;
+  sector_id?: string | null;
+  arena_id?: string | null;
+  object_name?: string | null;
+  notes?: LocationNoteView[];
 }
 
 export interface AgentSummary {
@@ -52,18 +82,33 @@ export interface AgentSummary {
   plan_version: number;
   last_decision: Decision | null;
   decision_status: DecisionStatus | null;
+  sprite_key?: string;
+  tier?: 'core' | 'background';
+  arena_id?: string | null;
+  emoji?: string | null;
+  activity_description?: string | null;
+  chatting_with?: string | null;
+}
+
+export interface RunBudgetView {
+  used: number;
+  reserved: number;
+  max: number;
 }
 
 export interface RunState extends RunSummary {
   agents: AgentSummary[];
-  locations: { location_id: string; name: string; is_open: boolean; position: Position | null }[];
+  locations: LocationView[];
   routes: Route[];
   activities?: { activity_id: string; name: string; location_id: string; starts_at_ms: number; ends_at_ms: number }[];
   run_epoch: number;
   sim_speed: 1;
   sampled_at: string;
   recovery_reason: string | null;
-  rule_status: { mode: 'rule'; status: 'ok' | 'degraded'; failed_jobs: number; message: string | null };
+  rule_status: { mode: 'rule' | 'hybrid'; status: 'ok' | 'degraded'; failed_jobs: number; message: string | null };
+  map_id?: string | null;
+  simulation_mode?: 'rule' | 'hybrid';
+  budget?: RunBudgetView | null;
 }
 
 export interface DomainEvent {

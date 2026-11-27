@@ -1,0 +1,191 @@
+import { Alert, Spin } from 'antd';
+import { useEffect, useRef, useState } from 'react';
+import type { MapPublicView } from '../../../api/maps';
+import type { DomainEvent, RunState } from '../../../api/simulation';
+import { createCampusPhaserScene } from './CampusPhaserScene';
+import type { OverlayContentSnapshot, SceneBridge } from './CampusPhaserScene';
+import { CampusMotionEngine } from './motion-engine';
+import type { CameraCommand, ProjectedOverlayFrame } from './types';
+
+interface PhaserCampusStageProps {
+  run: RunState;
+  mapInfo: MapPublicView | null;
+  connected: boolean;
+  selectedAgentId?: string;
+  events: DomainEvent[];
+  previewEvents: DomainEvent[];
+  previewEmojiOverrides: Map<string, string>;
+  previewActivityOverrides: Map<string, string>;
+  followSelectedAgent: boolean;
+  showLabels: boolean;
+  cameraCommand: CameraCommand | null;
+  onSelectAgent: (agentId: string) => void;
+  onUserPanBreakFollow: () => void;
+  onFrameProjected: (frame: ProjectedOverlayFrame) => void;
+  onOverlayContentChange: (content: OverlayContentSnapshot) => void;
+  onZoomChange: (zoom: number) => void;
+}
+
+/**
+ * React 19 StrictMode-safe Phaser 3 canvas mount wrapper.
+ * Phaser is dynamically imported into its own async chunk and never restarted on data polls.
+ */
+export function PhaserCampusStage({
+  run,
+  mapInfo,
+  connected,
+  selectedAgentId,
+  events,
+  previewEvents,
+  previewEmojiOverrides,
+  previewActivityOverrides,
+  followSelectedAgent,
+  showLabels,
+  cameraCommand,
+  onSelectAgent,
+  onUserPanBreakFollow,
+  onFrameProjected,
+  onOverlayContentChange,
+  onZoomChange,
+}: PhaserCampusStageProps) {
+  const containerRef = useRef<HTMLDivElement | null>(null);
+  const motionEngineRef = useRef<CampusMotionEngine | null>(null);
+  if (!motionEngineRef.current) {
+    motionEngineRef.current = new CampusMotionEngine();
+  }
+
+  const [ready, setReady] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const bridgeRef = useRef<SceneBridge | null>(null);
+  if (!bridgeRef.current) {
+    bridgeRef.current = {
+      run,
+      mapInfo,
+      connected,
+      selectedAgentId,
+      events,
+      previewEvents,
+      previewEmojiOverrides,
+      previewActivityOverrides,
+      followSelectedAgent,
+      showLabels,
+      pendingCommand: cameraCommand,
+      motionEngine: motionEngineRef.current,
+      onSelectAgent,
+      onUserPanBreakFollow,
+      onFrameProjected,
+      onOverlayContentChange,
+      onZoomChange,
+      onSceneReady: () => setReady(true),
+      onSceneError: (message) => setError(message),
+    };
+  }
+
+  // Push latest authoritative snapshot and UI toggles into the live bridge without remounting Phaser.
+  const bridge = bridgeRef.current;
+  bridge.run = run;
+  bridge.mapInfo = mapInfo;
+  bridge.connected = connected;
+  bridge.selectedAgentId = selectedAgentId;
+  bridge.events = events;
+  bridge.previewEvents = previewEvents;
+  bridge.previewEmojiOverrides = previewEmojiOverrides;
+  bridge.previewActivityOverrides = previewActivityOverrides;
+  bridge.followSelectedAgent = followSelectedAgent;
+  bridge.showLabels = showLabels;
+  bridge.pendingCommand = cameraCommand;
+  bridge.onSelectAgent = onSelectAgent;
+  bridge.onUserPanBreakFollow = onUserPanBreakFollow;
+  bridge.onFrameProjected = onFrameProjected;
+  bridge.onOverlayContentChange = onOverlayContentChange;
+  bridge.onZoomChange = onZoomChange;
+
+  useEffect(() => {
+    bridgeRef.current?.motionEngine.syncSnapshot(run, connected, performance.now(), selectedAgentId);
+  }, [run, connected, selectedAgentId]);
+
+  const mapModeKey = mapInfo ? `grid:${mapInfo.map_id}:${mapInfo.version}` : 'legacy';
+
+  useEffect(() => {
+    const host = containerRef.current;
+    if (!host) return;
+    let disposed = false;
+    let game: import('phaser').Game | null = null;
+    let observer: ResizeObserver | null = null;
+
+    setReady(false);
+    setError(null);
+
+    void import('phaser').then((mod) => {
+      if (disposed || !host) return;
+      const PhaserLib = (mod.default ?? mod) as typeof import('phaser');
+      const liveBridge = bridgeRef.current!;
+      liveBridge.motionEngine.syncSnapshot(
+        liveBridge.run,
+        liveBridge.connected,
+        performance.now(),
+        liveBridge.selectedAgentId,
+      );
+
+      const scene = createCampusPhaserScene(PhaserLib, liveBridge);
+      const width = Math.max(320, Math.round(host.clientWidth));
+      const height = Math.max(240, Math.round(host.clientHeight));
+
+      game = new PhaserLib.Game({
+        type: PhaserLib.AUTO,
+        parent: host,
+        width,
+        height,
+        backgroundColor: '#243f46',
+        pixelArt: true,
+        antialias: false,
+        roundPixels: true,
+        banner: false,
+        audio: { noAudio: true },
+        scale: {
+          mode: PhaserLib.Scale.RESIZE,
+          autoCenter: PhaserLib.Scale.NO_CENTER,
+        },
+        scene: [scene],
+      });
+
+      observer = new ResizeObserver((entries) => {
+        if (disposed || !game) return;
+        const rect = entries[0]?.contentRect;
+        if (!rect) return;
+        const w = Math.max(200, Math.round(rect.width));
+        const h = Math.max(200, Math.round(rect.height));
+        game.scale.resize(w, h);
+      });
+      observer.observe(host);
+    }).catch((err: unknown) => {
+      if (disposed) return;
+      setError(err instanceof Error ? err.message : 'Phaser 3 引擎加载失败');
+    });
+
+    return () => {
+      disposed = true;
+      observer?.disconnect();
+      if (game) {
+        game.destroy(true);
+        game = null;
+      }
+    };
+  }, [mapModeKey]);
+
+  return (
+    <div className="phaser-canvas-host" ref={containerRef}>
+      {!ready && !error && (
+        <div className="phaser-loading-mask">
+          <Spin description="正在加载校园像素引擎…" />
+        </div>
+      )}
+      {error && (
+        <div className="phaser-error-mask">
+          <Alert type="error" showIcon title="地图渲染初始化失败" description={error} />
+        </div>
+      )}
+    </div>
+  );
+}

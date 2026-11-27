@@ -8,13 +8,13 @@ from app.domain.strategies import DecisionStrategy, RuleDecisionStrategy
 
 class DecisionStatus(ContractModel):
     status: Literal["idle", "pending", "running", "failed"] = "idle"
-    source: Literal["rule"] = "rule"
+    source: Literal["rule", "model"] = "rule"
     summary: str | None = None
     error_code: str | None = None
 
 
 class RuleStatus(ContractModel):
-    mode: Literal["rule"] = "rule"
+    mode: Literal["rule", "hybrid"] = "rule"
     status: Literal["ok", "degraded"] = "ok"
     failed_jobs: int = 0
     message: str | None = None
