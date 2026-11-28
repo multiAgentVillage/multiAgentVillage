@@ -25,6 +25,54 @@ class KnownLocation(ContractModel):
     location_id: Identifier
     name: Identifier
     position: PositionConfig
+    is_open: StrictBool = True
+    arena_id: StrictStr | None = None
+
+
+class NearbyAgentView(ContractModel):
+    agent_id: Identifier
+    name: StrictStr
+    status: Literal["idle", "waiting", "in_activity", "moving", "talking"]
+    activity_description: StrictStr | None = None
+    distance_tiles: float
+
+
+class ConversationTurnView(ContractModel):
+    speaker: StrictStr
+    message: StrictStr
+
+
+class ActiveConversationView(ContractModel):
+    conversation_id: Identifier
+    partner_agent_id: Identifier
+    partner_name: StrictStr
+    turn: NonNegativeInt
+    max_turns: PositiveInt
+    history: tuple[ConversationTurnView, ...] = ()
+
+
+class MemoryRefView(ContractModel):
+    memory_id: Identifier
+    sim_time_ms: NonNegativeInt
+    content: StrictStr
+    importance: NonNegativeInt
+    is_new: StrictBool = False
+
+
+class KnownActivityView(ContractModel):
+    activity_id: Identifier
+    name: StrictStr
+    location_id: Identifier
+    location_name: StrictStr
+    arena_id: StrictStr | None = None
+    starts_at_ms: NonNegativeInt
+    ends_at_ms: NonNegativeInt
+    status: StrictStr = "scheduled"
+
+
+class MemoryImportanceUpdate(ContractModel):
+    memory_id: Identifier
+    importance: int = Field(strict=True, ge=1, le=10)
 
 
 class ActionSegment(ContractModel):
@@ -67,6 +115,30 @@ class DecisionContext(ContractModel):
     active_schedule_id: Identifier | None = None
     known_locations: tuple[KnownLocation, ...] = ()
     resource_revisions: tuple[tuple[Identifier, NonNegativeInt], ...] = ()
+    # --- Stage 3 optional cognition/perception context (defaults keep W2 compatibility) ---
+    agent_name: StrictStr = ""
+    biography: StrictStr = ""
+    interests: tuple[StrictStr, ...] = ()
+    goals: tuple[StrictStr, ...] = ()
+    relationships: dict[StrictStr, StrictStr] = Field(default_factory=dict)
+    location_name: StrictStr | None = None
+    arena_id: StrictStr | None = None
+    arena_name: StrictStr | None = None
+    tile: tuple[int, int] | None = None
+    nearby_agents: tuple[NearbyAgentView, ...] = ()
+    nearby_notes: tuple[StrictStr, ...] = ()
+    known_activities: tuple[KnownActivityView, ...] = ()
+    active_conversation: ActiveConversationView | None = None
+    retrieved_memories: tuple[MemoryRefView, ...] = ()
+    trigger_event_type: StrictStr | None = None
+    trigger_event_id: Identifier | None = None
+    trigger_summary: StrictStr | None = None
+    simulation_mode: Literal["rule", "hybrid"] = "rule"
+    agent_tier: Literal["core", "background"] = "core"
+    dialogue_max_turns: PositiveInt = 4
+    dialogue_max_message_chars: PositiveInt = 160
+    max_input_tokens_per_call: PositiveInt = 3000
+    max_output_tokens_per_call: PositiveInt = 400
 
     def next_schedule(self, excluding: str | None = None) -> RuleScheduleItem | None:
         handled = {*self.completed_schedule_ids, *self.superseded_schedule_ids, self.active_schedule_id, excluding}

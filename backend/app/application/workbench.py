@@ -96,6 +96,7 @@ class MemoryView(ContractModel):
     source_event_id: Identifier
     content: str
     sim_time_ms: NonNegativeInt
+    importance: NonNegativeInt = 0
 
 
 class AgentDetail(AgentView):

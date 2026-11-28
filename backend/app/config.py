@@ -1,5 +1,7 @@
 """Shared process settings; container values are supplied by Compose."""
-from pydantic import Field, SecretStr, field_validator
+from typing import Literal
+
+from pydantic import Field, SecretStr, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 from sqlalchemy.engine import URL, make_url
 
@@ -22,6 +24,25 @@ class Settings(BaseSettings):
     consumer_retry_idle_ms: int = Field(default=1000, ge=100)
     consumer_reconcile_interval_seconds: float = Field(default=3.0, gt=0)
 
+    # --- Stage 3 LLM & concurrency settings (backend-only; never expose via VITE_*) ---
+    llm_enabled: bool = False
+    llm_provider: Literal["openai_compatible"] = "openai_compatible"
+    llm_base_url: str = ""
+    llm_api_key: SecretStr = SecretStr("")
+    llm_model: str = ""
+    llm_timeout_seconds: float = Field(default=20.0, gt=0)
+    llm_max_retries: int = Field(default=1, ge=0, le=5)
+    llm_max_concurrency: int = Field(default=6, ge=1, le=64)
+    decision_job_lease_seconds: int = Field(default=60, ge=5, le=600)
+
+    # --- Stage 3 optional Embedding settings (auto-fallback to topic_overlap when disabled) ---
+    embedding_enabled: bool = False
+    embedding_base_url: str = ""
+    embedding_api_key: SecretStr = SecretStr("")
+    embedding_model: str = ""
+    embedding_timeout_seconds: float = Field(default=5.0, gt=0)
+    embedding_batch_max_texts: int = Field(default=16, ge=1, le=128)
+
     @field_validator("database_url", mode="before")
     @classmethod
     def empty_database_url(cls, value: object) -> object:
@@ -33,6 +54,26 @@ class Settings(BaseSettings):
         if value and make_url(value.get_secret_value()).drivername != "postgresql+asyncpg":
             raise ValueError("DATABASE_URL must use postgresql+asyncpg")
         return value
+
+    @model_validator(mode="after")
+    def validate_llm_and_embedding_settings(self) -> "Settings":
+        min_lease = self.llm_timeout_seconds * (1 + self.llm_max_retries)
+        if self.decision_job_lease_seconds <= min_lease:
+            raise ValueError(
+                "DECISION_JOB_LEASE_SECONDS must be strictly greater than "
+                f"LLM_TIMEOUT_SECONDS * (1 + LLM_MAX_RETRIES) ({min_lease:g}s)"
+            )
+        if self.llm_enabled:
+            if not self.llm_base_url.strip():
+                raise ValueError("LLM_BASE_URL is required when LLM_ENABLED=true")
+            if not self.llm_model.strip():
+                raise ValueError("LLM_MODEL is required when LLM_ENABLED=true")
+        if self.embedding_enabled:
+            if not self.embedding_base_url.strip():
+                raise ValueError("EMBEDDING_BASE_URL is required when EMBEDDING_ENABLED=true")
+            if not self.embedding_model.strip():
+                raise ValueError("EMBEDDING_MODEL is required when EMBEDDING_ENABLED=true")
+        return self
 
     @property
     def sqlalchemy_url(self) -> URL:

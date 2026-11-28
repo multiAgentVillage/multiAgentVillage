@@ -167,6 +167,14 @@ export function Workbench({ runId }: { runId: string }) {
           <div><span>仿真时间</span><strong data-testid="sim-time" data-sim-time-ms={run.sim_time_ms}>{simTime(run.sim_time_ms)}</strong></div>
           <div><span>参与角色</span><strong>{run.agents.length}<small>名</small></strong></div>
           <div><span>已同步事件</span><strong data-testid="event-cursor">{events.data?.lastSeq ?? 0}<small>条</small></strong></div>
+          {run.budget && (
+            <div>
+              <span>{run.simulation_mode === 'hybrid' ? '模型预算（混合）' : '模型预算（规则）'}</span>
+              <strong data-testid="run-budget">
+                {run.budget.used}<small>/{run.budget.max}</small>
+              </strong>
+            </div>
+          )}
         </div>
         {run.recovery_reason && <Alert className="editor-feedback" type="info" showIcon title="服务重启后，运行已暂停。继续前会校验配置。" />}
         {run.rule_status?.status === 'degraded' && <Alert className="editor-feedback" type="warning" showIcon
@@ -249,7 +257,12 @@ export function Workbench({ runId }: { runId: string }) {
                 : !memories.data?.memories.length ? <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="暂时没有观察记忆。通知生效后请稍候。" />
                   : <ul className="memory-list" data-testid="memory-list">
                     {memories.data.memories.map((memory) => <li key={memory.memory_id}>
-                      <p>{memory.content}</p><span>{simTime(memory.sim_time_ms)} · 来源事件</span>
+                      <p>{memory.content}</p>
+                      <span>
+                        {simTime(memory.sim_time_ms)}
+                        {typeof memory.importance === 'number' && memory.importance > 0 ? ` · 重要度 ${memory.importance}/10` : ''}
+                        {' · 来源事件'}
+                      </span>
                       <Typography.Text className="trace-id">{memory.source_event_id}</Typography.Text>
                     </li>)}
                   </ul>}

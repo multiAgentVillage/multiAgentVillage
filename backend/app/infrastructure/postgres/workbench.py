@@ -227,6 +227,7 @@ class PostgresWorkbenchQueries:
                 memories=tuple(MemoryView(
                     memory_id=row.memory_id, source_event_id=row.source_event_id,
                     content=row.content, sim_time_ms=row.sim_time_ms,
+                    importance=row.importance,
                 ) for row in memories),
             )
         if rule_enabled and self.decisions is not None:

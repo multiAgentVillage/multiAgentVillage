@@ -45,7 +45,7 @@ class ExperimentService:
         config = default_config()
         return TemplateView(name=config["name"], config=config)
 
-    def v3_template(self, preset: Literal["demo8"] = "demo8") -> TemplateView:
+    def v3_template(self, preset: Literal["demo8", "demo8_hybrid"] = "demo8") -> TemplateView:
         config = default_v3_config(preset=preset)
         return TemplateView(template_id="campus-v3", name=config["name"], config=config)
 

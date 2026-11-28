@@ -1,22 +1,89 @@
-"""Cognition entry point: durable observation and a separate rule job loop."""
+"""Cognition entry point: durable observation and concurrent LLM/rule decision worker pool."""
 import asyncio
 
 from app.application.decision_service import DecisionService
 from app.application.rule_jobs import RuleJobWorker
 from app.bootstrap import Resources
-from app.infrastructure.postgres.factories import build_rule_context_reader
+from app.cognition.llm_strategy import LLMDecisionStrategy
+from app.cognition.memory import MemoryRetriever
+from app.infrastructure.postgres.budget import PostgresBudgetCoordinator
+from app.infrastructure.postgres.rule_context import PostgresMemoryStore, PostgresRuleContextReader
 from app.infrastructure.postgres.rule_jobs import PostgresRuleJobStore
-from app.workers.base import Loop, repeat, run_process
+from app.infrastructure.providers.model import (
+    OpenAICompatibleEmbeddingAdapter, OpenAICompatibleProviderAdapter,
+)
+from app.workers.base import Loop, run_process
 from app.workers.consumers import run_cognition
 
 
 def build_cognition_loops(resources: Resources) -> tuple[Loop, ...]:
+    settings = resources.settings
+    sessions = resources.sessions
+    memory_store = PostgresMemoryStore(sessions)
+    budget = PostgresBudgetCoordinator(sessions)
+
+    llm_adapter: OpenAICompatibleProviderAdapter | None = None
+    preferred_strategy: LLMDecisionStrategy | None = None
+    if settings.llm_enabled:
+        llm_adapter = OpenAICompatibleProviderAdapter(
+            base_url=settings.llm_base_url,
+            api_key=settings.llm_api_key.get_secret_value(),
+            model=settings.llm_model,
+            timeout_seconds=settings.llm_timeout_seconds,
+            provider_name=settings.llm_provider,
+        )
+        preferred_strategy = LLMDecisionStrategy(gateway=llm_adapter)
+
+    embedding_adapter: OpenAICompatibleEmbeddingAdapter | None = None
+    if settings.embedding_enabled:
+        embedding_adapter = OpenAICompatibleEmbeddingAdapter(
+            base_url=settings.embedding_base_url,
+            api_key=settings.embedding_api_key.get_secret_value(),
+            model=settings.embedding_model,
+            timeout_seconds=settings.embedding_timeout_seconds,
+        )
+
+    retriever = MemoryRetriever(
+        embedding_gateway=embedding_adapter,
+        embedding_enabled=settings.embedding_enabled,
+        embedding_model=settings.embedding_model,
+        batch_max_texts=settings.embedding_batch_max_texts,
+        save_embeddings=memory_store.save_embeddings,
+    )
+    reader = PostgresRuleContextReader(
+        sessions,
+        llm_enabled=settings.llm_enabled,
+        memory_retriever=retriever,
+    )
+    decisions = DecisionService(
+        preferred=preferred_strategy,
+        budget=budget,
+        importance_writer=memory_store,
+        max_retries=settings.llm_max_retries,
+        provider_name=settings.llm_provider,
+        model_name=settings.llm_model,
+    )
+    job_store = PostgresRuleJobStore(
+        sessions,
+        lease_seconds=settings.decision_job_lease_seconds,
+        budget=budget,
+    )
     worker = RuleJobWorker(
-        PostgresRuleJobStore(resources.sessions), build_rule_context_reader(resources), DecisionService(),
+        job_store,
+        reader,
+        decisions,
+        max_concurrency=settings.llm_max_concurrency,
+        reclaim_orphans=budget.reclaim_orphans,
     )
 
     async def run_jobs(_: Resources, stop: asyncio.Event) -> None:
-        await repeat("rule jobs", stop, 0.25, worker.process_once)
+        try:
+            await worker.run(stop, poll_interval_seconds=settings.worker_poll_interval_seconds)
+        finally:
+            if llm_adapter is not None:
+                await llm_adapter.aclose()
+            if embedding_adapter is not None:
+                await embedding_adapter.aclose()
 
     return run_cognition, run_jobs
 

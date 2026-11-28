@@ -385,8 +385,8 @@ def default_config() -> dict:
                                             "ends_at_ms": 120000}]})
 
 
-def default_v3_config(preset: Literal["demo8"] = "demo8") -> dict:
-    if preset != "demo8":
+def default_v3_config(preset: Literal["demo8", "demo8_hybrid"] = "demo8") -> dict:
+    if preset not in ("demo8", "demo8_hybrid"):
         raise ConfigurationError(f"当前阶段暂不支持预设 {preset}", ("preset",))
     manifest = load_map_manifest("campus-grid-v1")
     locations = [
@@ -398,6 +398,162 @@ def default_v3_config(preset: Literal["demo8"] = "demo8") -> dict:
         }
         for spot in manifest.spots
     ]
+    if preset == "demo8_hybrid":
+        hybrid_specs = [
+            (
+                "chen-yu", "陈宇", "library-desk-1", "student-1", "core",
+                "热爱组织校园读书会的中文系大三学生，为人热心且细心，擅长协调场地与通知同伴。",
+                ["读书会", "文学交流", "校园活动组织"],
+                ["尽快把读书会临时改到图书馆静谧研习隔间（library-carrel）的消息告诉打算去活动室的同学，并前往静谧研习隔间汇合"],
+                [
+                    "刚收到社团通知：今天社团读书会因为活动室维修，临时改到图书馆静谧研习隔间（library-carrel）举行，需要尽快告诉正准备去活动室的林夏等同学。",
+                    "林夏也在图书馆阅览大厅里，可以先和她打招呼说明读书会改址的情况。",
+                ],
+                {"林夏": "社团读书会搭档，常一起讨论书单", "周宁": "读书会共同负责人", "孙可": "在静谧研习隔间常碰面的学长"},
+                [(90000, "library-carrel")],
+            ),
+            (
+                "lin-xia", "林夏", "library-desk-2", "student-2", "core",
+                "喜欢文学与咖啡的计算机系女生，做事有条理，但收到重要变更消息后会果断调整自己的行程。",
+                ["科幻与文学阅读", "手冲咖啡", "社团读书会"],
+                ["按时参加今天的社团读书会，如果听说场地有变动就立刻改道去新场地"],
+                [
+                    "我计划稍后前往活动室社团圆桌（activity-table）参加社团读书会，听说大家原本约在那里。",
+                ],
+                {"陈宇": "读书会联络人，消息很可靠", "周宁": "社团干事", "孙可": "图书馆熟人"},
+                [(15000, "activity-table")],
+            ),
+            (
+                "zhou-ning", "周宁", "activity-table", "student-3", "core",
+                "认真负责的学生活动中心干事，正在活动室整理社团物资，关心读书会和校园社团动态。",
+                ["社团统筹", "海报设计", "阅读"],
+                ["整理活动室圆桌的社团物资，并留意有没有同学来参加读书会或带来最新消息"],
+                [
+                    "我在活动室社团圆桌（activity-table）整理读书会讲义，但刚才物业说这里等会儿要检修电路。",
+                ],
+                {"陈宇": "读书会组织搭档", "林夏": "热心社员"},
+                [],
+            ),
+            (
+                "sun-ke", "孙可", "library-carrel", "student-7", "core",
+                "安静专注的研一学生，习惯在图书馆静谧研习隔间写论文笔记，也乐意与爱看书的同学简短交流。",
+                ["学术阅读", "文献笔记", "静谧自习"],
+                ["在静谧研习隔间整理读书笔记，有同学过来讨论时友好接待"],
+                [
+                    "图书馆静谧研习隔间（library-carrel）今天很安静，空位充足，适合开小型读书讨论。",
+                ],
+                {"陈宇": "经常借书交流的学弟", "林夏": "同校读书会成员"},
+                [],
+            ),
+            (
+                "li-mu", "李沐", "cafeteria-table-1", "student-4", "core",
+                "外向好奇的校园新媒体记者，喜欢在食堂和广场和同学聊天打听新鲜事。",
+                ["校园新闻", "摄影", "人物采访"],
+                ["在食堂吃完简餐后去发现校园里有趣的社团活动并记录下来"],
+                [
+                    "今天想找一条有趣的校园社团动态写进校报，听说广场或图书馆附近常有活动。",
+                ],
+                {"王悦": "摄影社好友，经常搭档采风"},
+                [(35000, "library-desk-1")],
+            ),
+            (
+                "wang-yue", "王悦", "cafeteria-counter", "student-5", "core",
+                "开朗热情的校园摄影社成员，喜欢拉上朋友一起去中心广场拍照打卡。",
+                ["校园摄影", "美食探索", "户外活动"],
+                ["把中心广场喷泉长椅（plaza-fountain）的摄影社打卡活动告诉李沐，并约他一起过去"],
+                [
+                    "摄影社刚在中心广场喷泉长椅（plaza-fountain）搭好打卡展板，我想叫上在食堂的李沐一起去拍素材。",
+                ],
+                {"李沐": "校园记者好友，喜欢一起跑活动现场"},
+                [(45000, "plaza-fountain")],
+            ),
+            (
+                "zhao-hang", "赵航", "seminar-table", "student-6", "background",
+                "作息规律的自动化专业学生，平时按课表往返研讨室与图书馆书架区。",
+                ["实验报告", "专业文献"],
+                ["按日程去图书馆期刊书架区查阅资料"],
+                [],
+                {},
+                [(20000, "library-stacks")],
+            ),
+            (
+                "xu-an", "许安", "dorm-lounge", "student-8", "background",
+                "随和低调的宿舍楼同学，通常按固定时间去食堂就餐。",
+                ["音乐", "食堂美食"],
+                ["按日程前往食堂东区餐桌吃午饭"],
+                [],
+                {},
+                [(10000, "cafeteria-table-2")],
+            ),
+        ]
+        agents = [
+            {
+                "agent_id": identifier,
+                "name": name,
+                "biography": biography,
+                "interests": interests,
+                "goals": goals,
+                "initial_location_id": source,
+                "tier": tier,
+                "sprite_key": sprite_key,
+                "initial_memories": initial_memories,
+                "relationships": relationships,
+                "schedule": [
+                    {
+                        "schedule_id": f"{identifier}-{index + 1}",
+                        "at_sim_time_ms": time,
+                        "target_location_id": target,
+                    }
+                    for index, (time, target) in enumerate(schedule)
+                ],
+            }
+            for (
+                identifier, name, source, sprite_key, tier,
+                biography, interests, goals, initial_memories, relationships, schedule,
+            ) in hybrid_specs
+        ]
+        return validate_config({
+            "schema_version": 3,
+            "name": "校园智能体涌现演示 v3（混合模型）",
+            "seed": 7,
+            "map_id": manifest.map_id,
+            "simulation_mode": "hybrid",
+            "budget": {
+                "max_model_requests": 600,
+                "max_input_tokens_per_call": 3000,
+                "max_output_tokens_per_call": 450,
+            },
+            "perception": {
+                "vision_radius_tiles": 6,
+                "attention_bandwidth": 6,
+                "encounter_cooldown_ms": 45000,
+            },
+            "dialogue": {
+                "max_turns": 4,
+                "turn_duration_ms": 4000,
+                "max_message_chars": 160,
+            },
+            "locations": locations,
+            "routes": [],
+            "agents": agents,
+            "activities": [
+                {
+                    "activity_id": "reading-club",
+                    "name": "社团读书会",
+                    "location_id": "library-carrel",
+                    "starts_at_ms": 30000,
+                    "ends_at_ms": 180000,
+                },
+                {
+                    "activity_id": "photo-walk",
+                    "name": "摄影社广场打卡",
+                    "location_id": "plaza-fountain",
+                    "starts_at_ms": 20000,
+                    "ends_at_ms": 180000,
+                },
+            ],
+        })
+
     agent_specs = [
         ("chen-yu", "陈宇", "lecture-seats-front", "student-1", [(5000, "activity-table")]),
         ("lin-xia", "林夏", "library-desk-1", "student-2", []),

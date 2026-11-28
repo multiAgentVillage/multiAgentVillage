@@ -1,0 +1,365 @@
+"""Real PostgreSQL integration tests for Stage 3 (0005 embeddings, importance writeback, closed loop, budget)."""
+import asyncio
+import json
+import os
+from datetime import timedelta
+from types import SimpleNamespace
+from uuid import uuid4
+
+import pytest
+import pytest_asyncio
+from sqlalchemy import delete, func, select, update
+from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+from sqlalchemy.pool import NullPool
+
+from app.application.command_processor import CommandProcessor, ProcessStatus
+from app.application.decision_service import DecisionService
+from app.application.rule_jobs import RuleJobWorker
+from app.cognition.llm_strategy import LLMDecisionStrategy
+from app.cognition.memory import MemoryRetriever
+from app.cognition.observers import CognitionObserver, RuleDecisionObserver
+from app.cognition.perception import MEMORY_EVENTS
+from app.config import Settings
+from app.domain.commands import CommandEnvelope
+from app.domain.configuration import default_v3_config
+from app.domain.events import EventType
+from app.infrastructure.postgres.budget import PostgresBudgetCoordinator
+from app.infrastructure.postgres.decision_reads import DecisionReadService
+from app.infrastructure.postgres.experiments import build_experiment_service
+from app.infrastructure.postgres.models import (
+    AgentState, Base, DecisionJob, EventRecord, Memory, ModelCall, Run,
+)
+from app.infrastructure.postgres.observations import PostgresObservationStore
+from app.infrastructure.postgres.repositories import (
+    PostgresCommandInbox, PostgresReadService, PostgresUnitOfWork, RuntimeCommandCodec,
+)
+from app.infrastructure.postgres.rule_context import PostgresMemoryStore, PostgresRuleContextReader
+from app.infrastructure.postgres.rule_jobs import DECISION_EVENTS, PostgresRuleJobStore
+from app.infrastructure.postgres.runs import build_run_creation_service
+from app.infrastructure.postgres.scheduler import PostgresSchedulerSource
+from app.infrastructure.postgres.workbench import PostgresWorkbenchQueries
+from app.infrastructure.providers.model import FakeEmbeddingGateway, FakeModelGateway
+from app.infrastructure.redis.transport import EventHub
+from app.ports.model_gateway import EmbeddingRequest, EmbeddingResponse, ModelRequest, ModelResponse
+
+if os.getenv("RUN_POSTGRES_TESTS") != "1":
+    pytest.skip("requires RUN_POSTGRES_TESTS=1 and an independent migrated test DB", allow_module_level=True)
+
+pytestmark = pytest.mark.asyncio
+
+
+@pytest_asyncio.fixture
+async def stage3_sandbox():
+    url = Settings().sqlalchemy_url
+    if not url.database or "test" not in url.database.lower():
+        pytest.fail("Stage 3 persistence tests require an independent test database containing 'test'")
+    engine = create_async_engine(url, poolclass=NullPool)
+    sessions = async_sessionmaker(engine, expire_on_commit=False)
+    prefix = f"v3-stage3-{uuid4().hex[:12]}"
+    created_runs: list[str] = []
+    created_exps: list[str] = []
+
+    async def create_hybrid_run(*, max_model_requests: int = 100):
+        exp_id = f"{prefix}-exp-{len(created_exps)}"
+        run_id = f"{prefix}-run-{len(created_runs)}"
+        cfg = default_v3_config("demo8_hybrid")
+        cfg["budget"]["max_model_requests"] = max_model_requests
+        created = await build_experiment_service(sessions).create(exp_id, f"Stage3-{len(created_exps)}", cfg)
+        saved_cfg = created.experiment.config.to_dict()
+        await build_run_creation_service(sessions).create(run_id, exp_id)
+        created_exps.append(exp_id)
+        created_runs.append(run_id)
+        by_name = {agent["name"]: agent["agent_id"] for agent in saved_cfg["agents"]}
+        return run_id, saved_cfg, by_name
+
+    try:
+        yield SimpleNamespace(
+            sessions=sessions,
+            create_hybrid_run=create_hybrid_run,
+            inbox=PostgresCommandInbox(sessions),
+            reads=PostgresReadService(sessions),
+            queries=PostgresWorkbenchQueries(sessions, DecisionReadService(sessions)),
+            processor=CommandProcessor(lambda: PostgresUnitOfWork(sessions), RuntimeCommandCodec()),
+            source=PostgresSchedulerSource(sessions),
+            budget=PostgresBudgetCoordinator(sessions),
+            memory_store=PostgresMemoryStore(sessions),
+        )
+    finally:
+        async with sessions() as session, session.begin():
+            for table in reversed(Base.metadata.sorted_tables):
+                if "run_id" in table.c and created_runs:
+                    await session.execute(delete(table).where(table.c.run_id.in_(created_runs)))
+                elif "experiment_id" in table.c and created_exps:
+                    await session.execute(delete(table).where(table.c.experiment_id.in_(created_exps)))
+        await engine.dispose()
+
+
+async def _submit(sb, run_id: str, kind: str, payload: dict | None = None):
+    env = CommandEnvelope(
+        command_id=f"cmd-{uuid4().hex}",
+        request_id=f"req-{uuid4().hex}",
+        run_id=run_id,
+        type=kind,
+        payload=payload or {},
+    )
+    await sb.inbox.append(env)
+    return await sb.processor.process_next(run_id)
+
+
+async def _drain_commands(sb, run_id: str):
+    while (await sb.processor.process_next(run_id)).status not in (ProcessStatus.IDLE, ProcessStatus.DEFERRED):
+        pass
+
+
+async def _dispatch_events(sb, run_id: str, hub: EventHub, cursor: int) -> int:
+    events = await sb.reads.events_after(run_id, cursor, limit=200)
+    for event in events:
+        await hub.notify(event)
+        cursor = event.seq
+    return cursor
+
+
+async def test_stage3_full_closed_loop_dialogue_redirect_importance_and_embeddings(stage3_sandbox):
+    sb = stage3_sandbox
+    run_id, _, by_name = await sb.create_hybrid_run(max_model_requests=50)
+    chen_id = by_name["陈宇"]
+    lin_id = by_name["林夏"]
+    zhao_id = by_name["赵航"]
+
+    def embed_handler(req: EmbeddingRequest) -> EmbeddingResponse:
+        vectors = []
+        for text in req.texts:
+            if any(k in text for k in ("读书会", "研习隔间", "library-carrel", "文学")):
+                vectors.append((0.95, 0.25, 0.0))
+            elif any(k in text for k in ("摄影", "广场", "plaza-fountain")):
+                vectors.append((0.0, 0.95, 0.25))
+            else:
+                vectors.append((0.2, 0.2, 0.9))
+        return EmbeddingResponse(vectors=tuple(vectors), model=req.model)
+
+    def llm_handler(req: ModelRequest) -> ModelResponse:
+        prompt = req.prompt
+        mem_ids = [token.split("[")[0] for token in prompt.split() if token.startswith("mem-")]
+        first_mem = mem_ids[0] if mem_ids else None
+
+        if f"【角色】陈宇 (agent_id={chen_id})" in prompt:
+            if "【进行中的对话】" not in prompt and f"agent_id={lin_id}" in prompt and "我对林夏说" not in prompt:
+                payload = {
+                    "action": "TALK",
+                    "target": lin_id,
+                    "summary": "告诉林夏读书会改到静谧研习隔间",
+                    "message": "林夏，今天读书会临时改到静谧研习隔间（library-carrel）了，别去活动室跑空啦！",
+                    "end_conversation": False,
+                    "emoji": "💬",
+                    "memory_importance_updates": [{"memory_id": first_mem, "importance": 9}] if first_mem else [],
+                }
+            else:
+                payload = {
+                    "action": "MOVE",
+                    "target": "library-carrel",
+                    "summary": "前往静谧研习隔间准备读书会",
+                    "emoji": "🚶",
+                }
+        elif f"【角色】林夏 (agent_id={lin_id})" in prompt:
+            if "【进行中的对话】" in prompt:
+                payload = {
+                    "action": "TALK",
+                    "target": chen_id,
+                    "summary": "感谢陈宇通知并决定改道",
+                    "message": "太好了，多亏你告诉我！那我就不去活动室了，马上改去静谧研习隔间。",
+                    "end_conversation": True,
+                    "emoji": "🙌",
+                    "memory_importance_updates": [{"memory_id": first_mem, "importance": 10}] if first_mem else [],
+                }
+            elif "静谧研习隔间" in prompt and "陈宇对我说" in prompt:
+                payload = {
+                    "action": "MOVE",
+                    "target": "library-carrel",
+                    "summary": "收到陈宇消息后改道前往静谧研习隔间",
+                    "emoji": "📚",
+                }
+            else:
+                payload = {
+                    "action": "WAIT",
+                    "target": None,
+                    "summary": "在书桌整理阅读笔记",
+                    "activity_description": "翻看读书会书单",
+                    "emoji": "📖",
+                    "duration_ms": 12000,
+                }
+        else:
+            payload = {
+                "action": "WAIT",
+                "target": None,
+                "summary": "在当前位置停留",
+                "activity_description": "整理手头资料",
+                "emoji": "☕",
+                "duration_ms": 20000,
+            }
+        return ModelResponse(text=json.dumps(payload, ensure_ascii=False), input_tokens=200, output_tokens=60)
+
+    emb_gw = FakeEmbeddingGateway(handler=embed_handler)
+    llm_gw = FakeModelGateway(handler=llm_handler)
+    retriever = MemoryRetriever(
+        embedding_gateway=emb_gw,
+        embedding_enabled=True,
+        embedding_model="test-embed-v1",
+        save_embeddings=sb.memory_store.save_embeddings,
+    )
+    reader = PostgresRuleContextReader(sb.sessions, llm_enabled=True, memory_retriever=retriever)
+    jobs = PostgresRuleJobStore(sb.sessions, lease_seconds=60, budget=sb.budget)
+    decisions = DecisionService(
+        preferred=LLMDecisionStrategy(llm_gw),
+        budget=sb.budget,
+        importance_writer=sb.memory_store,
+        max_retries=1,
+        retry_backoff_seconds=0.0,
+        model_name="fake-chat-v1",
+    )
+    worker = RuleJobWorker(jobs, reader, decisions, max_concurrency=6, reclaim_orphans=sb.budget.reclaim_orphans)
+
+    hub = EventHub()
+    mem_obs = CognitionObserver(PostgresObservationStore(sb.sessions))
+    for k in MEMORY_EVENTS:
+        hub.subscribe(k, mem_obs)
+    job_obs = RuleDecisionObserver(jobs)
+    for k in DECISION_EVENTS:
+        hub.subscribe(k, job_obs)
+
+    assert (await _submit(sb, run_id, "ValidateConfig")).status == ProcessStatus.APPLIED
+    assert (await _submit(sb, run_id, "StartRun")).status == ProcessStatus.APPLIED
+    cursor = await _dispatch_events(sb, run_id, hub, 0)
+
+    # Step 1: RunStarted jobs execute concurrently -> chen-yu initiates TALK to lin-xia (Turn 1),
+    # background agents zhao-hang & xu-an stay rule-based (0 LLM calls for them!)
+    await worker.process_once(limit=16)
+    await _drain_commands(sb, run_id)
+    cursor = await _dispatch_events(sb, run_id, hub, cursor)
+
+    # Advance 4000ms -> Turn 1 TALK finishes; lin-xia replies Turn 2 (end_conversation=True)
+    await sb.processor.advance_time(run_id, 4000)
+    for due in await sb.source.due_actions(run_id):
+        await sb.source.enqueue_completion(due)
+    await _drain_commands(sb, run_id)
+    cursor = await _dispatch_events(sb, run_id, hub, cursor)
+
+    await worker.process_once(limit=16)
+    await _drain_commands(sb, run_id)
+    cursor = await _dispatch_events(sb, run_id, hub, cursor)
+
+    # Advance 4000ms -> Turn 2 TALK finishes (ActionCompleted) -> lin-xia wakes up and redirects MOVE to library-carrel!
+    await sb.processor.advance_time(run_id, 4000)
+    for due in await sb.source.due_actions(run_id):
+        await sb.source.enqueue_completion(due)
+    await _drain_commands(sb, run_id)
+    cursor = await _dispatch_events(sb, run_id, hub, cursor)
+
+    await worker.process_once(limit=16)
+    await _drain_commands(sb, run_id)
+    cursor = await _dispatch_events(sb, run_id, hub, cursor)
+
+    all_events = await sb.reads.events_after(run_id, 0, limit=300)
+    messages = [e for e in all_events if e.type == EventType.MESSAGE_DELIVERED]
+    assert len(messages) >= 2
+    assert messages[0].payload["from_agent_id"] == chen_id and messages[0].payload["to_agent_id"] == lin_id
+    assert messages[1].payload["from_agent_id"] == lin_id and messages[1].payload["end_conversation"] is True
+
+    lin_moves = [
+        e for e in all_events
+        if e.type == EventType.ACTION_STARTED
+        and e.payload.get("agent_id") == lin_id
+        and e.payload.get("type") == "MOVE"
+    ]
+    assert any(e.payload.get("to_location_id") == "library-carrel" for e in lin_moves)
+
+    # Verify personalized importance write-back + embedding persistence + Workbench MemoryView.importance
+    async with sb.sessions() as session:
+        lin_mems = (await session.scalars(select(Memory).where(Memory.run_id == run_id, Memory.agent_id == lin_id))).all()
+        assert any(m.importance == 10 for m in lin_mems)
+        assert any(m.embedding is not None and m.embedding_model == "test-embed-v1" for m in lin_mems)
+        calls = (await session.scalars(select(ModelCall).where(ModelCall.run_id == run_id))).all()
+        assert len(calls) > 0 and all(c.request_status == "succeeded" for c in calls)
+        run_row = await session.get(Run, run_id)
+        assert run_row.model_requests_used == len(calls) and run_row.model_requests_reserved == 0
+
+    lin_detail = await sb.queries.agent(run_id, lin_id)
+    assert any(m.importance == 10 for m in lin_detail.memories)
+
+    # Verify background agent zhao-hang ran rule on StartRun, then escalates to LLM on targeted NoticePublished!
+    zhao_decisions = [
+        e for e in all_events
+        if e.type == EventType.DECISION_RECORDED and e.payload.get("agent_id") == zhao_id
+    ]
+    assert zhao_decisions and all(e.payload["source"] == "rule" for e in zhao_decisions)
+
+    assert (await _submit(sb, run_id, "PublishNotice", {
+        "content": "请赵航前往实验室确认设备状态",
+        "recipient_agent_ids": [zhao_id],
+    })).status == ProcessStatus.APPLIED
+    cursor = await _dispatch_events(sb, run_id, hub, cursor)
+    await worker.process_once(limit=8)
+    await _drain_commands(sb, run_id)
+    new_events = await sb.reads.events_after(run_id, cursor, limit=100)
+    assert any(
+        e.type == EventType.DECISION_RECORDED
+        and e.payload.get("agent_id") == zhao_id
+        and e.payload.get("source") == "model"
+        for e in new_events
+    )
+
+
+async def test_stage3_concurrent_budget_atomicity_and_orphan_lease_reclaim(stage3_sandbox):
+    sb = stage3_sandbox
+    run_id, _, _ = await sb.create_hybrid_run(max_model_requests=3)
+
+    assert (await _submit(sb, run_id, "ValidateConfig")).status == ProcessStatus.APPLIED
+    assert (await _submit(sb, run_id, "StartRun")).status == ProcessStatus.APPLIED
+
+    events = await sb.reads.events_after(run_id, 0, limit=50)
+    start_evt = next(e for e in events if e.type == EventType.RUN_STARTED)
+    jobs = PostgresRuleJobStore(sb.sessions, lease_seconds=60, budget=sb.budget)
+    await jobs.observe(start_evt)
+
+    # Claim all 8 jobs concurrently; reserve budget from all 8 simultaneously -> strictly 3 succeed!
+    claims = []
+    for _ in range(8):
+        c = await jobs.claim()
+        assert c is not None
+        claims.append(c)
+
+    reserved_ids = await asyncio.gather(*(
+        sb.budget.reserve(
+            run_id, c.job_id, attempt=1, provider="openai_compatible",
+            model_name="deepseek-chat", prompt_version="campus-v3-unified-1",
+        )
+        for c in claims
+    ))
+    succeeded_reservations = [(c, cid) for c, cid in zip(claims, reserved_ids) if cid is not None]
+    assert len(succeeded_reservations) == 3
+
+    async with sb.sessions() as session:
+        run_row = await session.get(Run, run_id)
+        assert run_row.model_requests_reserved == 3 and run_row.model_requests_used == 0
+
+    # Settle 2 normally, leave 1 orphaned by expiring its job lease -> claim() reclaims orphan and releases reserved!
+    for _, cid in succeeded_reservations[:2]:
+        assert await sb.budget.settle(
+            cid, run_id, request_status="succeeded", latency_ms=120, input_tokens=50, output_tokens=20,
+        )
+    orphan_claim, orphan_cid = succeeded_reservations[2]
+    async with sb.sessions.begin() as session:
+        await session.execute(
+            update(DecisionJob)
+            .where(DecisionJob.job_id == orphan_claim.job_id)
+            .values(lease_expires_at=func.clock_timestamp() - timedelta(seconds=10))
+        )
+
+    # claim() detects expired lease, retries job, and reclaims orphan reservation
+    await jobs.claim()
+    async with sb.sessions() as session:
+        run_row = await session.get(Run, run_id)
+        assert run_row.model_requests_used == 2
+        assert run_row.model_requests_reserved == 0
+        orphan_call = await session.get(ModelCall, orphan_cid)
+        assert orphan_call.request_status == "cancelled"
+        assert orphan_call.error_code == "lease_reclaimed"

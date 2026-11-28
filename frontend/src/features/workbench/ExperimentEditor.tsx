@@ -18,7 +18,11 @@ import { newRequestId } from './event-state';
 import { AVAILABLE_SPRITE_OPTIONS } from './map/asset-registry';
 import { readSession, writeSession } from './session';
 
-interface AgentDraft extends Omit<AgentConfig, 'interests' | 'goals'> { interests: string; goals: string }
+interface AgentDraft extends Omit<AgentConfig, 'interests' | 'goals' | 'initial_memories'> {
+  interests: string;
+  goals: string;
+  initial_memories: string;
+}
 interface EditorDraft { config: CampusConfig; name: string; agents: AgentDraft[]; experimentId?: string }
 
 const createExperimentKey = 'campus-w2-create-experiment';
@@ -26,17 +30,27 @@ const createRunKey = 'campus-w2-create-run';
 
 function makeDraft(config: CampusConfig, name: string, experimentId?: string): EditorDraft {
   return { config, name, experimentId, agents: config.agents.map((agent) => ({
-    ...agent, interests: agent.interests.join('\n'), goals: agent.goals.join('\n'),
+    ...agent,
+    interests: agent.interests.join('\n'),
+    goals: agent.goals.join('\n'),
+    initial_memories: (agent.initial_memories ?? []).join('\n'),
   })) };
 }
 
 function experimentInput(draft: EditorDraft): ExperimentInput {
   const lines = (value: string) => value.split('\n').map((part) => part.trim()).filter(Boolean);
+  const isV3 = draft.config.schema_version === 3;
   return {
     name: draft.name,
-    config: { ...draft.config, name: draft.name, agents: draft.agents.map((agent) => ({
-      ...agent, interests: lines(agent.interests), goals: lines(agent.goals),
-    })) },
+    config: { ...draft.config, name: draft.name, agents: draft.agents.map((agent) => {
+      const { initial_memories: rawMemories, ...rest } = agent;
+      return {
+        ...rest,
+        interests: lines(agent.interests),
+        goals: lines(agent.goals),
+        ...(isV3 ? { initial_memories: lines(rawMemories) } : {}),
+      };
+    }) },
   };
 }
 
@@ -104,10 +118,14 @@ export function ExperimentEditor({ onRunCreated }: { onRunCreated: (run: RunSumm
     }
   }
 
-  async function openTemplate(kind: 'w2' | 'v3' = 'w2') {
+  async function openTemplate(kind: 'w2' | 'v3' | 'v3-hybrid' = 'w2') {
     if (!begin('read')) return;
     try {
-      const template = kind === 'v3' ? await getV3Template('demo8') : await getTemplate();
+      const template = kind === 'v3-hybrid'
+        ? await getV3Template('demo8_hybrid')
+        : kind === 'v3'
+          ? await getV3Template('demo8')
+          : await getTemplate();
       setDraft(makeDraft(template.config, template.name));
       setSelectedId(undefined);
       setAgentIndex(0);
@@ -189,7 +207,10 @@ export function ExperimentEditor({ onRunCreated }: { onRunCreated: (run: RunSumm
       className="experiment-card"
     >
       <Space wrap size={12}>
-        <Button type="primary" data-testid="new-v3-experiment" onClick={() => void openTemplate('v3')} disabled={locked}>
+        <Button type="primary" data-testid="new-v3-hybrid-experiment" onClick={() => void openTemplate('v3-hybrid')} disabled={locked}>
+          打开 v3 智能体混合预设
+        </Button>
+        <Button data-testid="new-v3-experiment" onClick={() => void openTemplate('v3')} disabled={locked}>
           打开 v3 格子地图模板
         </Button>
         <Button data-testid="new-experiment" onClick={() => void openTemplate('w2')} disabled={locked}>
@@ -219,6 +240,26 @@ export function ExperimentEditor({ onRunCreated }: { onRunCreated: (run: RunSumm
           <Input id="experiment-name" data-testid="experiment-name" value={draft.name} disabled={locked}
             onChange={(event) => { const name = event.target.value; setDraft({ ...draft, name }); setDirty(true); }} />
         </Form.Item>
+        {draft.config.schema_version === 3 && (
+          <Form.Item label="决策模式" htmlFor="v3-simulation-mode" help={fieldError('simulation_mode')}>
+            <Select
+              id="v3-simulation-mode"
+              data-testid="v3-simulation-mode"
+              value={draft.config.simulation_mode}
+              disabled={locked}
+              virtual={false}
+              options={[
+                { value: 'hybrid', label: '混合模型模式（hybrid · 支持对话/记忆/自主决策）' },
+                { value: 'rule', label: '纯规则模式（rule · 零模型调用）' },
+              ]}
+              onChange={(simulation_mode: 'rule' | 'hybrid') => {
+                if (draft.config.schema_version !== 3) return;
+                setDraft({ ...draft, config: { ...draft.config, simulation_mode } });
+                setDirty(true);
+              }}
+            />
+          </Form.Item>
+        )}
         <Tabs activeKey={String(agentIndex)} onChange={(key) => setAgentIndex(Number(key))}
           items={draft.agents.map((item, index) => ({ key: String(index), label: <span data-testid={`edit-agent-${item.name}`}>{item.name}</span> }))} />
         <div className="editor-fields">
@@ -231,16 +272,42 @@ export function ExperimentEditor({ onRunCreated }: { onRunCreated: (run: RunSumm
               onChange={(initial_location_id) => updateAgent({ initial_location_id })} />
           </Form.Item>
           {isV3 && (
-            <Form.Item label="角色像素外观" htmlFor="agent-sprite-key" help={agentError('sprite_key')}>
-              <Select
-                id="agent-sprite-key"
-                value={agent.sprite_key ?? 'default'}
-                options={AVAILABLE_SPRITE_OPTIONS}
-                disabled={locked}
-                virtual={false}
-                onChange={(sprite_key) => updateAgent({ sprite_key })}
-              />
-            </Form.Item>
+            <>
+              <Form.Item label="角色像素外观" htmlFor="agent-sprite-key" help={agentError('sprite_key')}>
+                <Select
+                  id="agent-sprite-key"
+                  value={agent.sprite_key ?? 'default'}
+                  options={AVAILABLE_SPRITE_OPTIONS}
+                  disabled={locked}
+                  virtual={false}
+                  onChange={(sprite_key) => updateAgent({ sprite_key })}
+                />
+              </Form.Item>
+              <Form.Item label="角色层级" htmlFor="agent-tier" help={agentError('tier')}>
+                <Select
+                  id="agent-tier"
+                  data-testid="agent-tier"
+                  value={agent.tier ?? 'core'}
+                  disabled={locked}
+                  virtual={false}
+                  options={[
+                    { value: 'core', label: '核心角色（core · 全程模型感知与自主行动）' },
+                    { value: 'background', label: '背景角色（background · 日常规则，被搭话/定向通知升级模型）' },
+                  ]}
+                  onChange={(tier: 'core' | 'background') => updateAgent({ tier })}
+                />
+              </Form.Item>
+              <Form.Item label="初始记忆（每行一条，开局注入信息差线索）" htmlFor="agent-initial-memories" help={agentError('initial_memories')}>
+                <Input.TextArea
+                  id="agent-initial-memories"
+                  data-testid="agent-initial-memories"
+                  value={agent.initial_memories}
+                  disabled={locked}
+                  autoSize={{ minRows: 2 }}
+                  onChange={(event) => updateAgent({ initial_memories: event.target.value })}
+                />
+              </Form.Item>
+            </>
           )}
           <Form.Item label="兴趣（每行一项）" htmlFor="agent-interests" help={agentError('interests')}>
             <Input.TextArea id="agent-interests" value={agent.interests} disabled={locked} autoSize={{ minRows: 2 }}

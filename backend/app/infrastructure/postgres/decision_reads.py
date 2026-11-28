@@ -3,7 +3,7 @@ from sqlalchemy import and_, select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.application.decision_service import DecisionStatus, RuleStatus
-from app.infrastructure.postgres.models import CommandRecord, DecisionJob
+from app.infrastructure.postgres.models import CommandRecord, DecisionJob, Run
 
 
 class DecisionReadService:
@@ -12,6 +12,10 @@ class DecisionReadService:
 
     async def run_summaries(self, run_id: str) -> tuple[RuleStatus, dict[str, DecisionStatus]]:
         async with self.sessions() as session:
+            run = await session.get(Run, run_id)
+            mode = (run.config_snapshot.get("simulation_mode", "rule") if run is not None else "rule")
+            if mode not in ("rule", "hybrid"):
+                mode = "rule"
             records = (await session.execute(select(
                 DecisionJob.agent_id, DecisionJob.status, DecisionJob.result, DecisionJob.error_code,
                 CommandRecord.status.label("proposal_status"), CommandRecord.rejection_reason,
@@ -48,6 +52,7 @@ class DecisionReadService:
                 status=status, source=source, summary=proposal.get("summary"), error_code=error if failed else None,
             )
         rule = RuleStatus(
+            mode=mode,
             status="degraded" if failures else "ok", failed_jobs=failures,
             message="有规则任务失败或提案被拒绝" if failures else None,
         )

@@ -1,5 +1,8 @@
-"""Orchestrate one durable claim without holding locks during rule calculation."""
+"""Orchestrate concurrent durable claims without holding world locks during LLM/rule calculation."""
+import asyncio
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
+import inspect
 import logging
 from typing import Protocol
 
@@ -18,6 +21,8 @@ class JobClaim:
     run_epoch: int
     token: str
     attempt: int
+    source_event_id: str | None = None
+    source_event_type: str | None = None
 
 
 class RuleJobStore(Protocol):
@@ -28,27 +33,129 @@ class RuleJobStore(Protocol):
     async def fail(self, claim: JobClaim, error_code: str) -> bool: ...
 
 
+def _accepts_kwarg(func: object, name: str) -> bool:
+    try:
+        params = inspect.signature(func).parameters
+    except (TypeError, ValueError):
+        return False
+    return name in params or any(p.kind == inspect.Parameter.VAR_KEYWORD for p in params.values())
+
+
 class RuleJobWorker:
-    def __init__(self, jobs: RuleJobStore, reader: RuleContextReader, decisions: DecisionService) -> None:
+    """Async in-flight task pool bounded by max_concurrency (5A)."""
+
+    def __init__(
+        self,
+        jobs: RuleJobStore,
+        reader: RuleContextReader,
+        decisions: DecisionService,
+        *,
+        max_concurrency: int = 6,
+        reclaim_orphans: Callable[[], Awaitable[int]] | None = None,
+    ) -> None:
+        if max_concurrency < 1:
+            raise ValueError("max_concurrency must be positive")
         self.jobs = jobs
         self.reader = reader
         self.decisions = decisions
+        self.max_concurrency = max_concurrency
+        self.reclaim_orphans = reclaim_orphans
+        self._reader_takes_trigger = _accepts_kwarg(reader.load, "trigger_event_id")
+        self._decisions_takes_job = _accepts_kwarg(decisions.decide, "job_id")
+
+    async def _load_context(self, claim: JobClaim) -> DecisionContext:
+        if self._reader_takes_trigger:
+            return await self.reader.load(
+                claim.run_id,
+                claim.agent_id,
+                trigger_event_id=claim.source_event_id,
+                trigger_event_type=claim.source_event_type,
+            )
+        return await self.reader.load(claim.run_id, claim.agent_id)
+
+    async def _decide(self, context: DecisionContext, claim: JobClaim) -> ActionProposal:
+        if self._decisions_takes_job:
+            return await self.decisions.decide(context, job_id=claim.job_id)
+        return await self.decisions.decide(context)
+
+    async def _execute_claim(self, claim: JobClaim) -> None:
+        try:
+            context = await self._load_context(claim)
+            if await self.jobs.record_context(claim, context):
+                proposal = await self._decide(context, claim)
+                await self.jobs.complete(claim, context, proposal)
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            logger.exception(
+                "Decision task failed run_id=%s job_id=%s attempt=%s",
+                claim.run_id, claim.job_id, claim.attempt,
+            )
+            await self.jobs.fail(claim, "rule_execution_failed")
 
     async def process_once(self, limit: int = 16) -> int:
+        """Claim up to limit jobs and run them concurrently bounded by max_concurrency."""
         await self.jobs.wake_due()
-        processed = 0
+        claims: list[JobClaim] = []
         for _ in range(limit):
             claim = await self.jobs.claim()
             if claim is None:
                 break
+            claims.append(claim)
+        if not claims:
+            return 0
+        semaphore = asyncio.Semaphore(self.max_concurrency)
+
+        async def run_bounded(item: JobClaim) -> None:
+            async with semaphore:
+                await self._execute_claim(item)
+
+        await asyncio.gather(*(run_bounded(item) for item in claims))
+        return len(claims)
+
+    async def run(self, stop: asyncio.Event, *, poll_interval_seconds: float = 0.25) -> None:
+        """Continuous in-flight worker pool: slow LLM calls never block free concurrency slots."""
+        if self.reclaim_orphans is not None:
             try:
-                context = await self.reader.load(claim.run_id, claim.agent_id)
-                if await self.jobs.record_context(claim, context):
-                    proposal = await self.decisions.decide(context)
-                    await self.jobs.complete(claim, context, proposal)
+                await self.reclaim_orphans()
+            except asyncio.CancelledError:
+                raise
             except Exception:
-                logger.exception("Rule task failed run_id=%s job_id=%s attempt=%s",
-                                 claim.run_id, claim.job_id, claim.attempt)
-                await self.jobs.fail(claim, "rule_execution_failed")
-            processed += 1
-        return processed
+                logger.exception("Startup orphan reservation reclaim failed; continuing")
+
+        in_flight: set[asyncio.Task[None]] = set()
+        stop_waiter = asyncio.create_task(stop.wait())
+        try:
+            while not stop.is_set():
+                done_now = {task for task in in_flight if task.done()}
+                for task in done_now:
+                    in_flight.discard(task)
+                    if not task.cancelled() and task.exception() is not None:
+                        logger.error("Unhandled task failure in RuleJobWorker", exc_info=task.exception())
+
+                try:
+                    await self.jobs.wake_due()
+                    while len(in_flight) < self.max_concurrency and not stop.is_set():
+                        claim = await self.jobs.claim()
+                        if claim is None:
+                            break
+                        in_flight.add(asyncio.create_task(self._execute_claim(claim)))
+                except asyncio.CancelledError:
+                    raise
+                except Exception:
+                    logger.exception("Decision worker scheduling step failed; will retry")
+
+                if stop.is_set():
+                    break
+                wait_targets: set[asyncio.Task] = {stop_waiter, *in_flight}
+                await asyncio.wait(
+                    wait_targets,
+                    timeout=poll_interval_seconds,
+                    return_when=asyncio.FIRST_COMPLETED,
+                )
+        finally:
+            stop_waiter.cancel()
+            for task in in_flight:
+                task.cancel()
+            if in_flight:
+                await asyncio.gather(*in_flight, return_exceptions=True)

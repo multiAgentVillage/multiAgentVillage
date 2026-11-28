@@ -88,7 +88,7 @@ const data = (method: 'POST' | 'PUT', payload: object) => ({
 
 export const getTemplate = () =>
   jsonRequest<{ template_id: 'campus-w2'; name: string; config: CampusConfigV2 }>('/templates/campus-w2');
-export const getV3Template = (preset: 'demo8' = 'demo8') =>
+export const getV3Template = (preset: 'demo8' | 'demo8_hybrid' = 'demo8') =>
   jsonRequest<{ template_id: 'campus-v3'; name: string; config: CampusConfigV3 }>(
     `/templates/campus-v3?preset=${encodeURIComponent(preset)}`,
   );

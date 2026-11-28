@@ -5,9 +5,11 @@ from uuid import uuid4
 
 from app.bootstrap import Resources
 from app.cognition.observers import CognitionObserver, RuleDecisionObserver
+from app.cognition.perception import MEMORY_EVENTS
 from app.domain.events import EventType
+from app.infrastructure.postgres.budget import PostgresBudgetCoordinator
 from app.infrastructure.postgres.observations import PostgresObservationStore
-from app.infrastructure.postgres.rule_jobs import PostgresRuleJobStore, RULE_EVENTS
+from app.infrastructure.postgres.rule_jobs import DECISION_EVENTS, PostgresRuleJobStore
 from app.infrastructure.realtime import ConnectionManager, RealtimeObserver
 from app.infrastructure.redis.transport import EventHub, RedisStreamTransport, reconcile_once
 from app.workers.base import repeat
@@ -41,8 +43,17 @@ async def run_display(resources: Resources, connections: ConnectionManager, stop
 
 async def run_cognition(resources: Resources, stop: asyncio.Event) -> None:
     hub = EventHub()
-    hub.subscribe(EventType.NOTICE_PUBLISHED, CognitionObserver(PostgresObservationStore(resources.sessions)))
-    observer = RuleDecisionObserver(PostgresRuleJobStore(resources.sessions))
-    for kind in RULE_EVENTS:
-        hub.subscribe(kind, observer)
+    memory_observer = CognitionObserver(PostgresObservationStore(resources.sessions))
+    for kind in MEMORY_EVENTS:
+        hub.subscribe(kind, memory_observer)
+    budget = PostgresBudgetCoordinator(resources.sessions)
+    decision_observer = RuleDecisionObserver(
+        PostgresRuleJobStore(
+            resources.sessions,
+            lease_seconds=resources.settings.decision_job_lease_seconds,
+            budget=budget,
+        )
+    )
+    for kind in DECISION_EVENTS:
+        hub.subscribe(kind, decision_observer)
     await run_group(resources, stop, "cognition", hub)

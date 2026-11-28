@@ -1,4 +1,4 @@
-"""Durable W2 rule jobs, guarded by the same run lock as authoritative World writes."""
+"""Durable rule & hybrid decision jobs, guarded by the same run lock as authoritative World writes."""
 from datetime import datetime, timedelta
 import hashlib
 import json
@@ -11,22 +11,30 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.application.rule_jobs import JobClaim
 from app.cognition.observers import RuleDecisionObserver
+from app.cognition.perception import MEMORY_EVENTS
 from app.domain.commands import CommandEnvelope, CommandKind, PROPOSAL_VALIDITY_MS
 from app.domain.decisions import ActionProposal, ActionType, DecisionContext
 from app.domain.events import DomainEvent, EventType
-from app.infrastructure.postgres.models import AgentState, CommandRecord, ConsumerReceipt, DecisionJob, EventRecord, Run
+from app.infrastructure.postgres.budget import PostgresBudgetCoordinator
+from app.infrastructure.postgres.models import (
+    AgentState, CommandRecord, ConsumerReceipt, DecisionJob, EventRecord, Run,
+)
+from app.infrastructure.postgres.observations import ensure_event_memories
 from app.infrastructure.postgres.repositories import PostgresTransactionalCommandWriter, event_from_record
 
 logger = logging.getLogger(__name__)
-RULE_EVENTS = (
+DECISION_EVENTS = (
     EventType.RUN_STARTED, EventType.RUN_RESUMED, EventType.AGENT_ARRIVED,
     EventType.ACTION_COMPLETED, EventType.ACTION_REJECTED, EventType.RUN_STOPPED,
+    EventType.NOTICE_PUBLISHED, EventType.MESSAGE_DELIVERED, EventType.AGENT_OBSERVED,
 )
+RULE_EVENTS = DECISION_EVENTS
 ACTIVE = ("pending", "running")
 TERMINAL = ("FINISHED", "FAILED")
 RETRYABLE_REJECTIONS = {"stale_plan", "stale_resource", "proposal_expired"}
 MAX_ATTEMPTS = 3
-LEASE = timedelta(seconds=15)
+DEFAULT_LEASE_SECONDS = 60
+LEASE = timedelta(seconds=DEFAULT_LEASE_SECONDS)
 
 
 def task_key(prefix: str, *parts: str | int) -> str:
@@ -49,6 +57,13 @@ def _rule_run(run: Run) -> bool:
     return run.config_snapshot.get("schema_version") in (2, 3) and run.status not in TERMINAL
 
 
+def _is_hybrid_v3(run: Run) -> bool:
+    return (
+        run.config_snapshot.get("schema_version") == 3
+        and run.config_snapshot.get("simulation_mode") == "hybrid"
+    )
+
+
 def _pending_proposal(run_id, agent_id):
     return exists(select(CommandRecord.command_id).where(
         CommandRecord.run_id == run_id, CommandRecord.status == "pending",
@@ -57,13 +72,30 @@ def _pending_proposal(run_id, agent_id):
     ))
 
 
+def _actor_talking(run_id, agent_id):
+    return exists(select(AgentState.agent_id).where(
+        AgentState.run_id == run_id,
+        AgentState.agent_id == agent_id,
+        AgentState.action_type == "TALK",
+    ))
+
+
 class PostgresRuleJobStore:
-    def __init__(self, sessions: async_sessionmaker[AsyncSession]) -> None:
+    def __init__(
+        self,
+        sessions: async_sessionmaker[AsyncSession],
+        *,
+        lease_seconds: int = DEFAULT_LEASE_SECONDS,
+        budget: PostgresBudgetCoordinator | None = None,
+    ) -> None:
         self.sessions = sessions
+        self.lease = timedelta(seconds=lease_seconds)
+        self.budget = budget
 
     async def observe(self, event: DomainEvent) -> bool:
-        if event.type not in RULE_EVENTS:
+        if event.type not in DECISION_EVENTS:
             return False
+        reclaim_run_id: str | None = None
         async with self.sessions.begin() as session:
             run = await _share_run(session, event.run_id)
             record = await session.get(EventRecord, event.event_id)
@@ -74,6 +106,11 @@ class PostgresRuleJobStore:
             ).on_conflict_do_nothing().returning(ConsumerReceipt.event_id))
             if receipt is None:
                 return False
+
+            # Guarantee baseline memories exist even if PG reconciliation visits rule observer first.
+            if event.type in MEMORY_EVENTS:
+                await ensure_event_memories(session, run, event)
+
             if event.type is EventType.RUN_STOPPED:
                 await session.execute(update(DecisionJob).where(
                     DecisionJob.run_id == run.run_id, DecisionJob.status.in_(ACTIVE),
@@ -81,18 +118,60 @@ class PostgresRuleJobStore:
                 ).values(status="cancelled", claimed_by=None, lease_expires_at=None,
                          error_code="run_terminal", completed_at=func.now(),
                          result=_result(error_code="run_terminal")))
+                reclaim_run_id = run.run_id
             elif _rule_run(run):
-                actors = select(AgentState).where(AgentState.run_id == run.run_id)
-                if event.type in (EventType.AGENT_ARRIVED, EventType.ACTION_COMPLETED, EventType.ACTION_REJECTED):
-                    actors = actors.where(AgentState.agent_id == event.payload.get("agent_id"))
-                for actor in (await session.scalars(actors.order_by(AgentState.agent_id))).all():
+                actors = await self._target_actors(session, run, event)
+                for actor in actors:
                     await self._event_task(session, run, actor, event)
-            return True
+
+        if reclaim_run_id is not None and self.budget is not None:
+            await self.budget.reclaim_orphans(run_id=reclaim_run_id)
+        return True
+
+    async def _target_actors(
+        self, session: AsyncSession, run: Run, event: DomainEvent,
+    ) -> list[AgentState]:
+        base = select(AgentState).where(AgentState.run_id == run.run_id)
+        if event.type in (EventType.RUN_STARTED, EventType.RUN_RESUMED):
+            return list((await session.scalars(base.order_by(AgentState.agent_id))).all())
+        if event.type in (EventType.AGENT_ARRIVED, EventType.ACTION_COMPLETED, EventType.ACTION_REJECTED):
+            aid = event.payload.get("agent_id")
+            if not isinstance(aid, str) or not aid:
+                return []
+            return list((await session.scalars(base.where(AgentState.agent_id == aid))).all())
+        if event.type is EventType.NOTICE_PUBLISHED:
+            if not _is_hybrid_v3(run):
+                return []
+            recipients = event.payload.get("recipient_agent_ids") or ()
+            valid = [aid for aid in recipients if isinstance(aid, str) and aid]
+            if not valid:
+                return []
+            return list((await session.scalars(
+                base.where(AgentState.agent_id.in_(valid)).order_by(AgentState.agent_id)
+            )).all())
+        if event.type is EventType.MESSAGE_DELIVERED:
+            if event.payload.get("end_conversation", False):
+                return []
+            dialogue = run.config_snapshot.get("dialogue") or {}
+            max_turns = int(dialogue.get("max_turns", 4))
+            turn = int(event.payload.get("turn", 0))
+            if turn >= max_turns:
+                return []
+            to_id = event.payload.get("to_agent_id")
+            if not isinstance(to_id, str) or not to_id:
+                return []
+            return list((await session.scalars(base.where(AgentState.agent_id == to_id))).all())
+        if event.type is EventType.AGENT_OBSERVED:
+            if not _is_hybrid_v3(run):
+                return []
+            aid = event.payload.get("agent_id")
+            if not isinstance(aid, str) or not aid:
+                return []
+            return list((await session.scalars(base.where(AgentState.agent_id == aid))).all())
+        return []
 
     async def _event_task(self, session: AsyncSession, run: Run, actor: AgentState, event: DomainEvent) -> bool:
         if event.type is EventType.RUN_RESUMED and actor.action_id:
-            # Existing runs may have started moving before redirects were enabled.
-            # Seed their missing wake time on resume; new actions already have it.
             if actor.action_type != ActionType.MOVE or actor.plan.get("next_evaluation_at_sim_time_ms") is not None:
                 return False
             profile = next((item for item in run.config_snapshot.get("agents", [])
@@ -101,6 +180,30 @@ class PostgresRuleJobStore:
                        *actor.plan.get("superseded_schedule_ids", []), actor.action_payload.get("schedule_id")}
             if not any(item["schedule_id"] not in handled for item in profile.get("schedule", [])):
                 return False
+
+        # Ignore stale AgentObserved stimuli if the actor is already busy or conversing.
+        if event.type is EventType.AGENT_OBSERVED:
+            active_conv = actor.state.get("active_conversation") if isinstance(actor.state, dict) else None
+            in_conv = (
+                isinstance(active_conv, dict)
+                and not active_conv.get("ended", False)
+                and run.sim_time_ms < int(active_conv.get("locked_until_ms", 0))
+            )
+            if actor.action_id is not None or in_conv:
+                return False
+
+        # Do not immediately re-wake the speaker who just finished speaking a non-final TALK turn;
+        # the listener receives MessageDelivered to reply first.
+        if event.type is EventType.ACTION_COMPLETED and event.payload.get("type") == "TALK":
+            active_conv = actor.state.get("active_conversation") if isinstance(actor.state, dict) else None
+            if (
+                isinstance(active_conv, dict)
+                and not active_conv.get("ended", False)
+                and active_conv.get("last_speaker_id") == actor.agent_id
+                and run.sim_time_ms < int(active_conv.get("locked_until_ms", 0))
+            ):
+                return False
+
         rejection_count = 0
         rejection_schedule_id = None
         if event.type in (EventType.AGENT_ARRIVED, EventType.ACTION_COMPLETED, EventType.ACTION_REJECTED):
@@ -122,10 +225,21 @@ class PostgresRuleJobStore:
                     rejection_count += origin.input_context.get("rejection_count", 0)
                 if rejection_count >= 3:
                     return False
-        elif event.payload.get("run_epoch") != run.run_epoch:
-            return False
+        elif event.type is EventType.MESSAGE_DELIVERED:
+            command = await session.get(CommandRecord, event.causation_id)
+            if command is not None and (
+                command.run_id != run.run_id or command.payload.get("run_epoch") != run.run_epoch
+            ):
+                return False
+        elif event.type in (EventType.RUN_STARTED, EventType.RUN_RESUMED):
+            if event.payload.get("run_epoch") != run.run_epoch:
+                return False
+        # NoticePublished & AgentObserved carry no run_epoch; _rule_run(run) guarantees non-terminal run.
+
         context = {
-            "source_event_seq": event.seq, "rejection_count": rejection_count,
+            "source_event_seq": event.seq,
+            "source_event_type": event.type.value,
+            "rejection_count": rejection_count,
             "rejection_schedule_id": rejection_schedule_id,
         }
         return await self._enqueue(
@@ -158,7 +272,6 @@ class PostgresRuleJobStore:
                 DecisionJob.status.in_(ACTIVE),
             ).with_for_update())
             if active is None:
-                # The competing job committed while we waited on the unique index.
                 continue
             previous = active.input_context.get("pending_stimulus", {})
             if event.seq > max(previous.get("event_seq", 0), active.input_context.get("source_event_seq", 0)):
@@ -201,7 +314,8 @@ class PostgresRuleJobStore:
                                    actor.plan["next_evaluation_at_sim_time_ms"])
                     created += await self._enqueue(
                         session, run, actor, event_from_record(record), key,
-                        {"source_event_seq": record.seq, "rejection_count": 0}, merge=False,
+                        {"source_event_seq": record.seq, "source_event_type": "ScheduleDue", "rejection_count": 0},
+                        merge=False,
                     )
         return created
 
@@ -213,10 +327,14 @@ class PostgresRuleJobStore:
                 Run.status == "RUNNING",
                 or_(
                     (DecisionJob.status == "pending") & (DecisionJob.next_attempt_at <= func.now())
-                    & ~_pending_proposal(DecisionJob.run_id, DecisionJob.agent_id),
+                    & ~_pending_proposal(DecisionJob.run_id, DecisionJob.agent_id)
+                    & ~_actor_talking(DecisionJob.run_id, DecisionJob.agent_id),
                     (DecisionJob.status == "running") & (DecisionJob.lease_expires_at <= func.now()),
                 ),
             ).order_by(DecisionJob.next_attempt_at, DecisionJob.created_at, DecisionJob.job_id).limit(50))).all()
+
+        reclaimed_targets: list[tuple[str, str]] = []
+        claimed: JobClaim | None = None
         for job_id, run_id in candidates:
             async with self.sessions.begin() as session:
                 run = await _share_run(session, run_id)
@@ -230,21 +348,41 @@ class PostgresRuleJobStore:
                 now = await session.scalar(select(func.clock_timestamp()))
                 if job.run_epoch != run.run_epoch:
                     self._cancel(job, now, "stale_epoch")
+                    reclaimed_targets.append((run_id, job_id))
                     continue
                 if job.status == "running":
                     if job.lease_expires_at is not None and job.lease_expires_at <= now:
                         await self._retry(session, run, job, now, "lease_expired")
+                        reclaimed_targets.append((run_id, job_id))
                     continue
-                if job.next_attempt_at > now or await session.scalar(select(_pending_proposal(run_id, job.agent_id))):
+                if (
+                    job.next_attempt_at > now
+                    or await session.scalar(select(_pending_proposal(run_id, job.agent_id)))
+                    or await session.scalar(select(_actor_talking(run_id, job.agent_id)))
+                ):
                     continue
                 job.attempts += 1
                 job.status = "running"
                 job.claimed_by = uuid4().hex
-                job.lease_expires_at = now + LEASE
+                job.lease_expires_at = now + self.lease
                 job.error_code = None
                 logger.info("Rule task claimed run_id=%s job_id=%s attempt=%s", run_id, job_id, job.attempts)
-                return JobClaim(job_id, run_id, job.agent_id, job.run_epoch, job.claimed_by, job.attempts)
-        return None
+                claimed = JobClaim(
+                    job_id,
+                    run_id,
+                    job.agent_id,
+                    job.run_epoch,
+                    job.claimed_by,
+                    job.attempts,
+                    source_event_id=job.source_event_id,
+                    source_event_type=job.input_context.get("source_event_type"),
+                )
+                break
+
+        if reclaimed_targets and self.budget is not None:
+            for target_run_id, target_job_id in reclaimed_targets:
+                await self.budget.reclaim_orphans(run_id=target_run_id, job_id=target_job_id)
+        return claimed
 
     async def _owned(self, session: AsyncSession, claim: JobClaim) -> tuple[Run, DecisionJob, datetime] | None:
         run = await _share_run(session, claim.run_id)
@@ -297,6 +435,18 @@ class PostgresRuleJobStore:
             if source is None:
                 raise ValueError("rule task lacks a committed source event")
             item = context.next_schedule()
+            if proposal.source == "rule":
+                schedule_id = item.schedule_id if item is not None else None
+            elif (
+                proposal.action == ActionType.MOVE
+                and item is not None
+                and item.at_sim_time_ms <= context.sim_time_ms
+                and proposal.target == item.target_location_id
+            ):
+                schedule_id = item.schedule_id
+            else:
+                schedule_id = None
+
             proposal_data = proposal.model_dump(mode="json")
             command = CommandEnvelope(
                 command_id=f"cmd-{uuid4().hex}", request_id=f"proposal:{job.job_id}",
@@ -305,13 +455,13 @@ class PostgresRuleJobStore:
                     "run_epoch": context.run_epoch, "agent_plan_version": context.agent_plan_version,
                     "resource_revisions": [pair for pair in context.resource_revisions if pair[0] == proposal.target],
                     "proposal": proposal_data, "expires_at_sim_time_ms": context.sim_time_ms + PROPOSAL_VALIDITY_MS,
-                    "schedule_id": item.schedule_id if item is not None else None,
+                    "schedule_id": schedule_id,
                 },
             )
             receipt = await PostgresTransactionalCommandWriter(session).append(
                 command, source.correlation_id, source.event_id,
             )
-            if item is not None and (proposal.action == ActionType.MOVE or (
+            if item is not None and schedule_id is not None and (proposal.action == ActionType.MOVE or (
                 context.current_action is None and item.at_sim_time_ms <= context.sim_time_ms
                 and item.target_location_id == context.location_id
             )):

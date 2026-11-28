@@ -80,9 +80,15 @@ class CommandProcessor:
             raise ValueError("elapsed_ms must be a nonnegative integer")
         async with self.uow_factory() as uow:
             world = await uow.worlds.load(run_id, for_update=True)
+            tick_id = f"tick-{uuid4().hex}"
+            world.set_execution_context(ExecutionContext(tick_id, tick_id))
             if not world.advance_time(elapsed_ms):
                 return False
+            drafts = world.consume_clock_events() if hasattr(world, "consume_clock_events") else ()
             await uow.worlds.save(world)
+            if drafts:
+                events = await uow.events.append_with_seq(run_id, drafts)
+                await uow.outbox.add(events)
             await uow.commit()
             return True
 

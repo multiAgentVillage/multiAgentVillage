@@ -49,7 +49,7 @@ async def default_template(service: Experiments) -> TemplateView:
 @router.get("/templates/campus-v3", response_model=TemplateView)
 async def v3_template(
     service: Experiments,
-    preset: Annotated[Literal["demo8"], Query()] = "demo8",
+    preset: Annotated[Literal["demo8", "demo8_hybrid"], Query()] = "demo8",
 ) -> TemplateView:
     return service.v3_template(preset=preset)
 

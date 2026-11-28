@@ -30,6 +30,8 @@ MAX_LOCATION_NOTE_CHARS = 120
 MAX_ACTIVITY_DESCRIPTION_CHARS = 120
 MAX_EMOJI_CHARS = 16
 MAX_CONVERSATION_HISTORY = 20
+MAX_SEEN_NOTE_IDS = 100
+PERCEPTION_SCAN_INTERVAL_MS = 1000
 
 
 @dataclass(frozen=True)
@@ -67,6 +69,7 @@ class CampusWorld:
     activities: dict[str, ActivityRuntime] = field(default_factory=dict)
     result_reason: str | None = field(default=None, init=False)
     execution_context: ExecutionContext | None = field(default=None, init=False, repr=False)
+    _clock_drafts: list[EventDraft] = field(default_factory=list, init=False, repr=False)
 
     def __post_init__(self) -> None:
         if not self.activities and self.config_snapshot.get("activities"):
@@ -644,11 +647,122 @@ class CampusWorld:
             agent.plan["next_evaluation_at_sim_time_ms"] = None
         return tuple(events)
 
+    def consume_clock_events(self) -> tuple[EventDraft, ...]:
+        drafts = tuple(self._clock_drafts)
+        self._clock_drafts.clear()
+        return drafts
+
+    def _is_hybrid_v3(self) -> bool:
+        return (
+            self._schema_version() == 3
+            and self.config_snapshot.get("simulation_mode") == "hybrid"
+        )
+
+    def _is_observer_eligible(self, agent: AgentRuntime) -> bool:
+        return (
+            agent.action_id is None
+            and self._active_conversation(agent) is None
+            and not self._is_partner_speaking_to(agent)
+        )
+
+    def _is_neighbor_interactable(self, observer_id: str, other: AgentRuntime) -> bool:
+        if other.action_type == "MOVE":
+            return False
+        if other.action_type == "TALK" and other.action_payload.get("target_agent_id") != observer_id:
+            return False
+        other_conv = self._active_conversation(other)
+        if other_conv is not None and other_conv.get("partner_agent_id") != observer_id:
+            return False
+        return True
+
+    def _scan_perception(
+        self,
+        observer_ids: tuple[str, ...] | None = None,
+        *,
+        command_id: str | None = None,
+    ) -> list[EventDraft]:
+        if not self._is_hybrid_v3() or self.status != RunStatus.RUNNING:
+            return []
+        perception = self._perception_config()
+        radius = perception["vision_radius_tiles"]
+        bandwidth = perception["attention_bandwidth"]
+        cooldown_ms = perception["encounter_cooldown_ms"]
+
+        positions: dict[str, tuple[str | None, tuple[int, int] | None]] = {
+            agent_id: self._agent_arena_and_tile(agent)
+            for agent_id, agent in self.agents.items()
+        }
+        arena_notes: dict[str, list[tuple[str, str]]] = {}
+        for location in self.locations.values():
+            if not location.arena_id:
+                continue
+            raw_notes = location.state.get("notes") or ()
+            for entry in raw_notes:
+                if not isinstance(entry, dict):
+                    continue
+                note_id = entry.get("note_id")
+                text = entry.get("text")
+                if isinstance(note_id, str) and isinstance(text, str) and text.strip():
+                    arena_notes.setdefault(location.arena_id, []).append((note_id, text))
+
+        targets = observer_ids if observer_ids is not None else tuple(sorted(self.agents))
+        drafts: list[EventDraft] = []
+        for agent_id in targets:
+            observer = self.agents.get(agent_id)
+            if observer is None or not self._is_observer_eligible(observer):
+                continue
+            arena_id, tile = positions.get(agent_id, (None, None))
+            if arena_id is None or tile is None:
+                continue
+
+            cooldowns = dict(observer.state.get("encounter_cooldowns") or {})
+            visible_neighbors: list[tuple[float, str]] = []
+            for other_id, other in self.agents.items():
+                if other_id == agent_id or not self._is_neighbor_interactable(agent_id, other):
+                    continue
+                other_arena, other_tile = positions.get(other_id, (None, None))
+                if other_arena != arena_id or other_tile is None:
+                    continue
+                dist = hypot(tile[0] - other_tile[0], tile[1] - other_tile[1])
+                if dist <= radius and self.sim_time_ms >= cooldowns.get(other_id, 0):
+                    visible_neighbors.append((dist, other_id))
+            visible_neighbors.sort(key=lambda item: (item[0], item[1]))
+            selected_neighbors = [other_id for _, other_id in visible_neighbors[:bandwidth]]
+
+            seen_notes = list(observer.state.get("seen_note_ids") or [])
+            seen_set = set(seen_notes)
+            new_notes: list[tuple[str, str]] = []
+            for note_id, note_text in arena_notes.get(arena_id, []):
+                if note_id not in seen_set:
+                    new_notes.append((note_id, note_text))
+            selected_notes = new_notes[-bandwidth:]
+
+            if not selected_neighbors and not selected_notes:
+                continue
+
+            if selected_neighbors:
+                for other_id in selected_neighbors:
+                    cooldowns[other_id] = self.sim_time_ms + cooldown_ms
+                observer.state["encounter_cooldowns"] = cooldowns
+            if selected_notes:
+                seen_notes.extend(note_id for note_id, _ in selected_notes)
+                observer.state["seen_note_ids"] = seen_notes[-MAX_SEEN_NOTE_IDS:]
+
+            drafts.append(self._draft(EventType.AGENT_OBSERVED, {
+                "agent_id": agent_id,
+                "arena_id": arena_id,
+                "tile": {"x": tile[0], "y": tile[1]},
+                "observed_agent_ids": selected_neighbors,
+                "observed_notes": [note_text for _, note_text in selected_notes],
+            }, command_id))
+        return drafts
+
     def advance_time(self, elapsed_ms: int) -> bool:
         if type(elapsed_ms) is not int or elapsed_ms < 0:
             raise ValueError("elapsed_ms must be a nonnegative integer")
         if not self.state.can_advance() or elapsed_ms == 0:
             return False
+        prev_bucket = self.sim_time_ms // PERCEPTION_SCAN_INTERVAL_MS
         self.sim_time_ms += elapsed_ms
         for agent in self.agents.values():
             if agent.action_id is not None and agent.action_type == "MOVE":
@@ -656,6 +770,9 @@ class CampusWorld:
                     action_position(agent.current_action(), self.sim_time_ms)
                 )
         self._expire_stale_conversations()
+        self._clock_drafts.clear()
+        if self.sim_time_ms // PERCEPTION_SCAN_INTERVAL_MS > prev_bucket:
+            self._clock_drafts.extend(self._scan_perception())
         return True
 
     def recover(self) -> tuple[EventDraft, ...]:
@@ -1085,10 +1202,18 @@ class CampusWorld:
                 completed.append(schedule_id)
             agent.state.setdefault("completed_action_ids", []).append(command.action_id)
             self._clear_action(agent)
-            return (self._draft(EventType.AGENT_ARRIVED, {
+            events: list[EventDraft] = [self._draft(EventType.AGENT_ARRIVED, {
                 "agent_id": agent.agent_id, "action_id": command.action_id,
                 "location_id": agent.location_id, "schedule_id": schedule_id,
-            }, command.command_id),)
+            }, command.command_id)]
+            arrived_arena, _ = self._agent_arena_and_tile(agent)
+            if arrived_arena is not None and self._is_hybrid_v3():
+                same_arena_ids = tuple(sorted(
+                    aid for aid, other in self.agents.items()
+                    if self._agent_arena_and_tile(other)[0] == arrived_arena
+                ))
+                events.extend(self._scan_perception(observer_ids=same_arena_ids, command_id=command.command_id))
+            return tuple(events)
 
         # Non-MOVE timed action completion: TALK | WAIT | JOIN_ACTIVITY
         if action_type == "JOIN_ACTIVITY":

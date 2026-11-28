@@ -370,6 +370,8 @@ class Memory(Base):
     topics: Mapped[list[str]] = mapped_column(
         JSONB, server_default=text("'[]'::jsonb"), nullable=False,
     )
+    embedding: Mapped[list[float] | None] = mapped_column(JSONB, nullable=True)
+    embedding_model: Mapped[str | None] = mapped_column(String(200), nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), nullable=False,
     )

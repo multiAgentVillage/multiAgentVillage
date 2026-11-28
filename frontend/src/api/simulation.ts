@@ -157,6 +157,7 @@ export interface Memory {
   source_event_id: string;
   content: string;
   sim_time_ms: number;
+  importance?: number;
 }
 
 export interface AgentDetail extends AgentSummary {
