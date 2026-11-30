@@ -8,6 +8,7 @@ from uuid import uuid4
 from sqlalchemy import BigInteger, cast, exists, func, or_, select, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+from sqlalchemy.orm import aliased
 
 from app.application.rule_jobs import JobClaim
 from app.cognition.observers import RuleDecisionObserver
@@ -73,11 +74,31 @@ def _pending_proposal(run_id, agent_id):
 
 
 def _actor_talking(run_id, agent_id):
-    return exists(select(AgentState.agent_id).where(
-        AgentState.run_id == run_id,
-        AgentState.agent_id == agent_id,
-        AgentState.action_type == "TALK",
+    actor = aliased(AgentState)
+    return exists(select(actor.agent_id).where(
+        actor.run_id == run_id,
+        actor.agent_id == agent_id,
+        actor.action_type == "TALK",
     ))
+
+
+def _partner_speaking_to(run_id, agent_id):
+    partner = aliased(AgentState)
+    return exists(select(partner.agent_id).where(
+        partner.run_id == run_id,
+        partner.agent_id != agent_id,
+        partner.action_type == "TALK",
+        partner.action_payload["target_agent_id"].astext == agent_id,
+    ))
+
+
+def _in_active_conversation(actor: AgentState, sim_time_ms: int) -> bool:
+    active_conv = actor.state.get("active_conversation") if isinstance(actor.state, dict) else None
+    return (
+        isinstance(active_conv, dict)
+        and not active_conv.get("ended", False)
+        and sim_time_ms < int(active_conv.get("locked_until_ms", 0))
+    )
 
 
 class PostgresRuleJobStore:
@@ -183,13 +204,7 @@ class PostgresRuleJobStore:
 
         # Ignore stale AgentObserved stimuli if the actor is already busy or conversing.
         if event.type is EventType.AGENT_OBSERVED:
-            active_conv = actor.state.get("active_conversation") if isinstance(actor.state, dict) else None
-            in_conv = (
-                isinstance(active_conv, dict)
-                and not active_conv.get("ended", False)
-                and run.sim_time_ms < int(active_conv.get("locked_until_ms", 0))
-            )
-            if actor.action_id is not None or in_conv:
+            if actor.action_id is not None or _in_active_conversation(actor, run.sim_time_ms):
                 return False
 
         # Do not immediately re-wake the speaker who just finished speaking a non-final TALK turn;
@@ -285,12 +300,14 @@ class PostgresRuleJobStore:
 
     async def wake_due(self) -> int:
         due = cast(AgentState.plan["next_evaluation_at_sim_time_ms"].astext, BigInteger)
+        wakeable_action = or_(AgentState.action_type.is_(None), AgentState.action_type == "MOVE")
         async with self.sessions() as session:
             run_ids = (await session.scalars(select(Run.run_id).join(
                 AgentState, AgentState.run_id == Run.run_id,
             ).where(
                 Run.status == "RUNNING", Run.config_snapshot["schema_version"].astext.in_(("2", "3")),
                 due <= Run.sim_time_ms,
+                wakeable_action,
             ).distinct().order_by(Run.run_id))).all()
         created = 0
         for run_id in run_ids:
@@ -299,10 +316,15 @@ class PostgresRuleJobStore:
                 if run is None or run.status != "RUNNING" or not _rule_run(run):
                     continue
                 actors = (await session.scalars(select(AgentState).where(
-                    AgentState.run_id == run_id, due <= run.sim_time_ms,
+                    AgentState.run_id == run_id,
+                    due <= run.sim_time_ms,
+                    wakeable_action,
                     ~_pending_proposal(run_id, AgentState.agent_id),
+                    ~_partner_speaking_to(run_id, AgentState.agent_id),
                 ).order_by(AgentState.agent_id))).all()
                 for actor in actors:
+                    if _in_active_conversation(actor, run.sim_time_ms):
+                        continue
                     record = await session.scalar(select(EventRecord).where(
                         EventRecord.run_id == run_id, EventRecord.type == EventType.DECISION_RECORDED.value,
                         EventRecord.causation_id == actor.plan.get("last_proposal_command_id"),
@@ -328,7 +350,8 @@ class PostgresRuleJobStore:
                 or_(
                     (DecisionJob.status == "pending") & (DecisionJob.next_attempt_at <= func.now())
                     & ~_pending_proposal(DecisionJob.run_id, DecisionJob.agent_id)
-                    & ~_actor_talking(DecisionJob.run_id, DecisionJob.agent_id),
+                    & ~_actor_talking(DecisionJob.run_id, DecisionJob.agent_id)
+                    & ~_partner_speaking_to(DecisionJob.run_id, DecisionJob.agent_id),
                     (DecisionJob.status == "running") & (DecisionJob.lease_expires_at <= func.now()),
                 ),
             ).order_by(DecisionJob.next_attempt_at, DecisionJob.created_at, DecisionJob.job_id).limit(50))).all()
@@ -359,8 +382,27 @@ class PostgresRuleJobStore:
                     job.next_attempt_at > now
                     or await session.scalar(select(_pending_proposal(run_id, job.agent_id)))
                     or await session.scalar(select(_actor_talking(run_id, job.agent_id)))
+                    or await session.scalar(select(_partner_speaking_to(run_id, job.agent_id)))
                 ):
                     continue
+
+                source_type = job.input_context.get("source_event_type")
+                if source_type in (EventType.AGENT_OBSERVED.value, "ScheduleDue"):
+                    actor = await session.get(AgentState, (run_id, job.agent_id))
+                    if actor is not None:
+                        in_conv = _in_active_conversation(actor, run.sim_time_ms)
+                        stale_obs = source_type == EventType.AGENT_OBSERVED.value and (
+                            actor.action_id is not None or in_conv
+                        )
+                        stale_sched = source_type == "ScheduleDue" and (
+                            actor.action_type in ("WAIT", "JOIN_ACTIVITY", "TALK") or in_conv
+                        )
+                        if stale_obs or stale_sched:
+                            reason = "stale_observation" if stale_obs else "stale_schedule_wake"
+                            self._cancel(job, now, reason)
+                            await self._promote_stimulus(session, run, job)
+                            continue
+
                 job.attempts += 1
                 job.status = "running"
                 job.claimed_by = uuid4().hex
@@ -375,7 +417,7 @@ class PostgresRuleJobStore:
                     job.claimed_by,
                     job.attempts,
                     source_event_id=job.source_event_id,
-                    source_event_type=job.input_context.get("source_event_type"),
+                    source_event_type=source_type,
                 )
                 break
 
@@ -461,23 +503,45 @@ class PostgresRuleJobStore:
             receipt = await PostgresTransactionalCommandWriter(session).append(
                 command, source.correlation_id, source.event_id,
             )
-            if item is not None and schedule_id is not None and (proposal.action == ActionType.MOVE or (
-                context.current_action is None and item.at_sim_time_ms <= context.sim_time_ms
-                and item.target_location_id == context.location_id
-            )):
-                item = context.next_schedule(excluding=item.schedule_id)
-            due = item.at_sim_time_ms if item is not None else None
+            if proposal.source == "model":
+                handled_ids = {
+                    *context.completed_schedule_ids,
+                    *context.superseded_schedule_ids,
+                    context.active_schedule_id,
+                    schedule_id,
+                }
+                future_item = min(
+                    (
+                        sched for sched in context.schedule
+                        if sched.schedule_id not in handled_ids and sched.at_sim_time_ms > context.sim_time_ms
+                    ),
+                    key=lambda sched: (sched.at_sim_time_ms, sched.schedule_id),
+                    default=None,
+                )
+                due = future_item.at_sim_time_ms if future_item is not None else None
+            else:
+                if item is not None and schedule_id is not None and (proposal.action == ActionType.MOVE or (
+                    context.current_action is None and item.at_sim_time_ms <= context.sim_time_ms
+                    and item.target_location_id == context.location_id
+                )):
+                    item = context.next_schedule(excluding=item.schedule_id)
+                due = item.at_sim_time_ms if item is not None else None
             job.result = _result(proposal_data, receipt.command_id, due)
             job.status = "completed"
             job.completed_at = now
             job.error_code = None
             job.claimed_by = job.lease_expires_at = None
-            await self._promote_stimulus(session, run, job)
+            proposed_busy = proposal.action in (
+                ActionType.MOVE, ActionType.TALK, ActionType.JOIN_ACTIVITY,
+            ) or (proposal.action == ActionType.WAIT and proposal.duration_ms is not None)
+            await self._promote_stimulus(session, run, job, proposed_busy=proposed_busy)
             logger.info("Rule proposal persisted run_id=%s job_id=%s command_id=%s source_event_id=%s correlation_id=%s",
                         run.run_id, job.job_id, receipt.command_id, source.event_id, source.correlation_id)
             return True
 
-    async def _promote_stimulus(self, session: AsyncSession, run: Run, job: DecisionJob) -> None:
+    async def _promote_stimulus(
+        self, session: AsyncSession, run: Run, job: DecisionJob, *, proposed_busy: bool = False
+    ) -> None:
         stimulus = job.input_context.get("pending_stimulus")
         if not job.needs_reevaluation or not stimulus:
             return
@@ -488,6 +552,10 @@ class PostgresRuleJobStore:
         record = await session.get(EventRecord, stimulus["event_id"])
         actor = await session.get(AgentState, (run.run_id, job.agent_id))
         if record is not None and actor is not None:
+            if record.type == EventType.AGENT_OBSERVED.value and (
+                proposed_busy or actor.action_id is not None or _in_active_conversation(actor, run.sim_time_ms)
+            ):
+                return
             await session.flush()
             await self._event_task(session, run, actor, event_from_record(record))
 

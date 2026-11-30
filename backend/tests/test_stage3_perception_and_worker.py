@@ -12,7 +12,7 @@ from app.application.decision_service import DecisionService
 from app.application.experiments import ExperimentService
 from app.application.rule_jobs import JobClaim, RuleJobWorker
 from app.domain.campus_world import CampusWorld
-from app.domain.commands import CommandEnvelope
+from app.domain.commands import CommandEnvelope, ProposeActionCommand
 from app.domain.configuration import default_v3_config
 from app.domain.decisions import ActionProposal, ActionType, DecisionContext
 from app.domain.events import DomainEvent, EventType
@@ -265,3 +265,98 @@ async def test_demo8_hybrid_preset_config_and_http_endpoint():
             assert len(body["config"]["agents"]) == 8
     finally:
         app.dependency_overrides.clear()
+
+
+def test_model_actions_settle_past_due_schedules_and_advance_next_evaluation():
+    # Case 1: Model deviates via MOVE / WAIT / JOIN_ACTIVITY after due time -> superseded, future preserved
+    world = _make_hybrid_world()
+    lin_cfg = next(a for a in world.config_snapshot["agents"] if a["agent_id"] == "lin-xia")
+    lin_cfg["schedule"] = [
+        {"schedule_id": "lin-due", "at_sim_time_ms": 15000, "target_location_id": "activity-table"},
+        {"schedule_id": "lin-future", "at_sim_time_ms": 90000, "target_location_id": "dorm-lounge"},
+    ]
+    world.sim_time_ms = 16000
+    lin = world.agents["lin-xia"]
+    cmd_move = ProposeActionCommand(
+        command_id="cmd-1",
+        run_id=world.run_id,
+        run_epoch=0,
+        agent_plan_version=lin.plan_version,
+        resource_revisions=(("library-carrel", 0),),
+        proposal=ActionProposal(
+            agent_id="lin-xia",
+            action=ActionType.MOVE,
+            target="library-carrel",
+            source="model",
+            summary="改道去静谧研习隔间",
+        ),
+        expires_at_sim_time_ms=60000,
+        schedule_id=None,
+    )
+    world.propose_action(cmd_move)
+    assert "lin-due" in lin.plan.get("superseded_schedule_ids", [])
+    assert "lin-future" not in lin.plan.get("superseded_schedule_ids", [])
+    assert lin.plan["next_evaluation_at_sim_time_ms"] == 90000
+
+    # Case 2: Model chooses timed WAIT when already at the scheduled target -> completed_schedule_ids
+    world2 = _make_hybrid_world()
+    lin2 = world2.agents["lin-xia"]
+    loc = world2.locations["activity-table"]
+    lin2.location_id = "activity-table"
+    lin2.position = {
+        "x": loc.position["x"], "y": loc.position["y"],
+        "tile_x": loc.tile[0], "tile_y": loc.tile[1], "arena_id": loc.arena_id,
+    }
+    world2.sim_time_ms = 20000
+    cmd_wait = ProposeActionCommand(
+        command_id="cmd-2",
+        run_id=world2.run_id,
+        run_epoch=0,
+        agent_plan_version=lin2.plan_version,
+        resource_revisions=(),
+        proposal=ActionProposal(
+            agent_id="lin-xia",
+            action=ActionType.WAIT,
+            target=None,
+            source="model",
+            summary="在活动室整理资料",
+            duration_ms=20000,
+        ),
+        expires_at_sim_time_ms=80000,
+        schedule_id=None,
+    )
+    world2.propose_action(cmd_wait)
+    assert "lin-xia-1" in lin2.plan.get("completed_schedule_ids", [])
+    assert lin2.plan["next_evaluation_at_sim_time_ms"] is None
+
+    # Case 3: Model chooses JOIN_ACTIVITY after due time elsewhere -> superseded & next_evaluation_at_sim_time_ms=None
+    world3 = _make_hybrid_world()
+    lin3 = world3.agents["lin-xia"]
+    carrel = world3.locations["library-carrel"]
+    lin3.location_id = "library-carrel"
+    lin3.position = {
+        "x": carrel.position["x"], "y": carrel.position["y"],
+        "tile_x": carrel.tile[0], "tile_y": carrel.tile[1], "arena_id": carrel.arena_id,
+    }
+    world3.sim_time_ms = 35000
+    cmd_join = ProposeActionCommand(
+        command_id="cmd-3",
+        run_id=world3.run_id,
+        run_epoch=0,
+        agent_plan_version=lin3.plan_version,
+        resource_revisions=(),
+        proposal=ActionProposal(
+            agent_id="lin-xia",
+            action=ActionType.JOIN_ACTIVITY,
+            target="reading-club",
+            source="model",
+            summary="参加静谧研习隔间读书会",
+            duration_ms=30000,
+        ),
+        expires_at_sim_time_ms=95000,
+        schedule_id=None,
+    )
+    world3.propose_action(cmd_join)
+    assert "lin-xia-1" in lin3.plan.get("superseded_schedule_ids", [])
+    assert lin3.plan["next_evaluation_at_sim_time_ms"] is None
+

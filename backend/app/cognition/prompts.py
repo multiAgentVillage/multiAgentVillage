@@ -104,6 +104,7 @@ def build_decision_prompts(context: DecisionContext) -> tuple[str, str]:
             f"\n【进行中的对话】conversation_id={conv.conversation_id} | "
             f"对方={conv.partner_name} ({conv.partner_agent_id}) | "
             f"已进行第 {conv.turn}/{conv.max_turns} 轮"
+            "（对话进行中仅可选择 TALK 回复或 MOVE 离开结束对话，请勿选择 WAIT/JOIN_ACTIVITY）"
         )
         if conv.turn + 1 >= conv.max_turns:
             lines.append("提示：本轮为最后一轮对话，若使用 TALK 回复请务必设 end_conversation=true。")

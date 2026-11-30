@@ -831,6 +831,25 @@ class CampusWorld:
             decision["message"] = proposal.message
         return decision
 
+    def _settle_due_model_schedules(
+        self, agent: AgentRuntime, *, active_schedule_id: str | None = None
+    ) -> None:
+        """Advance past-due schedules when a model explicitly chooses an action."""
+        completed = agent.plan.setdefault("completed_schedule_ids", [])
+        superseded = agent.plan.setdefault("superseded_schedule_ids", [])
+        for item in self._schedule(agent.agent_id):
+            sid = item["schedule_id"]
+            if sid == active_schedule_id:
+                continue
+            if item["at_sim_time_ms"] > self.sim_time_ms:
+                break
+            if item["target_location_id"] == agent.location_id:
+                if sid not in completed:
+                    completed.append(sid)
+            else:
+                if sid not in superseded:
+                    superseded.append(sid)
+
     def _execute_move(self, agent: AgentRuntime, command: ProposeActionCommand) -> tuple[EventDraft, ...]:
         proposal = command.proposal
         schedule_id = getattr(command, "schedule_id", None)
@@ -845,13 +864,17 @@ class CampusWorld:
             self._release_conversation_lock(agent, partner, mark_ended_conv_id=active_conv.get("conversation_id"))
 
         completed = agent.plan.setdefault("completed_schedule_ids", [])
-        remaining_before = self._schedule(agent.agent_id)
         if previous_action is None or not same_destination:
             agent.plan_version += 1
 
         interrupted_schedule = agent.action_payload.get("schedule_id") if previous_moving else None
         if interrupted_schedule is not None:
-            agent.plan.setdefault("superseded_schedule_ids", []).append(interrupted_schedule)
+            superseded = agent.plan.setdefault("superseded_schedule_ids", [])
+            if interrupted_schedule not in superseded:
+                superseded.append(interrupted_schedule)
+        if proposal.source == "model":
+            self._settle_due_model_schedules(agent, active_schedule_id=schedule_id)
+        remaining_before = self._schedule(agent.agent_id)
         remaining = [item for item in remaining_before if item["schedule_id"] != schedule_id] if schedule_id is not None else remaining_before
         due = remaining[0]["at_sim_time_ms"] if remaining else None
 
@@ -944,6 +967,8 @@ class CampusWorld:
                 agent.agent_id, proposal.location_note, self.sim_time_ms
             )
 
+        if proposal.source == "model":
+            self._settle_due_model_schedules(agent)
         remaining = self._schedule(agent.agent_id)
         due = remaining[0]["at_sim_time_ms"] if remaining else None
         decision = self._build_decision_record(proposal)
@@ -1017,6 +1042,8 @@ class CampusWorld:
         ended = bool(proposal.end_conversation or turn >= max_turns)
         agent.plan_version += 1
 
+        if proposal.source == "model":
+            self._settle_due_model_schedules(agent)
         remaining = self._schedule(agent.agent_id)
         due = remaining[0]["at_sim_time_ms"] if remaining else None
         decision = self._build_decision_record(proposal, default_emoji=emoji)
@@ -1133,6 +1160,8 @@ class CampusWorld:
         description = proposal.activity_description or activity.name
         emoji = proposal.emoji if proposal.emoji is not None else "🎉"
 
+        if proposal.source == "model":
+            self._settle_due_model_schedules(agent)
         remaining = self._schedule(agent.agent_id)
         due = remaining[0]["at_sim_time_ms"] if remaining else None
         decision = self._build_decision_record(proposal, default_emoji=emoji)

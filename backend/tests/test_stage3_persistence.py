@@ -363,3 +363,169 @@ async def test_stage3_concurrent_budget_atomicity_and_orphan_lease_reclaim(stage
         orphan_call = await session.get(ModelCall, orphan_cid)
         assert orphan_call.request_status == "cancelled"
         assert orphan_call.error_code == "lease_reclaimed"
+
+
+async def test_stage3_blocker1_wake_due_skips_stationary_actions_and_model_settles_past_due(stage3_sandbox):
+    sb = stage3_sandbox
+    run_id, _, by_name = await sb.create_hybrid_run(max_model_requests=20)
+    lin_id = by_name["林夏"]
+
+    assert (await _submit(sb, run_id, "ValidateConfig")).status == ProcessStatus.APPLIED
+    assert (await _submit(sb, run_id, "StartRun")).status == ProcessStatus.APPLIED
+
+    # At t=0, Lin Xia starts a 30s timed WAIT (covering her 15000ms schedule to activity-table)
+    res_wait1 = await _submit(sb, run_id, "ProposeAction", {
+        "run_epoch": 0,
+        "agent_plan_version": 0,
+        "resource_revisions": [],
+        "proposal": {
+            "agent_id": lin_id,
+            "action": "WAIT",
+            "target": None,
+            "source": "model",
+            "summary": "整理读书会笔记",
+            "activity_description": "在图书馆整理笔记",
+            "duration_ms": 30000,
+        },
+        "expires_at_sim_time_ms": 60000,
+        "schedule_id": None,
+    })
+    assert res_wait1.status == ProcessStatus.APPLIED
+
+    jobs = PostgresRuleJobStore(sb.sessions, lease_seconds=60, budget=sb.budget)
+    # Advance past 15000ms while Lin Xia is still in timed WAIT -> wake_due MUST NOT wake her!
+    await sb.processor.advance_time(run_id, 20000)
+    assert await jobs.wake_due() == 0
+
+    # Complete her 30s WAIT at t=30000ms
+    await sb.processor.advance_time(run_id, 10000)
+    for due in await sb.source.due_actions(run_id):
+        await sb.source.enqueue_completion(due)
+    await _drain_commands(sb, run_id)
+
+    # Now idle at t=30000ms (> 15000ms): model chooses another timed WAIT instead of activity-table
+    async with sb.sessions() as session:
+        lin_state = await session.get(AgentState, (run_id, lin_id))
+        plan_ver = lin_state.plan_version
+    res_wait2 = await _submit(sb, run_id, "ProposeAction", {
+        "run_epoch": 0,
+        "agent_plan_version": plan_ver,
+        "resource_revisions": [],
+        "proposal": {
+            "agent_id": lin_id,
+            "action": "WAIT",
+            "target": None,
+            "source": "model",
+            "summary": "继续留在图书馆看书",
+            "activity_description": "阅读书单",
+            "duration_ms": 20000,
+        },
+        "expires_at_sim_time_ms": 90000,
+        "schedule_id": None,
+    })
+    assert res_wait2.status == ProcessStatus.APPLIED
+
+    # Past-due 15000ms schedule must be settled in superseded_schedule_ids and next_evaluation cleared!
+    async with sb.sessions() as session:
+        lin_after = await session.get(AgentState, (run_id, lin_id))
+        assert lin_after.plan["next_evaluation_at_sim_time_ms"] is None
+        assert len(lin_after.plan.get("superseded_schedule_ids", [])) == 1
+    assert await jobs.wake_due() == 0
+
+
+async def test_stage3_blocker2_partner_speaking_blocks_claim_and_stale_observed_cancelled(stage3_sandbox):
+    sb = stage3_sandbox
+    run_id, _, by_name = await sb.create_hybrid_run(max_model_requests=20)
+    chen_id = by_name["陈宇"]
+    lin_id = by_name["林夏"]
+    zhou_id = by_name["周宁"]
+
+    assert (await _submit(sb, run_id, "ValidateConfig")).status == ProcessStatus.APPLIED
+    assert (await _submit(sb, run_id, "StartRun")).status == ProcessStatus.APPLIED
+
+    jobs = PostgresRuleJobStore(sb.sessions, lease_seconds=60, budget=sb.budget)
+
+    # 1. Partner speaking guard: Chen Yu starts Turn 1 TALK to Lin Xia (0..4000ms)
+    talk_res = await _submit(sb, run_id, "ProposeAction", {
+        "run_epoch": 0,
+        "agent_plan_version": 0,
+        "resource_revisions": [],
+        "proposal": {
+            "agent_id": chen_id,
+            "action": "TALK",
+            "target": lin_id,
+            "source": "model",
+            "summary": "告知改址",
+            "message": "林夏，读书会改到静谧研习隔间了！",
+            "end_conversation": False,
+        },
+        "expires_at_sim_time_ms": 60000,
+    })
+    assert talk_res.status == ProcessStatus.APPLIED
+
+    events = await sb.reads.events_after(run_id, 0, limit=100)
+    msg_evt = next(e for e in events if e.type == EventType.MESSAGE_DELIVERED)
+    assert await jobs.observe(msg_evt) is True
+
+    # While Chen Yu is STILL speaking to Lin Xia (t=1000ms), Lin Xia's reply job MUST NOT be claimed!
+    await sb.processor.advance_time(run_id, 1000)
+    assert await jobs.claim() is None
+
+    # After Chen Yu finishes Turn 1 TALK (t=4000ms), Lin Xia's job IS claimed immediately and MOVE succeeds!
+    await sb.processor.advance_time(run_id, 3000)
+    for due in await sb.source.due_actions(run_id):
+        await sb.source.enqueue_completion(due)
+    await _drain_commands(sb, run_id)
+
+    lin_claim = await jobs.claim()
+    assert lin_claim is not None and lin_claim.agent_id == lin_id
+
+    # 2. Stale pending AgentObserved guard: put Zhou Ning into active WAIT, enqueue a pending AgentObserved job,
+    #    verify claim() cancels it cleanly without running LLM or marking RuleStatus degraded!
+    wait_res = await _submit(sb, run_id, "ProposeAction", {
+        "run_epoch": 0,
+        "agent_plan_version": 0,
+        "resource_revisions": [],
+        "proposal": {
+            "agent_id": zhou_id,
+            "action": "WAIT",
+            "target": None,
+            "source": "model",
+            "summary": "整理物资",
+            "activity_description": "清点讲义",
+            "duration_ms": 20000,
+        },
+        "expires_at_sim_time_ms": 60000,
+    })
+    assert wait_res.status == ProcessStatus.APPLIED
+
+    # Simulate a race where an AgentObserved job was promoted just before WAIT committed
+    async with sb.sessions.begin() as session:
+        src_evt = (await session.scalars(
+            select(EventRecord).where(EventRecord.run_id == run_id).order_by(EventRecord.seq.desc()).limit(1)
+        )).one()
+        stale_job_id = f"job-stale-{uuid4().hex[:8]}"
+        session.add(DecisionJob(
+            job_id=stale_job_id,
+            task_key=f"stale-obs:{stale_job_id}",
+            run_id=run_id,
+            agent_id=zhou_id,
+            source_event_id=src_evt.event_id,
+            status="pending",
+            run_epoch=0,
+            agent_plan_version=1,
+            context_event_seq=src_evt.seq,
+            input_context={"source_event_seq": src_evt.seq, "source_event_type": "AgentObserved"},
+        ))
+
+    # claim() must cancel stale_job_id instead of returning it!
+    claimed_after = await jobs.claim()
+    assert claimed_after is None
+    async with sb.sessions() as session:
+        stale_row = await session.get(DecisionJob, stale_job_id)
+        assert stale_row.status == "cancelled"
+        assert stale_row.error_code == "stale_observation"
+
+    rule_status = await sb.queries.decisions.run_status(run_id)
+    assert rule_status.status == "ok" and rule_status.failed_jobs == 0
+
