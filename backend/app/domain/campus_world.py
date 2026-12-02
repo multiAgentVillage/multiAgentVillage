@@ -1,4 +1,5 @@
 """GoF Command receiver: the sole owner of authoritative runtime changes."""
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from math import hypot
@@ -10,7 +11,7 @@ from app.domain.commands import (
     PublishNoticeCommand, ResumeRunCommand, StartRunCommand, StopRunCommand,
     ValidateConfigCommand, WorldCommand,
 )
-from app.domain.decisions import ActionType
+from app.domain.decisions import ActionType, ScheduleUpdate
 from app.domain.errors import CommandRejected
 from app.domain.events import DomainEvent, EventDraft, EventType
 from app.domain.maps import GridMapManifest, MapNotFoundError, load_map_manifest
@@ -32,6 +33,136 @@ MAX_EMOJI_CHARS = 16
 MAX_CONVERSATION_HISTORY = 20
 MAX_SEEN_NOTE_IDS = 100
 PERCEPTION_SCAN_INTERVAL_MS = 1000
+
+MAX_DYNAMIC_SCHEDULE_ITEMS = 8
+MAX_SCHEDULE_DESCRIPTION_CHARS = 80
+MIN_SCHEDULE_LEAD_MS = 15000
+MAX_SCHEDULE_HORIZON_MS = 600000
+_VALID_SCHEDULE_PRIORITIES = ("high", "normal", "low")
+_VALID_SCHEDULE_SOURCES = ("initial", "plan", "adjusted")
+_PRIORITY_RANK = {"high": 0, "normal": 1, "low": 2}
+
+
+def normalize_schedule_item(raw: dict) -> dict:
+    """Return a detached, normalized dynamic schedule entry dictionary."""
+    priority = raw.get("priority")
+    if priority not in _VALID_SCHEDULE_PRIORITIES:
+        priority = "normal"
+    source = raw.get("source")
+    if source not in _VALID_SCHEDULE_SOURCES:
+        source = "initial"
+    raw_desc = raw.get("description")
+    description = raw_desc.strip()[:MAX_SCHEDULE_DESCRIPTION_CHARS] if isinstance(raw_desc, str) else ""
+    return {
+        "schedule_id": str(raw["schedule_id"]),
+        "at_sim_time_ms": int(raw["at_sim_time_ms"]),
+        "target_location_id": str(raw["target_location_id"]),
+        "description": description,
+        "priority": priority,
+        "source": source,
+    }
+
+
+def _clamp_future_sim_time(at_sim_time_ms: int, sim_time_ms: int) -> int:
+    min_time = sim_time_ms + MIN_SCHEDULE_LEAD_MS
+    max_time = sim_time_ms + MAX_SCHEDULE_HORIZON_MS
+    return max(min_time, min(max_time, int(at_sim_time_ms)))
+
+
+def apply_schedule_updates_to_items(
+    items: Sequence[dict],
+    updates: Sequence[ScheduleUpdate | dict],
+    *,
+    sim_time_ms: int,
+    open_location_ids: set[str],
+) -> list[dict]:
+    """Pure authoritative schedule transition helper (no side effects on inputs)."""
+    by_id: dict[str, dict] = {}
+    for entry in items:
+        if not isinstance(entry, dict):
+            continue
+        sid = entry.get("schedule_id")
+        target = entry.get("target_location_id")
+        at_ms = entry.get("at_sim_time_ms")
+        if not (isinstance(sid, str) and sid and isinstance(target, str) and target):
+            continue
+        if not isinstance(at_ms, int) or isinstance(at_ms, bool) or at_ms < 0:
+            continue
+        by_id[sid] = normalize_schedule_item(entry)
+
+    for raw_upd in updates:
+        if isinstance(raw_upd, ScheduleUpdate):
+            op = raw_upd.op
+            sid = raw_upd.schedule_id
+            at_ms = raw_upd.at_sim_time_ms
+            target = raw_upd.target_location_id
+            description = raw_upd.description
+            priority = raw_upd.priority
+            source = raw_upd.source
+        elif isinstance(raw_upd, dict):
+            op = raw_upd.get("op")
+            sid = raw_upd.get("schedule_id")
+            at_ms = raw_upd.get("at_sim_time_ms")
+            target = raw_upd.get("target_location_id")
+            description = raw_upd.get("description")
+            priority = raw_upd.get("priority")
+            source = raw_upd.get("source", "adjusted")
+        else:
+            continue
+
+        if op == "add":
+            if not isinstance(target, str) or target not in open_location_ids:
+                continue
+            if not isinstance(at_ms, int) or isinstance(at_ms, bool):
+                continue
+            new_sid = (
+                sid.strip()
+                if isinstance(sid, str) and sid.strip() and len(sid.strip()) <= 128 and sid.strip() not in by_id
+                else f"dyn-{uuid4().hex[:10]}"
+            )
+            desc = description.strip()[:MAX_SCHEDULE_DESCRIPTION_CHARS] if isinstance(description, str) else ""
+            prio = priority if priority in _VALID_SCHEDULE_PRIORITIES else "normal"
+            src = source if source in ("plan", "adjusted") else "adjusted"
+            by_id[new_sid] = {
+                "schedule_id": new_sid,
+                "at_sim_time_ms": _clamp_future_sim_time(at_ms, sim_time_ms),
+                "target_location_id": target,
+                "description": desc,
+                "priority": prio,
+                "source": src,
+            }
+        elif op == "update":
+            if not isinstance(sid, str) or sid not in by_id:
+                continue
+            if target is not None and (not isinstance(target, str) or target not in open_location_ids):
+                continue
+            updated = dict(by_id[sid])
+            changed = False
+            if target is not None:
+                updated["target_location_id"] = target
+                changed = True
+            if at_ms is not None and isinstance(at_ms, int) and not isinstance(at_ms, bool):
+                updated["at_sim_time_ms"] = _clamp_future_sim_time(at_ms, sim_time_ms)
+                changed = True
+            if isinstance(description, str):
+                updated["description"] = description.strip()[:MAX_SCHEDULE_DESCRIPTION_CHARS]
+                changed = True
+            if priority in _VALID_SCHEDULE_PRIORITIES:
+                updated["priority"] = priority
+                changed = True
+            if changed:
+                updated["source"] = "adjusted"
+                by_id[sid] = updated
+        elif op == "cancel":
+            if isinstance(sid, str):
+                by_id.pop(sid, None)
+
+    result = list(by_id.values())
+    if len(result) > MAX_DYNAMIC_SCHEDULE_ITEMS:
+        result.sort(key=lambda item: (_PRIORITY_RANK.get(item["priority"], 1), item["at_sim_time_ms"], item["schedule_id"]))
+        result = result[:MAX_DYNAMIC_SCHEDULE_ITEMS]
+    result.sort(key=lambda item: (item["at_sim_time_ms"], item["schedule_id"]))
+    return result
 
 
 @dataclass(frozen=True)
@@ -218,14 +349,38 @@ class CampusWorld:
                     updated = dict(history[mark_ended_conv_id])
                     updated["ended"] = True
                     self._record_conversation_meta(actor, mark_ended_conv_id, updated)
+        # Refresh pairwise encounter cooldowns in hybrid v3 so newly separated partners
+        # don't immediately re-trigger AgentObserved spam after saying goodbye.
+        if agent_a is not None and agent_b is not None and self._is_hybrid_v3():
+            cooldown_ms = int(self._perception_config().get("encounter_cooldown_ms", 0))
+            if cooldown_ms > 0:
+                until = self.sim_time_ms + cooldown_ms
+                for src, dst in ((agent_a, agent_b), (agent_b, agent_a)):
+                    cooldowns = dict(src.state.get("encounter_cooldowns") or {})
+                    cooldowns[dst.agent_id] = max(int(cooldowns.get(dst.agent_id, 0)), until)
+                    src.state["encounter_cooldowns"] = cooldowns
 
-    def _expire_stale_conversations(self) -> None:
-        for agent in self.agents.values():
+    def _expire_stale_conversations(self) -> list[EventDraft]:
+        drafts: list[EventDraft] = []
+        for agent in sorted(self.agents.values(), key=lambda item: item.agent_id):
             active = agent.state.get("active_conversation")
             if isinstance(active, dict) and self._active_conversation(agent) is None:
                 conv_id = active.get("conversation_id")
-                partner = self.agents.get(active.get("partner_agent_id"))
+                partner_id = active.get("partner_agent_id")
+                was_ended = bool(active.get("ended", False))
+                partner = self.agents.get(partner_id) if partner_id else None
                 self._release_conversation_lock(agent, partner, mark_ended_conv_id=conv_id)
+                if not was_ended and isinstance(conv_id, str):
+                    drafts.append(self._draft(EventType.ACTION_INTERRUPTED, {
+                        "agent_id": agent.agent_id,
+                        "action_id": conv_id,
+                        "reason": "conversation_timeout",
+                        "position": dict(agent.position),
+                        "conversation_id": conv_id,
+                        "partner_agent_id": partner_id,
+                        "run_epoch": self.run_epoch,
+                    }))
+        return drafts
 
     def _resolve_activity(self, target: str | None) -> ActivityRuntime | None:
         if not target:
@@ -260,17 +415,77 @@ class CampusWorld:
         except (KeyError, TypeError, ValueError):
             return False
 
-    def _schedule(self, agent_id: str) -> list[dict]:
-        config = next((item for item in self.config_snapshot.get("agents", [])
-                       if item["agent_id"] == agent_id), {})
+    def _agent_profile(self, agent_id: str) -> dict:
+        return next(
+            (item for item in self.config_snapshot.get("agents", []) if item["agent_id"] == agent_id),
+            {},
+        )
+
+    def _uses_dynamic_schedule(self, agent_id: str) -> bool:
+        if not self._is_hybrid_v3():
+            return False
+        return self._agent_profile(agent_id).get("tier", "core") != "background"
+
+    def _base_schedule_items(self, agent_id: str) -> list[dict]:
         agent = self.agents[agent_id]
         completed = set(agent.plan.get("completed_schedule_ids", []))
         completed.update(agent.plan.get("superseded_schedule_ids", []))
-        if agent.action_id and agent.action_payload.get("schedule_id") is not None:
-            completed.add(agent.action_payload.get("schedule_id"))
-        return sorted((item for item in config.get("schedule", [])
-                       if item["schedule_id"] not in completed),
-                      key=lambda item: (item["at_sim_time_ms"], item["schedule_id"]))
+        if self._uses_dynamic_schedule(agent_id) and isinstance(agent.plan.get("dynamic_schedule"), list):
+            source_items = agent.plan["dynamic_schedule"]
+        else:
+            source_items = self._agent_profile(agent_id).get("schedule", [])
+        return sorted(
+            (
+                normalize_schedule_item(item)
+                for item in source_items
+                if isinstance(item, dict) and item.get("schedule_id") not in completed
+            ),
+            key=lambda item: (item["at_sim_time_ms"], item["schedule_id"]),
+        )
+
+    def _schedule(self, agent_id: str, *, schedule_updates: Sequence[ScheduleUpdate] = ()) -> list[dict]:
+        agent = self.agents[agent_id]
+        items = self._base_schedule_items(agent_id)
+        if schedule_updates and self._uses_dynamic_schedule(agent_id):
+            open_ids = {loc_id for loc_id, loc in self.locations.items() if loc.is_open}
+            items = apply_schedule_updates_to_items(
+                items,
+                schedule_updates,
+                sim_time_ms=self.sim_time_ms,
+                open_location_ids=open_ids,
+            )
+        active_sid = agent.action_payload.get("schedule_id") if agent.action_id else None
+        if active_sid is not None:
+            items = [item for item in items if item["schedule_id"] != active_sid]
+        return sorted(items, key=lambda item: (item["at_sim_time_ms"], item["schedule_id"]))
+
+    def _apply_dynamic_schedule_updates(
+        self, agent: AgentRuntime, schedule_updates: Sequence[ScheduleUpdate]
+    ) -> None:
+        if not self._uses_dynamic_schedule(agent.agent_id):
+            return
+        if not schedule_updates and "dynamic_schedule" not in agent.plan:
+            agent.plan["dynamic_schedule"] = self._base_schedule_items(agent.agent_id)
+            return
+        base = self._base_schedule_items(agent.agent_id)
+        open_ids = {loc_id for loc_id, loc in self.locations.items() if loc.is_open}
+        agent.plan["dynamic_schedule"] = apply_schedule_updates_to_items(
+            base,
+            schedule_updates,
+            sim_time_ms=self.sim_time_ms,
+            open_location_ids=open_ids,
+        )
+
+    @staticmethod
+    def _remove_from_dynamic_schedule(agent: AgentRuntime, schedule_id: str | None) -> None:
+        if schedule_id is None:
+            return
+        current = agent.plan.get("dynamic_schedule")
+        if isinstance(current, list):
+            agent.plan["dynamic_schedule"] = [
+                item for item in current
+                if not (isinstance(item, dict) and item.get("schedule_id") == schedule_id)
+            ]
 
     def _proposal_error(self, command: ProposeActionCommand) -> str | None:
         if self.status in (RunStatus.FINISHED, RunStatus.FAILED):
@@ -307,7 +522,7 @@ class CampusWorld:
             if location is None or location.resource_version != revision:
                 return "stale_resource"
 
-        schedule = self._schedule(agent.agent_id)
+        schedule = self._schedule(agent.agent_id, schedule_updates=proposal.schedule_updates)
         item = schedule[0] if schedule else None
         schedule_id = getattr(command, "schedule_id", None)
 
@@ -335,14 +550,17 @@ class CampusWorld:
                 if agent.action_id is not None or self._active_conversation(agent) is not None or self._is_partner_speaking_to(agent):
                     return "actor_busy"
             else:
-                if agent.action_id and agent.action_type != "MOVE":
+                if agent.action_id and agent.action_type != "MOVE" and not (
+                    self._is_hybrid_v3() and agent.action_type in ("WAIT", "JOIN_ACTIVITY")
+                ):
                     return "actor_busy"
                 if schedule_id is not None and (item is None or item["schedule_id"] != schedule_id):
                     return "invalid_schedule"
                 if item is not None and schedule_id != item["schedule_id"]:
                     return "invalid_schedule"
                 if item and item["at_sim_time_ms"] <= self.sim_time_ms and (
-                    agent.action_id or item["target_location_id"] != agent.location_id
+                    (agent.action_id and agent.action_type == "MOVE")
+                    or item["target_location_id"] != agent.location_id
                 ):
                     # A WAIT based on a pre-deadline context may cross a clock tick
                     # in the inbox. Keep its now-due wake point so cognition can
@@ -352,10 +570,10 @@ class CampusWorld:
                         return "invalid_schedule"
             return None
 
-        # source == "model"
+        # source == "model": allow continuing or replacing an ongoing stationary WAIT/JOIN_ACTIVITY
         if schedule_id is not None and (item is None or item["schedule_id"] != schedule_id):
             return "invalid_schedule"
-        if agent.action_id is not None or self._is_partner_speaking_to(agent):
+        if agent.action_type in ("MOVE", "TALK") or self._is_partner_speaking_to(agent):
             return "actor_busy"
         if proposal.duration_ms is not None and self._active_conversation(agent) is not None:
             return "actor_busy"
@@ -373,7 +591,8 @@ class CampusWorld:
                 return "actor_busy"
 
         if proposal.source == "rule":
-            if agent.action_id and (
+            replacing_stationary_v3 = self._is_hybrid_v3() and agent.action_type in ("WAIT", "JOIN_ACTIVITY")
+            if agent.action_id and not replacing_stationary_v3 and (
                 agent.action_type != "MOVE" or item is None or schedule_id != item["schedule_id"]
             ):
                 return "actor_busy"
@@ -478,7 +697,7 @@ class CampusWorld:
         same_arena = actor_arena is not None and actor_arena == activity_arena
         if not (same_location or same_arena):
             return "not_nearby"
-        if agent.action_id is not None or self._active_conversation(agent) is not None or self._is_partner_speaking_to(agent):
+        if agent.action_type in ("MOVE", "TALK") or self._active_conversation(agent) is not None or self._is_partner_speaking_to(agent):
             return "actor_busy"
         return None
 
@@ -769,8 +988,8 @@ class CampusWorld:
                 agent.position = self._position_for_world(
                     action_position(agent.current_action(), self.sim_time_ms)
                 )
-        self._expire_stale_conversations()
         self._clock_drafts.clear()
+        self._clock_drafts.extend(self._expire_stale_conversations())
         if self.sim_time_ms // PERCEPTION_SCAN_INTERVAL_MS > prev_bucket:
             self._clock_drafts.extend(self._scan_perception())
         return True
@@ -834,7 +1053,7 @@ class CampusWorld:
     def _settle_due_model_schedules(
         self, agent: AgentRuntime, *, active_schedule_id: str | None = None
     ) -> None:
-        """Advance past-due schedules when a model explicitly chooses an action."""
+        """Advance past-due schedules when a model explicitly chooses a non-TALK action."""
         completed = agent.plan.setdefault("completed_schedule_ids", [])
         superseded = agent.plan.setdefault("superseded_schedule_ids", [])
         for item in self._schedule(agent.agent_id):
@@ -849,6 +1068,7 @@ class CampusWorld:
             else:
                 if sid not in superseded:
                     superseded.append(sid)
+            self._remove_from_dynamic_schedule(agent, sid)
 
     def _execute_move(self, agent: AgentRuntime, command: ProposeActionCommand) -> tuple[EventDraft, ...]:
         proposal = command.proposal
@@ -857,11 +1077,28 @@ class CampusWorld:
         previous_moving = previous_action is not None and previous_action.get("type") == "MOVE"
         same_destination = previous_moving and proposal.target == previous_action["to_location_id"]
 
-        # If a conversation responder chooses to MOVE in the inter-turn gap, release the pair's lock.
+        # Apply dynamic schedule updates BEFORE settling due items or computing next wake point.
+        self._apply_dynamic_schedule_updates(agent, proposal.schedule_updates)
+
+        # If a conversation responder chooses to MOVE in the inter-turn gap, release the pair's lock
+        # and emit an ActionInterrupted(conversation_partner_left) for the left-behind partner.
+        partner_left_event: EventDraft | None = None
         active_conv = self._active_conversation(agent)
         if active_conv is not None and active_conv.get("last_speaker_id") != agent.agent_id:
-            partner = self.agents.get(active_conv.get("partner_agent_id"))
-            self._release_conversation_lock(agent, partner, mark_ended_conv_id=active_conv.get("conversation_id"))
+            conv_id = active_conv.get("conversation_id")
+            partner_id = active_conv.get("partner_agent_id")
+            partner = self.agents.get(partner_id) if partner_id else None
+            self._release_conversation_lock(agent, partner, mark_ended_conv_id=conv_id)
+            if partner is not None and isinstance(conv_id, str):
+                partner_left_event = self._draft(EventType.ACTION_INTERRUPTED, {
+                    "agent_id": partner.agent_id,
+                    "action_id": conv_id,
+                    "reason": "conversation_partner_left",
+                    "position": dict(partner.position),
+                    "conversation_id": conv_id,
+                    "partner_agent_id": agent.agent_id,
+                    "run_epoch": self.run_epoch,
+                }, command.command_id)
 
         completed = agent.plan.setdefault("completed_schedule_ids", [])
         if previous_action is None or not same_destination:
@@ -872,6 +1109,7 @@ class CampusWorld:
             superseded = agent.plan.setdefault("superseded_schedule_ids", [])
             if interrupted_schedule not in superseded:
                 superseded.append(interrupted_schedule)
+            self._remove_from_dynamic_schedule(agent, interrupted_schedule)
         if proposal.source == "model":
             self._settle_due_model_schedules(agent, active_schedule_id=schedule_id)
         remaining_before = self._schedule(agent.agent_id)
@@ -888,6 +1126,8 @@ class CampusWorld:
             "agent_id": agent.agent_id, **decision, "schedule_id": schedule_id,
             "next_evaluation_at_sim_time_ms": due,
         }, command.command_id)]
+        if partner_left_event is not None:
+            events.append(partner_left_event)
 
         if same_destination:
             if schedule_id is not None:
@@ -916,6 +1156,7 @@ class CampusWorld:
             self._clear_action(agent)
             if schedule_id is not None and schedule_id not in completed:
                 completed.append(schedule_id)
+            self._remove_from_dynamic_schedule(agent, schedule_id)
             return tuple(events)
 
         duration = sum(segment["duration_ms"] for segment in segments)
@@ -947,19 +1188,30 @@ class CampusWorld:
         proposal = command.proposal
         schedule_id = getattr(command, "schedule_id", None)
         previous_action = agent.current_action()
+        replacing_stationary = (
+            proposal.source == "model"
+            and agent.action_id is not None
+            and agent.action_type in ("WAIT", "JOIN_ACTIVITY")
+        )
+
+        # Apply dynamic schedule updates BEFORE settling due items or computing next wake point.
+        self._apply_dynamic_schedule_updates(agent, proposal.schedule_updates)
+
         completed = agent.plan.setdefault("completed_schedule_ids", [])
         remaining_before = self._schedule(agent.agent_id)
         if (
             proposal.source == "rule"
             and proposal.duration_ms is None
-            and previous_action is None
+            and (previous_action is None or previous_action.get("type") in ("WAIT", "JOIN_ACTIVITY"))
             and schedule_id is not None
             and remaining_before
             and remaining_before[0]["at_sim_time_ms"] <= self.sim_time_ms
             and remaining_before[0]["target_location_id"] == agent.location_id
         ):
-            completed.append(schedule_id)
-        if previous_action is None:
+            if schedule_id not in completed:
+                completed.append(schedule_id)
+            self._remove_from_dynamic_schedule(agent, schedule_id)
+        if previous_action is None or replacing_stationary:
             agent.plan_version += 1
 
         if proposal.location_note is not None and agent.location_id in self.locations:
@@ -981,6 +1233,11 @@ class CampusWorld:
             "agent_id": agent.agent_id, **decision, "schedule_id": schedule_id,
             "next_evaluation_at_sim_time_ms": due,
         }, command.command_id)]
+
+        if replacing_stationary:
+            interrupted = self._interrupt_stationary_action(agent, "action_replaced", command.command_id)
+            if interrupted is not None:
+                events.append(interrupted)
 
         if proposal.duration_ms is not None:
             arena_id, _ = self._agent_arena_and_tile(agent)
@@ -1017,6 +1274,10 @@ class CampusWorld:
         max_turns = dialogue["max_turns"]
         emoji = proposal.emoji if proposal.emoji is not None else "💬"
 
+        # Apply dynamic schedule updates (e.g. real-time adjustment during chat),
+        # while NEVER auto-superseding due schedules mid-conversation.
+        self._apply_dynamic_schedule_updates(agent, proposal.schedule_updates)
+
         events: list[EventDraft] = []
         # Gracefully interrupt stationary WAIT/JOIN_ACTIVITY on either participant
         for participant in (agent, target_agent):
@@ -1042,8 +1303,6 @@ class CampusWorld:
         ended = bool(proposal.end_conversation or turn >= max_turns)
         agent.plan_version += 1
 
-        if proposal.source == "model":
-            self._settle_due_model_schedules(agent)
         remaining = self._schedule(agent.agent_id)
         due = remaining[0]["at_sim_time_ms"] if remaining else None
         decision = self._build_decision_record(proposal, default_emoji=emoji)
@@ -1137,6 +1396,11 @@ class CampusWorld:
         proposal = command.proposal
         activity = self._resolve_activity(proposal.target)
         assert activity is not None
+
+        # Apply dynamic schedule updates BEFORE settling due items or computing next wake point.
+        self._apply_dynamic_schedule_updates(agent, proposal.schedule_updates)
+
+        interrupted = self._interrupt_stationary_action(agent, "action_replaced", command.command_id)
         activity.add_participant(agent.agent_id)
         agent.plan_version += 1
         agent.activity_id = activity.activity_id
@@ -1185,24 +1449,25 @@ class CampusWorld:
         agent.action_started_at_ms = self.sim_time_ms
         agent.action_ends_at_ms = self.sim_time_ms + duration_ms
 
-        return (
-            self._draft(EventType.DECISION_RECORDED, {
-                "agent_id": agent.agent_id, **decision, "schedule_id": None,
-                "next_evaluation_at_sim_time_ms": due,
-            }, command.command_id),
-            self._draft(EventType.ACTION_STARTED, {
-                "agent_id": agent.agent_id,
-                "action_id": action_id,
-                "type": "JOIN_ACTIVITY",
-                "activity_id": activity.activity_id,
-                "location_id": agent.location_id or activity.location_id,
-                "arena_id": actor_arena,
-                "description": description,
-                "emoji": emoji,
-                "started_at_ms": agent.action_started_at_ms,
-                "ends_at_ms": agent.action_ends_at_ms,
-            }, command.command_id),
-        )
+        events = [self._draft(EventType.DECISION_RECORDED, {
+            "agent_id": agent.agent_id, **decision, "schedule_id": None,
+            "next_evaluation_at_sim_time_ms": due,
+        }, command.command_id)]
+        if interrupted is not None:
+            events.append(interrupted)
+        events.append(self._draft(EventType.ACTION_STARTED, {
+            "agent_id": agent.agent_id,
+            "action_id": action_id,
+            "type": "JOIN_ACTIVITY",
+            "activity_id": activity.activity_id,
+            "location_id": agent.location_id or activity.location_id,
+            "arena_id": actor_arena,
+            "description": description,
+            "emoji": emoji,
+            "started_at_ms": agent.action_started_at_ms,
+            "ends_at_ms": agent.action_ends_at_ms,
+        }, command.command_id))
+        return tuple(events)
 
     @staticmethod
     def _clear_action(agent: AgentRuntime) -> None:
@@ -1229,6 +1494,7 @@ class CampusWorld:
             completed = agent.plan.setdefault("completed_schedule_ids", [])
             if schedule_id is not None and schedule_id not in completed:
                 completed.append(schedule_id)
+            self._remove_from_dynamic_schedule(agent, schedule_id)
             agent.state.setdefault("completed_action_ids", []).append(command.action_id)
             self._clear_action(agent)
             events: list[EventDraft] = [self._draft(EventType.AGENT_ARRIVED, {
@@ -1249,9 +1515,10 @@ class CampusWorld:
             agent.activity_id = None
 
         conv_id = payload.get("conversation_id")
+        partner_id = payload.get("target_agent_id")
+        conversation_released = False
         if action_type == "TALK":
             completed_turn = payload.get("turn")
-            partner_id = payload.get("target_agent_id")
             partner = self.agents.get(partner_id) if partner_id else None
             active_conv = agent.state.get("active_conversation")
             if isinstance(active_conv, dict) and active_conv.get("conversation_id") == conv_id:
@@ -1268,20 +1535,28 @@ class CampusWorld:
                 )
                 if should_release:
                     self._release_conversation_lock(agent, partner, mark_ended_conv_id=conv_id)
+                    conversation_released = True
 
         agent.state.setdefault("completed_action_ids", []).append(command.action_id)
         self._clear_action(agent)
         arena_id = payload.get("arena_id")
         if arena_id is None:
             arena_id, _ = self._agent_arena_and_tile(agent)
-        return (self._draft(EventType.ACTION_COMPLETED, {
+        completed_payload: dict = {
             "agent_id": agent.agent_id,
             "action_id": command.action_id,
             "type": action_type,
             "location_id": agent.location_id,
             "arena_id": arena_id,
             "conversation_id": conv_id,
-        }, command.command_id),)
+        }
+        if action_type == "TALK" and conversation_released:
+            completed_payload.update({
+                "partner_agent_id": partner_id,
+                "conversation_ended": True,
+                "end_reason": "completed",
+            })
+        return (self._draft(EventType.ACTION_COMPLETED, completed_payload, command.command_id),)
 
     def create_memento(self) -> WorldMemento:
         raise NotImplementedError("History snapshots are outside W2")

@@ -2,7 +2,7 @@
 from app.domain.decisions import (
     ActionSegment, ActiveConversationView, ConversationTurnView, CurrentMoveAction,
     DecisionContext, KnownActivityView, KnownLocation, MemoryImportanceUpdate,
-    MemoryRefView, NearbyAgentView, RuleScheduleItem,
+    MemoryRefView, NearbyAgentView, OngoingStationaryAction, RuleScheduleItem, ScheduleUpdate,
 )
 
 W2RuleContext = DecisionContext
@@ -10,5 +10,6 @@ W2RuleContext = DecisionContext
 __all__ = [
     "ActionSegment", "ActiveConversationView", "ConversationTurnView", "CurrentMoveAction",
     "DecisionContext", "KnownActivityView", "KnownLocation", "MemoryImportanceUpdate",
-    "MemoryRefView", "NearbyAgentView", "RuleScheduleItem", "W2RuleContext",
+    "MemoryRefView", "NearbyAgentView", "OngoingStationaryAction", "RuleScheduleItem",
+    "ScheduleUpdate", "W2RuleContext",
 ]

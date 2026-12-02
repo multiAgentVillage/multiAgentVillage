@@ -14,7 +14,7 @@
 | `3`（v3 当前目标） | 静态 Tiled 格子地图（`map_id` 引用）+ 后端 A\* | 1–50（目标 25） | `rule` 或 `hybrid` | 本文档冻结的全部新能力均在 `schema_version=3` 生效 |
 
 - **命令与事件信封**继续保持 `schema_version=1`，沿用既有 `CommandEnvelope`、`DomainEvent`、`FrozenJsonObject`、字符串 ID（`<= 128` 字符）与 UTC 时间规范。
-- 严禁修改已发布的 `0001_baseline.py`、`0002_core_schema.py`、`0003_w2_runtime.py`、`0004_v3_interaction.py`。
+- 严禁修改已发布的 `0001_baseline.py`、`0002_core_schema.py`、`0003_w2_runtime.py`、`0004_v3_interaction.py`、`0005_memory_embeddings.py`；Stage 3.5 严格遵守**零新增数据库迁移、零新增 `EventType`、零新增 `CommandKind`**约束。
 
 ---
 
@@ -152,6 +152,15 @@
 
 ### 5.1 `ActionProposal` 扩展字段（全部新增字段设默认值，兼容 W2）
 ```python
+class ScheduleUpdate(ContractModel):
+    op: Literal["add", "update", "cancel"]
+    schedule_id: Identifier | None = None            # update/cancel 必填；add 由服务端生成 dyn-...
+    at_sim_time_ms: NonNegativeInt | None = None     # add 必填（服务端从 after_seconds 换算或钳位）；update 可选
+    target_location_id: Identifier | None = None     # add 必填；update 可选
+    description: StrictStr | None = None             # <= 80 字，描述到达后做什么
+    priority: Literal["high", "normal", "low"] | None = None
+    source: Literal["plan", "adjusted"] = "adjusted" # Stage 1 批量规划标为 "plan"，Stage 2 实时调整标为 "adjusted"
+
 class ActionProposal(ContractModel):
     agent_id: Identifier
     action: ActionType                       # MOVE | TALK | WAIT | JOIN_ACTIVITY
@@ -167,28 +176,40 @@ class ActionProposal(ContractModel):
     emoji: StrictStr | None = None                   # 头顶视觉气泡图标（<=16字符，如 "☕" / "📚" / "💬"）
     duration_ms: PositiveInt | None = None           # 定时停留时长（WAIT/JOIN_ACTIVITY，上限 300000ms）
     location_note: StrictStr | None = None           # 可选：在当前所在地点留下公开环境痕迹/状态（<=120字）
+    # --- Stage 3.5 新增可选字段（默认空元组，100% 兼容 W2 与 rule 模式） ---
+    schedule_updates: tuple[ScheduleUpdate, ...] = ()
 ```
 
 ### 5.2 四类动作在 `CampusWorld.propose_action` 的权威校验与执行规则
 
 | 动作 | 权威校验条件（`CampusWorld` 持 `runs` 排他锁） | 接受后状态变更与产出事件 |
 | --- | --- | --- |
-| **`MOVE`** | `RUNNING`、epoch/plan_version 有效、未过期；目标 `location_id` 存在且 `is_open=True`、A\* 可达。`source="rule"` 仍校验 `schedule_id`；`source="model"` 允许 `schedule_id=None` 自由选址。不处于活跃 `TALK` 发声/听话中或作为刚发言方等待对方回复的回合间隙（回合间隙内待回复方允许主动 `MOVE` 并自动结束该段对话、释放双方锁）。 | `plan_version += 1`；若替换旧移动或静态停留发 `ActionInterrupted`；写入 `action_type="MOVE"` + `segments`；发 `DecisionRecorded` + `ActionStarted`。到期由 `Scheduler` 提 `CompleteAction` → 发 `AgentArrived`。 |
-| **`TALK`** | `RUNNING`、epoch/plan_version 有效；`target` 为同 run 其他角色且 `target != actor`；`message` 非空且 `<= max_message_chars`；**空间接近**：双方在同一非空 `arena_id` 且格子距离 `<= vision_radius_tiles`（v2 退化为同 `location_id`）；**双层并发占用**：发起者与接收者均未处于 `MOVE` 或与第三方的活跃/未过期对话（否则拒并返回 `actor_busy` / `target_busy`；静态 `WAIT`/`JOIN_ACTIVITY` 可被搭话优雅中断并发 `ActionInterrupted(reason="conversation_started")`）；轮次 `turn <= dialogue.max_turns` 且对话未结束（否则拒并返回 `dialogue_turn_limit`）。 | `plan_version += 1`；生成或沿用 `conversation_id` 与递增 `turn`（`state["conversations"]` 有界保留最近 20 段）；设置发起者 `action_type="TALK"`（时长 `turn_duration_ms`）并在双方 `state["active_conversation"]` 写入仿真时钟租约 `locked_until_ms`（未结束时为 `ends_at_ms + 25000ms` 防止回合间隙被第三方插话或重叠回合误解锁；终结回合为 `ends_at_ms`，到期 `ActionCompleted` 立即释放，超时则由 `sim_time_ms` 自动防死锁释放且暂停冻结）；发 `DecisionRecorded` + `ActionStarted(type="TALK", ...)` + **`MessageDelivered`**。 |
-| **`WAIT`** | 角色当前空闲（或 W2 兼容的到期前 WAIT）。若 `duration_ms is None`：沿用 W2 即时等待逻辑；若 `duration_ms > 0`：创建定时停留活动（如“在书桌前写笔记”），保存 `activity_description`/`emoji`。若带 `location_note` 且 `actor.location_id` 非空，则追加到 `LocationState.state["notes"]` 并递增 `LocationState.resource_version`。 | `plan_version += 1`；即时 WAIT 仅发 `DecisionRecorded`；定时 WAIT 发 `DecisionRecorded` + `ActionStarted(type="WAIT", ...)`，到期 `CompleteAction` → **`ActionCompleted`**。 |
-| **`JOIN_ACTIVITY`** | 角色位于活动对应的 `location_id` 或 `arena_id`；活动存在且未取消；可选保存 `activity_description`/`emoji`/`duration_ms`/`location_note`，将 `agent_id` 幂等加入 `Activity.participants`。 | `plan_version += 1`；发 `DecisionRecorded` + `ActionStarted(type="JOIN_ACTIVITY", ...)`，到期 `CompleteAction` → **`ActionCompleted`**。 |
+| **`MOVE`** | `RUNNING`、epoch/plan_version 有效、未过期；目标 `location_id` 存在且 `is_open=True`、A\* 可达。`source="rule"` 仍校验 `schedule_id`；`source="model"` 允许 `schedule_id=None` 自由选址。不处于活跃 `TALK` 发声/听话中或作为刚发言方等待对方回复的回合间隙（回合间隙内待回复方允许主动 `MOVE` 并自动结束该段对话、释放双方锁并双向刷新 `encounter_cooldowns`）。 | `plan_version += 1`；若替换旧移动或静态停留发 `ActionInterrupted`；若接话方回合间隙 `MOVE` 离开对话，在 `ActionStarted` **之前**向留守方额外发 `ActionInterrupted(reason="conversation_partner_left")`；写入 `action_type="MOVE"` + `segments`；发 `DecisionRecorded` + `ActionStarted`。到期由 `Scheduler` 提 `CompleteAction` → 发 `AgentArrived`。 |
+| **`TALK`** | `RUNNING`、epoch/plan_version 有效；`target` 为同 run 其他角色且 `target != actor`；`message` 非空且 `<= max_message_chars`；**空间接近**：双方在同一非空 `arena_id` 且格子距离 `<= vision_radius_tiles`（v2 退化为同 `location_id`）；**双层并发占用**：发起者与接收者均未处于 `MOVE` 或与第三方的活跃/未过期对话（否则拒并返回 `actor_busy` / `target_busy`；静态 `WAIT`/`JOIN_ACTIVITY` 可被搭话优雅中断并发 `ActionInterrupted(reason="conversation_started")`）；轮次 `turn <= dialogue.max_turns` 且对话未结束（否则拒并返回 `dialogue_turn_limit`）。 | `plan_version += 1`；生成或沿用 `conversation_id` 与递增 `turn`（`state["conversations"]` 有界保留最近 20 段）；设置发起者 `action_type="TALK"`（时长 `turn_duration_ms`）并在双方 `state["active_conversation"]` 写入仿真时钟租约 `locked_until_ms`（未结束时为 `ends_at_ms + 25000ms` 防止回合间隙被第三方插话或重叠回合误解锁；终结回合为 `ends_at_ms`，到期 `ActionCompleted` 立即释放，超时则由 `sim_time_ms` 自动防死锁释放且暂停冻结）；**`TALK` 期间不自动淘汰（`superseded`）已到点动态日程**；发 `DecisionRecorded` + `ActionStarted(type="TALK", ...)` + **`MessageDelivered`**。 |
+| **`WAIT`** | `source="rule"` 保持原有空闲/到期前校验；`source="model"` 允许角色在空闲或**正在进行静态 `WAIT`/`JOIN_ACTIVITY`**（非 `MOVE`、非 `TALK`、非对话锁/听话中）时续留或替换为新停留活动（先发 `ActionInterrupted(reason="action_replaced")`）。若 `duration_ms is None`：沿用 W2 即时等待逻辑；若 `duration_ms > 0`：创建定时停留活动（如“在书桌前写笔记”），保存 `activity_description`/`emoji`。若带 `location_note` 且 `actor.location_id` 非空，则追加到 `LocationState.state["notes"]` 并递增 `LocationState.resource_version`。 | `plan_version += 1`；即时 WAIT 仅发 `DecisionRecorded`；定时 WAIT 发 `DecisionRecorded` +（如替换旧静态动作则发 `ActionInterrupted`）+ `ActionStarted(type="WAIT", ...)`，到期 `CompleteAction` → **`ActionCompleted`**。 |
+| **`JOIN_ACTIVITY`** | 角色位于活动对应的 `location_id` 或 `arena_id`；活动存在且未取消；未处于 `MOVE`、`TALK`、活跃对话锁或听话中（允许优雅替换已有静态 `WAIT`/`JOIN_ACTIVITY` 并发 `ActionInterrupted(reason="action_replaced")`）；可选保存 `activity_description`/`emoji`/`duration_ms`/`location_note`，将 `agent_id` 幂等加入 `Activity.participants`。 | `plan_version += 1`；发 `DecisionRecorded` +（如替换旧静态动作则发 `ActionInterrupted`）+ `ActionStarted(type="JOIN_ACTIVITY", ...)`，到期 `CompleteAction` → **`ActionCompleted`**。 |
+
+- **动态日程权威写入规则（Stage 3.5，`CampusWorld.propose_action` 持 `runs` 行排他锁内执行）**：
+  1. 仅在 `schema_version=3`、`simulation_mode="hybrid"` 且角色 `tier="core"` 时启用 `agent.plan["dynamic_schedule"]`（`background` 与 `rule` 模式严格沿用只读 `config_snapshot.agents[].schedule`）。
+  2. 懒初始化：当 `agent.plan` 不含 `"dynamic_schedule"` 键时，从 `config_snapshot` 拷贝未完成/未淘汰的初始日程（保留原 `schedule_id`，默认 `description=""`、`priority="normal"`、`source="initial"`）；初始化后显式空数组 `[]` 表示当前无待办，不再重新回填静态配置。
+  3. **先更新再结算**：若 `proposal.schedule_updates` 非空，先在权威层重新校验开放地点、未来时间钳位（`[sim_time_ms + 15000, sim_time_ms + 600000]`）与容量上限（最多 **8 条**待办，按 `(at_sim_time_ms, schedule_id)` 排序），应用 `add` / `update` / `cancel` 并静默忽略非法单条；**然后再**对非 `TALK` 动作（`MOVE`/`WAIT`/`JOIN_ACTIVITY`）结算未显式改期的已到点条目（在目标地点计入 `completed_schedule_ids`，否则计入 `superseded_schedule_ids` 并移出待办表），`TALK` 动作不自动淘汰已到点条目；最后统一重算 `agent.plan["next_evaluation_at_sim_time_ms"]`。
+  4. **Stage 2 回退兼容**：若 Stage 1 独立批量规划已成功生成 `schedule_updates` 而 Stage 2 行动决策因超时/预算边界回退 `RuleDecisionStrategy`（`source="rule"`），`CampusWorld` 在 `hybrid` v3 `core` 角色下仍先应用该 `schedule_updates` 再做规则动作校验与执行，确保规则兜底与 `CampusWorld._schedule()` 共享同一份 `dynamic_schedule`。
 
 ### 5.3 新增与扩充事件 Payload 及 `0004_v3_interaction` 迁移
 
-- **新增 1 个事件枚举**：`EventType.ACTION_COMPLETED = "ActionCompleted"`（区分“移动到达 `AgentArrived`”与“定时停留/对话/活动结束 `ActionCompleted`”）。
+- **新增 1 个事件枚举**：`EventType.ACTION_COMPLETED = "ActionCompleted"`（区分“移动到达 `AgentArrived`”与“定时停留/对话/活动结束 `ActionCompleted`”）；**Stage 3.5 不新增任何 `EventType`**。
 - **既有事件启用/冻结 Payload**：
   - `MessageDelivered`（已在 `0002` CHECK 约束内）：
     `{conversation_id, turn, from_agent_id, to_agent_id, message, end_conversation, location_id, arena_id, position, emoji}`
   - `AgentObserved`（已在 `0002` CHECK 约束内）：
     `{agent_id, arena_id, tile, observed_agent_ids, observed_notes}`
   - `ActionStarted`：扩充支持 `type: "MOVE" | "TALK" | "WAIT" | "JOIN_ACTIVITY"`，非 `MOVE` 动作携带 `description`、`emoji`、`target_agent_id`/`activity_id`、`started_at_ms`、`ends_at_ms`。
-  - `ActionCompleted`（`0004` 新增）：
-    `{agent_id, action_id, type, location_id, arena_id, conversation_id}`
+  - `ActionCompleted`（`0004` 新增；Stage 3.5 扩展可选字段向后兼容）：
+    `{agent_id, action_id, type, location_id, arena_id, conversation_id, partner_agent_id?, conversation_ended?, end_reason?}`（当 `type="TALK"` 且本轮触发对话锁释放时携带 `partner_agent_id`、`conversation_ended=true`、`end_reason="completed"`）。
+  - `ActionInterrupted`（Stage 3.5 扩展两类对话结束 `reason`）：
+    - `reason="conversation_partner_left"`（接话方回合间隙 `MOVE` 离开，面向留守方在 `ActionStarted` 前发出）：`{agent_id, action_id, reason, position, conversation_id, partner_agent_id, run_epoch}`；
+    - `reason="conversation_timeout"`（25 秒回合间租约超时，由 `advance_time` 经 `_clock_drafts` 同事务发出，每段超时对话产出一条）：`{agent_id, action_id, reason, position, conversation_id, partner_agent_id, run_epoch}`。
+  - **对话释放锁同步刷新相遇冷却**：`CampusWorld._release_conversation_lock` 在上述全部 3 种对话结束路径（正常结束、对方 `MOVE` 离开、25s 超时）释放双人对话锁时，在 `hybrid` v3 下同步双向刷新双方 `state["encounter_cooldowns"][other_id] = sim_time_ms + perception.encounter_cooldown_ms`。
   - `DecisionRecorded`：`source` 放开 `"rule" | "model"`，`action` 放开 `"MOVE" | "TALK" | "WAIT" | "JOIN_ACTIVITY"`，增加 `emoji`、`activity_description`、`message`（可空）。
 - **增量迁移 `0004_v3_interaction.py`**（基于 `0003_w2_runtime`，不改动历史迁移）：
   1. 扩展 `events` 表 `ck_events_type` CHECK 约束，加入 `'ActionCompleted'`；
@@ -212,9 +233,17 @@ class ActionProposal(ContractModel):
    - 在 `AgentState.state["encounter_cooldowns"]` 记录 `{other_agent_id: next_allowed_sim_time_ms}`（`sim_time_ms + perception.encounter_cooldown_ms`）；冷却期内不对同一对角色重复产出 `AgentObserved` 唤醒；
    - 按欧氏距离从近到远排序，最多截取 `perception.attention_bandwidth` 个周围角色与环境 `notes`。
 
-### 6.2 事件观察、记忆写入、迁移 `0005` 与可插拔语义检索（`cognition` 消费组）
+### 6.2 事件观察、记忆写入、迁移 `0005`、平等唤醒与可插拔语义检索（`cognition` 消费组）
 - `RULE_EVENTS`（或更名为 `DECISION_EVENTS`）扩展监听：
-  `RunStarted`、`RunResumed`、`AgentArrived`、`ActionCompleted`、`ActionRejected`、`RunStopped`、`NoticePublished`、`MessageDelivered`、`AgentObserved`。
+  `RunStarted`、`RunResumed`、`AgentArrived`、`ActionCompleted`、`ActionInterrupted`、`ActionRejected`、`RunStopped`、`NoticePublished`、`MessageDelivered`、`AgentObserved`。
+- **平等事件唤醒与 3 条对话结束路径（Stage 3.5）**：
+  - **常规动作结束**：`MOVE`（`AgentArrived`）、定时 `WAIT` / `JOIN_ACTIVITY`（`ActionCompleted`）均立即唤醒对应角色；
+  - **对话路径 1（`end_conversation=true` 或达 `max_turns`）**：`ActionCompleted(type="TALK", conversation_ended=true)` 平等唤醒发言方 `agent_id` 与听话方 `partner_agent_id`（非终结回合仍仅在 `MessageDelivered` 唤醒听话方，抑制刚发言方）；
+  - **对话路径 2（接话方回合间隙 `MOVE` 离开）**：`ActionInterrupted(reason="conversation_partner_left")` 立即唤醒留守方 `agent_id`（离开方已开始移动无需重复唤醒）；
+  - **对话路径 3（25 秒租约超时）**：`ActionInterrupted(reason="conversation_timeout")` 按 `payload["run_epoch"] == run.run_epoch` 校验通过后，平等唤醒 `agent_id` 与 `partner_agent_id` 双方当前空闲且未处于新动作/新对话的角色；
+  - **非 `TALK` 动作精确到点中途唤醒（`wake_due()`）**：当 `next_evaluation_at_sim_time_ms <= run.sim_time_ms` 时，对 `action_type IS NULL` 以及正在执行 `MOVE`、`WAIT`、`JOIN_ACTIVITY` 的角色均可唤醒（仅排除 `TALK`、活跃对话租约与正在被他人发言的目标）；`claim()` 仅在 `action_type == "TALK"` 或活跃对话租约中取消过期 `ScheduleDue`。
+  - **清晰中文 `trigger_summary`**：补齐 `ScheduleDue`（含到点日程的目标地点、内容与优先级）及全部 3 种对话结束路径的中文摘要（明确指出刚与哪位同伴结束对话及原因，引导模型结合新情报与后续日程行动，避免原地重复搭话）。
+  - `background` 角色在上述事件唤醒下依然走 `model_allowed=False`（`RuleDecisionStrategy`，零模型调用），自然恢复其静态日程。
 - **基线记忆落库规则**（与 `consumer_receipts` 同事务原子提交，幂等 `uuid5`；落库仅写文本与基线重要度，**严禁在消费事务内发起任何外部模型或 Embedding I/O**，保障规则模式、背景角色及降级态可用且不阻塞消费）：
   - 首次 `RunStarted`：将角色配置中的 `initial_memories` 以 `source_event_id = RunStarted.event_id`、`sim_time_ms = 0`、基线 `importance=6`、`topics=["initial"]` 写入 `memories`；
   - `NoticePublished`：写给收件人，基线 `importance=5`，`topics=["notice"]`；
@@ -231,24 +260,32 @@ class ActionProposal(ContractModel):
     - 当 `EMBEDDING_ENABLED=true`、查询向量有效且该记忆 `embedding` 非空、`embedding_model == EMBEDDING_MODEL` 且维度一致时：`relevance = 0.8 * max(0.0, cosine(query_vec, mem_vec)) + 0.2 * topic_overlap(topics, content, query_terms)`（以语义为主，同时保留人名/地点精确词法锚点）；
     - 当 `EMBEDDING_ENABLED=false`、向量缺失、模型名不一致或 Embedding API 超时/失败时，自动无感退化为 `relevance = topic_overlap(topics, content, query_terms)`；Embedding 请求使用独立短超时（默认 `5.0s`、不重试），**不占用 `runs.max_model_requests` 对话预算**，失败仅写告警日志，不阻断决策任务。
 
-### 6.3 `DecisionContext` 扩充、分层触发与统一 Prompt JSON 协议
+### 6.3 `DecisionContext` 扩充、分层触发、两阶段动态规划与统一 Prompt JSON 协议
 - `DecisionContext` 新增可选字段（兼容旧测试默认值）：
   - `biography: str = ""`, `interests: tuple[str, ...] = ()`, `goals: tuple[str, ...] = ()`
   - `relationships: dict[str, str] = {}`
   - `arena_id: str | None = None`, `tile: tuple[int, int] | None = None`
-  - `nearby_agents: tuple[NearbyAgentView, ...] = ()`（`{agent_id, name, status, activity_description, distance_tiles}`，`status` 取 `idle | waiting | in_activity | moving | talking`）
+  - `nearby_agents: tuple[NearbyAgentView, ...] = ()`（`{agent_id, name, status, activity_description, distance_tiles}`，`status` 取 `idle | waiting | in_activity | moving | talking`；Stage 3.5 不新增冷却字段）
   - `nearby_notes: tuple[str, ...] = ()`（当前 `arena_id` 内的公开 `LocationState.state["notes"]`）
   - `active_conversation: ActiveConversationView | None = None`（`{conversation_id, partner_agent_id, partner_name, turn, max_turns, history: [{speaker, message}]}`）
   - `retrieved_memories: tuple[MemoryRefView, ...] = ()`（`{memory_id, sim_time_ms, content, importance, is_new: bool = False}`）
   - `simulation_mode: Literal["rule", "hybrid"] = "rule"`, `agent_tier: Literal["core", "background"] = "core"`
+  - **Stage 3.5 动态日程与进行中停留动作上下文**：
+    - `RuleScheduleItem` 新增向后兼容可选字段：`description: StrictStr = ""`、`priority: Literal["high", "normal", "low"] = "normal"`、`source: Literal["initial", "plan", "adjusted"] = "initial"`；`core` 混合角色优先从 `agent_states.plan["dynamic_schedule"]` 加载；
+    - `ongoing_action: OngoingStationaryAction | None = None`（当角色正在进行 `WAIT`/`JOIN_ACTIVITY` 被 `ScheduleDue` 中途唤醒时，透出 `{action_id, type, description, emoji, started_at_ms, ends_at_ms, activity_id}`，供模型权衡续做或切换）。
 - **模型触发分层（防 25 人烧预算）**：
   - `simulation_mode == "rule"` 或 `LLM_ENABLED == false`：全程 `model_allowed=False`，0 次 Chat LLM 与 0 次 Embedding 调用；
   - `simulation_mode == "hybrid"` 且 `LLM_ENABLED == true`：
     - `background` 角色在无对话/无定向通知的常规日程推进中走 `RuleDecisionStrategy`，仅在被直接 `TALK`（`MessageDelivered`）或收到定向 `NoticePublished` 时升级为 `model_allowed=True`；
-    - `core` 角色在 `RunStarted`、`RunResumed`、`AgentArrived`、`ActionCompleted`、`NoticePublished`、`MessageDelivered`、`AgentObserved` 及日程到期唤醒（`wake_due`）时，若预算预留成功则 `model_allowed=True` 调用 `LLMDecisionStrategy`（日程信息作为提示提供给模型，允许自主遵循或偏离）；
+    - `core` 角色在 `RunStarted`、`RunResumed`、`AgentArrived`、`ActionCompleted`、`ActionInterrupted`（对话结束类 reason）、`NoticePublished`、`MessageDelivered`、`AgentObserved` 及日程到期唤醒（`wake_due`）时，若预算预留成功则 `model_allowed=True` 调用 `LLMDecisionStrategy`（日程信息作为固定板块提供给模型，允许自主遵循、改期或偏离）；
     - 任何模型超时、HTTP 错误、JSON 核心校验失败或预算耗尽，必须记录 `model_calls`（不伪造 Token，未知留 `NULL`）并**立即回退 `RuleDecisionStrategy`** 返回合法提案。
-- **统一 Prompt JSON 输出契约（四类动作 + 个性化重要度重评）**：
-  - 单次模型调用返回严格 JSON 对象（优先启用 `response_format={"type": "json_object"}` 并兼容剥离 Markdown 代码围栏），覆盖全部 4 类动作及可选的 `memory_importance_updates`：
+- **两阶段独立批量规划（Stage 3.5 规划路径 ①，在 `DecisionService` 内于主决策前执行）**：
+  - **触发条件**：`simulation_mode == "hybrid"`、`agent_tier == "core"`、`model_allowed == True`、不在 `active_conversation`、未处于 `MOVE`（`current_action is None`），且当前待办中严格位于未来的条目（`at_sim_time_ms > sim_time_ms`）数量 `== 0`。
+  - **预算保护与非致命容错**：独立预留 1 次预算（`prompt_version="campus-v3-plan-1"`），**单次无重试**；预留前检查剩余可用预算至少为 **2 次**（`used + reserved + 1 < max_model_requests`），绝不因规划饿死紧随其后的主行动决策。规划超时、预算不足、网络异常或输出无效时静默跳过，直接进入主行动决策。
+  - **输出与合流**：规划 Prompt 要求返回 `{"schedule_items": [{"after_seconds": 45, "target_location_id": "...", "description": "...", "priority": "high|normal|low"}, ...]}`（目标 2–4 个日程块）；服务端将 `after_seconds` 换算并钳位在 `[sim_time_ms + 15000, sim_time_ms + 600000]`（宽容兼容合法未来 `at_sim_time_ms`），过滤非法地点并合并入内存 `DecisionContext.schedule` 后立即供主行动决策可见，同时将对应的 `ScheduleUpdate(op="add", source="plan")` 附带到最终 `ActionProposal.schedule_updates` 经 `ProposeAction` 原子落库。
+- **统一 Prompt 固定「我的后续日程」板块与 JSON 输出契约（四类动作 + 个性化重要度重评 + 实时 `schedule_updates`）**：
+  - 统一 Prompt（`campus-v3-unified-2`）将 **「我的后续日程（含倒计时、具体事项与优先级）」** 作为独立于 Top-K 记忆的固定板块置顶展示，确保不被高频对话记忆挤出上下文；当 `ongoing_action` 非空时同时展示当前正在进行的 `WAIT`/`JOIN_ACTIVITY` 及剩余秒数。
+  - 单次主行动决策返回严格 JSON 对象（优先启用 `response_format={"type": "json_object"}` 并兼容剥离 Markdown 代码围栏），覆盖全部 4 类动作、可选 `memory_importance_updates` 与可选 `schedule_updates`（规划路径 ②，零额外 LLM 调用）：
     ```json
     {
       "action": "MOVE | TALK | WAIT | JOIN_ACTIVITY",
@@ -264,12 +301,18 @@ class ActionProposal(ContractModel):
       "location_note": "可选环境便签（<=120 字）",
       "memory_importance_updates": [
         {"memory_id": "mem-...", "importance": 9}
+      ],
+      "schedule_updates": [
+        {"op": "add", "after_seconds": 60, "target_location_id": "library-carrel", "description": "参加改址后的读书会", "priority": "high"},
+        {"op": "update", "schedule_id": "lin-xia-1", "after_seconds": 90, "target_location_id": "library-carrel"},
+        {"op": "cancel", "schedule_id": "dyn-..."}
       ]
     }
     ```
   - **动作校验与“核心严格 + 附属宽容”归一化规则**：
     - **核心严格**：`action` 必须为四类枚举之一；`target` 必须精确命中合法 ID 集合（`MOVE` 命中已知开放地点、`TALK` 命中同 run 其他角色、`JOIN_ACTIVITY` 命中合法活动或对应地点、`WAIT` 为 `null`）；`TALK` 的 `message` 去空白后非空。任意核心字段违规即抛 `InvalidModelOutput` 并立即回退规则；
     - **附属宽容**：服务端补全 `agent_id` 与 `source="model"`；若 `TALK` 目标即当前 `active_conversation.partner_agent_id` 且省略 `conversation_id` 则自动补全；过滤不在 `retrieved_memories` 中的幻觉 `memory_refs`；对略超冻结字符上限的 `summary` / `message`（160）/ `activity_description`（120）/ `location_note`（120）/ `emoji`（16）按上限安全截断；若模型输出 `WAIT` 但省略 `duration_ms`，自动补默认定时停留时长 `20000ms`（保证前端渲染头顶徽章并到期触发 `ActionCompleted` 唤醒）。
+    - **`schedule_updates` 宽容归一化**：可选数组，单轮主决策最多生效 **5 条**；支持 `add` / `update` / `cancel`；优先读取 `after_seconds`（钳位 `15..600` 秒换算为 `sim_time_ms + offset * 1000`），宽容兼容合法未来 `at_sim_time_ms`；`description` 截断至 `<= 80` 字，`priority` 默认 `"normal"`；`update`/`cancel` 的 `schedule_id` 须命中当前待办白名单，`target_location_id` 须命中已知开放地点；任一非法条目静默忽略，**绝不阻断合法主动作提交**。
   - **个性化重要度回写规则（`memory_importance_updates`）**：
     - 为可选数组，单次最多生效 **5 条**；允许更新的 `memory_id` 白名单覆盖本次提示词中展示的全部记忆（含带 `is_new=True` 标记的新触发记忆与 Top-K 召回记忆），提示词引导模型优先为新记忆打分、旧记忆仅在重要度明显偏离时重评；
     - 每条 `importance` 必须为 `1..10` 整数；单条不在白名单、格式非法或分值越界直接静默忽略，**不阻断合法主动作提交**；
@@ -309,8 +352,8 @@ class ActionProposal(ContractModel):
 ### 7.3 只读视图 DTO 扩展（向后兼容旧前端）
 - `RunView` 新增可选/默认字段：`map_id: str | None = None`、`simulation_mode: Literal["rule", "hybrid"] = "rule"`、`budget: {used, reserved, max} | None = None`。
 - `LocationView` 新增：`sector_id: str | None = None`、`arena_id: str | None = None`、`object_name: str | None = None`、`notes: tuple[LocationNoteView, ...] = ()`。
-- `AgentView` / `AgentDetail` 新增：`sprite_key: str = "default"`、`tier: Literal["core", "background"] = "core"`、`arena_id: str | None = None`、`emoji: str | None = None`、`activity_description: str | None = None`、`chatting_with: str | None = None`（按 `active_conversation` 未过期租约或活跃 `TALK` 计算）；放宽 `LastDecisionView.source` 为 `"rule" | "model"`、`action` 为 `"MOVE" | "TALK" | "WAIT" | "JOIN_ACTIVITY"` 并增加可选 `emoji`、`activity_description`、`message`；放宽 `DecisionStatus.source` 为 `"rule" | "model"`、`RuleStatus.mode` 为 `"rule" | "hybrid"`；`MemoryView` 新增向后兼容可选字段 `importance: NonNegativeInt = 0`（透出基线或模型重评后的记忆重要度）。
-- **前端渲染硬规则（Phaser 3，已于 Stage 2 落地冻结）**：
+- `AgentView` / `AgentDetail` 新增：`sprite_key: str = "default"`、`tier: Literal["core", "background"] = "core"`、`arena_id: str | None = None`、`emoji: str | None = None`、`activity_description: str | None = None`、`chatting_with: str | None = None`（按 `active_conversation` 未过期租约或活跃 `TALK` 计算）；`AgentView.current_goal` 优先读取 `agent_states.plan["dynamic_schedule"]` 中的下一条待办（无则回退静态 `profile["schedule"]`）；`AgentDetail` 新增向后兼容可选字段 `schedule: tuple[AgentScheduleView, ...] = ()`（每项含 `{schedule_id, at_sim_time_ms, target_location_id, target_location_name, description, priority, source}`，只读展示当前待办日程）；放宽 `LastDecisionView.source` 为 `"rule" | "model"`、`action` 为 `"MOVE" | "TALK" | "WAIT" | "JOIN_ACTIVITY"` 并增加可选 `emoji`、`activity_description`、`message`；放宽 `DecisionStatus.source` 为 `"rule" | "model"`、`RuleStatus.mode` 为 `"rule" | "hybrid"`；`MemoryView` 新增向后兼容可选字段 `importance: NonNegativeInt = 0`（透出基线或模型重评后的记忆重要度）。
+- **前端渲染与工作台硬规则（Phaser 3，已于 Stage 2 落地冻结，Stage 3.5 轻量增强）**：
   - 位置与时钟纠偏复用 `map-motion.ts` + 框架无关的 `CampusMotionEngine`（`motion-engine.ts`）驱动 `segments` 折线插值，由 Phaser 3 单帧循环同步四向行走动画与 HTML/DOM 叠加层投影（不在 60fps 循环中触发 React 重渲染）；行走方向由当前折线段 `(dx, dy)` 决定；
-  - 对话气泡只由权威 `events` 中的 `MessageDelivered` 驱动（开发态 / `?previewBubbles=1` 可启用本地只读预览样本），头顶徽章同时兼容 `emoji` 与纯 `activity_description` 悬停提示；所有动态文本严格按 React 纯文本渲染（防 XSS），支持仿真时钟自动淡出、多气泡防遮挡及低缩放紧凑名牌确定性防遮挡（不篡改外层锚点世界坐标）；
+  - 对话气泡只由权威 `events` 中的 `MessageDelivered` 驱动（开发态 / `?previewBubbles=1` 可启用本地只读预览样本），头顶徽章同时兼容 `emoji` 与纯 `activity_description` 悬停提示；工作台事件时间线补齐 `ActionInterrupted`（`conversation_partner_left` / `conversation_timeout`）中文描述，并在角色详情侧栏以纯文本只读展示 `AgentDetail.schedule` 后续日程列表；所有动态文本严格按 React 纯文本渲染（防 XSS），支持仿真时钟自动淡出、多气泡防遮挡及低缩放紧凑名牌确定性防遮挡（不篡改外层锚点世界坐标）；
   - `PAUSED` / `FINISHED` / `FAILED` / 断线时必须立刻停止动画帧外推并冻结显示时钟、气泡倒计时与权威角色坐标；行走途中 `PAUSED` 刷新页面时，坐标严格锁定服务端 `agent.position`（零跳变），同时按未完成 `MoveAction` 当前折线段还原四向朝向。

@@ -6,9 +6,10 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.application.decision_service import DecisionStatus, RuleStatus
 from app.application.workbench import (
-    AgentDetail, AgentView, DecisionSummaries, EventPage, LocationNoteView,
+    AgentDetail, AgentScheduleView, AgentView, DecisionSummaries, EventPage, LocationNoteView,
     LocationView, MemoryView, RunBudgetView, RunSummary, RunView,
 )
+from app.domain.campus_world import normalize_schedule_item
 from app.domain.commands import CommandReceipt
 from app.domain.movement import action_position
 from app.infrastructure.postgres.models import AgentState, CommandRecord, EventRecord, LocationState, Memory, Run
@@ -49,6 +50,41 @@ def _active_chatting_with(row: AgentState, sim_time_ms: int) -> str | None:
     return row.state.get("chatting_with") if isinstance(row.state, dict) else None
 
 
+def _pending_schedule_views(
+    row: AgentState,
+    profile: dict,
+    location_configs: dict[str, dict],
+) -> tuple[AgentScheduleView, ...]:
+    completed = set(row.plan.get("completed_schedule_ids", []))
+    completed.update(row.plan.get("superseded_schedule_ids", []))
+    raw_source = (
+        row.plan["dynamic_schedule"]
+        if isinstance(row.plan.get("dynamic_schedule"), list)
+        else profile.get("schedule", [])
+    )
+    items: list[dict] = []
+    for entry in raw_source:
+        if not isinstance(entry, dict):
+            continue
+        sid = entry.get("schedule_id")
+        if not isinstance(sid, str) or not sid or sid in completed:
+            continue
+        items.append(normalize_schedule_item(entry))
+    items.sort(key=lambda item: (item["at_sim_time_ms"], item["schedule_id"]))
+    return tuple(
+        AgentScheduleView(
+            schedule_id=item["schedule_id"],
+            at_sim_time_ms=item["at_sim_time_ms"],
+            target_location_id=item["target_location_id"],
+            target_location_name=location_configs.get(item["target_location_id"], {}).get("name"),
+            description=item["description"],
+            priority=item["priority"],
+            source=item["source"],
+        )
+        for item in items
+    )
+
+
 def agent_view(row: AgentState, profile: dict, location: LocationState | None,
                location_configs: dict[str, dict], sim_time_ms: int, *, rule_enabled: bool) -> AgentView:
     raw_pos = row.position or None
@@ -61,12 +97,9 @@ def agent_view(row: AgentState, profile: dict, location: LocationState | None,
     emoji = None
     activity_description = None
     if rule_enabled:
-        completed = set(row.plan.get("completed_schedule_ids", []))
-        completed.update(row.plan.get("superseded_schedule_ids", []))
-        remaining = (item for item in profile.get("schedule", []) if item["schedule_id"] not in completed)
-        first = min(remaining, key=lambda item: (item["at_sim_time_ms"], item["schedule_id"]), default=None)
-        if first is not None:
-            current_goal = first["target_location_id"]
+        pending_schedules = _pending_schedule_views(row, profile, location_configs)
+        if pending_schedules:
+            current_goal = pending_schedules[0].target_location_id
         if row.action_id is not None and row.action_type == "MOVE":
             action = {
                 "action_id": row.action_id, "type": row.action_type,
@@ -222,6 +255,7 @@ class PostgresWorkbenchQueries:
             ).join(EventRecord, EventRecord.event_id == Memory.source_event_id).order_by(
                 EventRecord.seq.desc(), Memory.memory_id,
             ).limit(100))).all()
+            schedule_views = _pending_schedule_views(state, profile, location_configs) if rule_enabled else ()
             view = AgentDetail(
                 **actor.model_dump(),
                 memories=tuple(MemoryView(
@@ -229,6 +263,7 @@ class PostgresWorkbenchQueries:
                     content=row.content, sim_time_ms=row.sim_time_ms,
                     importance=row.importance,
                 ) for row in memories),
+                schedule=schedule_views,
             )
         if rule_enabled and self.decisions is not None:
             status = await self.decisions.agent_status(run_id, agent_id)

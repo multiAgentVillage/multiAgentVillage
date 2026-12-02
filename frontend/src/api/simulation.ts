@@ -152,6 +152,16 @@ export interface CommandReceipt {
   reason: string | null;
 }
 
+export interface AgentScheduleItem {
+  schedule_id: string;
+  at_sim_time_ms: number;
+  target_location_id: string;
+  target_location_name?: string | null;
+  description: string;
+  priority: 'high' | 'normal' | 'low';
+  source: 'initial' | 'plan' | 'adjusted';
+}
+
 export interface Memory {
   memory_id: string;
   source_event_id: string;
@@ -162,6 +172,7 @@ export interface Memory {
 
 export interface AgentDetail extends AgentSummary {
   memories: Memory[];
+  schedule?: AgentScheduleItem[];
 }
 
 export async function jsonRequest<T>(path: string, init: RequestInit = {}): Promise<T> {

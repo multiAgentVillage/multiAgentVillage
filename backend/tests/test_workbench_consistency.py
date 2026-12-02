@@ -178,4 +178,5 @@ async def test_paused_move_and_goal_come_from_the_same_world_snapshot(sandbox):
     assert actor.current_goal == "activity-room"
     assert actor.last_decision.summary == "去读书会"
     assert actor.decision_status.status == "pending"
-    assert detail.model_dump(exclude={"memories"}) == actor.model_dump()
+    assert detail.model_dump(exclude={"memories", "schedule"}) == actor.model_dump()
+    assert len(detail.schedule) == 1 and detail.schedule[0].schedule_id == "chen-yu-1"

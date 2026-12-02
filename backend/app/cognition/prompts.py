@@ -1,14 +1,16 @@
-"""Unified compact JSON prompt builder and strict-core / tolerant-metadata response parser."""
+"""Unified compact JSON prompt builder, Stage 1 planner prompt, and tolerant-metadata parsers."""
 from dataclasses import dataclass
 import json
 import re
+from uuid import uuid4
 
 from app.domain.decisions import (
-    ActionProposal, ActionType, DecisionContext, MemoryImportanceUpdate,
+    ActionProposal, ActionType, DecisionContext, MemoryImportanceUpdate, ScheduleUpdate,
 )
 from app.ports.model_gateway import InvalidModelOutput, ModelRequest
 
-PROMPT_VERSION = "campus-v3-unified-1"
+PROMPT_VERSION = "campus-v3-unified-2"
+PLAN_PROMPT_VERSION = "campus-v3-plan-1"
 DEFAULT_MODEL_WAIT_DURATION_MS = 20000
 MAX_WAIT_DURATION_MS = 300000
 MIN_WAIT_DURATION_MS = 1000
@@ -18,10 +20,39 @@ MAX_LOCATION_NOTE_CHARS = 120
 MAX_EMOJI_CHARS = 16
 MAX_IMPORTANCE_UPDATES = 5
 MAX_MEMORY_REFS = 12
+MAX_SCHEDULE_UPDATES_PER_DECISION = 5
+MAX_PLAN_ITEMS = 4
+MAX_DISPLAY_SCHEDULES = 8
+MAX_SCHEDULE_DESCRIPTION_CHARS = 80
+MIN_SCHEDULE_LEAD_SECONDS = 15
+MAX_SCHEDULE_HORIZON_SECONDS = 600
+PLAN_MAX_OUTPUT_TOKENS = 350
+
+_PRIORITY_LABELS = {"high": "高", "normal": "中", "low": "低"}
+_VALID_PRIORITIES = ("high", "normal", "low")
 
 _FENCE_RE = re.compile(r"```(?:json)?\s*(.*?)\s*```", re.DOTALL | re.IGNORECASE)
 
-_SYSTEM_PROMPT = """你是校园多智能体仿真中的一名角色。请完全代入自己的人设、兴趣、目标、人际关系与记忆，根据当前所处时空与周边情况决定下一步唯一行动。
+_PLAN_SYSTEM_PROMPT = """你是校园多智能体仿真中的日程规划模块。请完全代入该角色的人设、兴趣、目标、人际关系与最新记忆，为其接下来 1~5 分钟的校园生活规划 2~4 个有节奏、不同地点的后续日程块，避免反复原地停留或陷入单一话题死循环。
+
+你必须且只能输出一个合法的 JSON 对象（禁止输出 Markdown 说明或额外文字），格式如下：
+{
+  "schedule_items": [
+    {
+      "after_seconds": 45,
+      "target_location_id": "必须来自可前往开放地点的 location_id",
+      "description": "到达后准备做的具体事项（<=80字）",
+      "priority": "high | normal | low"
+    }
+  ]
+}
+
+规划硬性规则：
+1. 规划 2~4 条，after_seconds 取值 20~360 秒并按时间递增拉开节奏（如 35s、110s、210s）。
+2. target_location_id 必须严格来自“可前往地点”中的 location_id，优先安排贴合目标、兴趣或即将开始的校园活动的不同地点。
+3. 重要目标或约好的校园活动设 priority="high"，日常自习/就餐/放松设 "normal" 或 "low"。"""
+
+_SYSTEM_PROMPT = """你是校园多智能体仿真中的一名角色。请完全代入自己的人设、兴趣、目标、人际关系、后续日程与记忆，根据当前所处时空与周边情况决定下一步唯一行动。
 
 你必须且只能输出一个合法的 JSON 对象（禁止输出 Markdown 说明或额外文字），格式如下：
 {
@@ -38,15 +69,21 @@ _SYSTEM_PROMPT = """你是校园多智能体仿真中的一名角色。请完全
   "location_note": "可选：仅在 WAIT/JOIN_ACTIVITY 时于当前地点留下公开环境便签（<=120字），无需则填 null",
   "memory_importance_updates": [
     {"memory_id": "记忆ID", "importance": 8}
+  ],
+  "schedule_updates": [
+    {"op": "add", "after_seconds": 60, "target_location_id": "地点ID", "description": "具体安排（<=80字）", "priority": "high"},
+    {"op": "update", "schedule_id": "已有日程ID", "after_seconds": 90, "target_location_id": "新地点ID"},
+    {"op": "cancel", "schedule_id": "已有日程ID"}
   ]
 }
 
 行动与硬性规则：
-1. TALK：仅可向“周边可见角色”中状态不是 moving 的角色搭话，或回复“进行中的对话”里的对方；message 必须自然贴合人设且非空。若对话已达核心目的或即将达到轮次上限，请设 end_conversation=true 礼貌道别。
-2. MOVE：target 必须是“可前往地点”中与当前位置不同的 location_id。若收到重要消息（例如活动改址、同伴邀约），应果断调整路线前往新地点。
-3. WAIT：target 必须为 null；请给出具体 activity_description、emoji 与停留时长 duration_ms（建议 15000~40000 毫秒），如需提醒路过同学可写 location_note。
+1. TALK：仅可向“周边可见角色”中状态不是 moving 的角色搭话，或回复“进行中的对话”里的对方；message 必须自然贴合人设且非空。若对话已达核心目的或即将达到轮次上限，请设 end_conversation=true 礼貌道别。刚结束对话后请推进后续日程或转换场景，避免原地重复搭话。
+2. MOVE：target 必须是“可前往地点”中与当前位置不同的 location_id（若已在移动途中，输出原目标即继续当前路线，输出新目标即中途改道）。若收到重要消息（例如活动改址、同伴邀约），应果断调整路线前往新地点。
+3. WAIT：target 必须为 null；请给出具体 activity_description、emoji 与停留时长 duration_ms（建议 15000~40000 毫秒），如需提醒路过同学可写 location_note。若当前正在停留中被日程到点唤醒，可输出 WAIT 续留或改用 MOVE/TALK 切换。
 4. JOIN_ACTIVITY：仅当你已处于活动所在地点或区域时，才可选择该活动的 activity_id。
-5. memory_importance_updates（可选，最多 5 条）：请结合自己的人设与目标，优先给标记为 [新记忆] 的记忆重评 1~10 整数重要度（1=琐碎日常，5=普通校园消息，8~10=直接影响个人目标或重要关系的关键线索）；旧记忆无明显变化无需重复输出。"""
+5. memory_importance_updates（可选，最多 5 条）：请结合自己的人设与目标，优先给标记为 [新记忆] 的记忆重评 1~10 整数重要度（1=琐碎日常，5=普通校园消息，8~10=直接影响个人目标或重要关系的关键线索）；旧记忆无明显变化无需重复输出。
+6. schedule_updates（可选，最多 5 条）：当聊天、通知或便签带来新安排/改址/邀约时，可顺手通过 add（填 after_seconds、target_location_id、description、priority）、update（填已有 schedule_id 及变更字段）或 cancel（填已有 schedule_id）实时维护你的后续日程；无需调整时省略或填 []。"""
 
 
 @dataclass(frozen=True)
@@ -58,6 +95,103 @@ class ParsedLLMDecision:
 def _format_sim_time(ms: int) -> str:
     sec = max(0, ms) // 1000
     return f"{sec // 60:02d}:{sec % 60:02d} ({ms}ms)"
+
+
+def _format_schedule_lines(context: DecisionContext) -> list[str]:
+    pending = context.pending_schedules()[:MAX_DISPLAY_SCHEDULES]
+    if not pending:
+        return ["【我的后续日程（固定板块）】暂无待办日程"]
+    loc_map = {loc.location_id: loc.name for loc in context.known_locations}
+    out = ["【我的后续日程（固定板块，不受记忆挤压，可根据新情报自主遵循、改期或取消）】"]
+    for item in pending:
+        target_label = loc_map.get(item.target_location_id, item.target_location_id)
+        if item.at_sim_time_ms <= context.sim_time_ms:
+            time_hint = "已到点"
+        else:
+            remain_sec = max(1, (item.at_sim_time_ms - context.sim_time_ms) // 1000)
+            time_hint = f"约{remain_sec}秒后 ({_format_sim_time(item.at_sim_time_ms)})"
+        prio_label = _PRIORITY_LABELS.get(item.priority, "中")
+        desc = f" | 事项：{item.description}" if item.description else ""
+        out.append(
+            f"  - [{item.schedule_id}] {time_hint} | 前往 {target_label} ({item.target_location_id}) "
+            f"| 优先级:{prio_label}{desc}"
+        )
+    return out
+
+
+def build_plan_prompts(context: DecisionContext) -> tuple[str, str]:
+    """Build compact (system_prompt, user_prompt) for Stage 1 dedicated batch schedule planning."""
+    total_char_budget = max(1200, int(context.max_input_tokens_per_call * 1.7))
+    user_budget = max(600, total_char_budget - len(_PLAN_SYSTEM_PROMPT))
+
+    lines: list[str] = []
+    name = context.agent_name or context.agent_id
+    lines.append(f"【角色】{name} (agent_id={context.agent_id})")
+    if context.biography:
+        lines.append(f"简介：{context.biography}")
+    if context.interests:
+        lines.append(f"兴趣：{'、'.join(context.interests)}")
+    if context.goals:
+        lines.append(f"目标：{'；'.join(context.goals)}")
+    if context.relationships:
+        rel_text = "；".join(f"{k}: {v}" for k, v in context.relationships.items())
+        lines.append(f"人际关系：{rel_text}")
+
+    place_desc = context.location_name or context.location_id or "校园内"
+    if context.arena_name or context.arena_id:
+        place_desc += f"（区域: {context.arena_name or context.arena_id}）"
+    lines.append(f"\n【当前时空】仿真时间 {_format_sim_time(context.sim_time_ms)} | 当前位置：{place_desc}")
+    if context.trigger_summary:
+        lines.append(f"当前触发：{context.trigger_summary}")
+
+    pending = context.pending_schedules()
+    if pending:
+        lines.append("\n【已有待处理日程】")
+        loc_map = {loc.location_id: loc.name for loc in context.known_locations}
+        for item in pending[:4]:
+            target_label = loc_map.get(item.target_location_id, item.target_location_id)
+            desc = f"（{item.description}）" if item.description else ""
+            lines.append(f"  - [{item.schedule_id}] {_format_sim_time(item.at_sim_time_ms)} 前往 {target_label}{desc}")
+
+    if context.known_activities:
+        lines.append("\n【校园活动】")
+        for act in context.known_activities:
+            if act.starts_at_ms > context.sim_time_ms:
+                rel = f"约{(act.starts_at_ms - context.sim_time_ms) // 1000}秒后开始"
+            elif act.ends_at_ms > context.sim_time_ms:
+                rel = f"进行中，约{(act.ends_at_ms - context.sim_time_ms) // 1000}秒后结束"
+            else:
+                rel = "已接近尾声"
+            lines.append(
+                f"  - {act.name} (location_id={act.location_id}, {act.location_name}) | {rel} | "
+                f"{_format_sim_time(act.starts_at_ms)}~{_format_sim_time(act.ends_at_ms)}"
+            )
+
+    open_locations = [loc for loc in context.known_locations if loc.is_open]
+    if open_locations:
+        loc_entries = [f"{loc.location_id}({loc.name})" for loc in open_locations]
+        lines.append(f"\n【可前往地点】{', '.join(loc_entries)}")
+
+    if context.retrieved_memories:
+        lines.append("\n【近期关键记忆】")
+        for mem in context.retrieved_memories[:6]:
+            lines.append(f"  - [重要度:{mem.importance}/10] {mem.content}")
+
+    user_prompt = "\n".join(lines)
+    if len(user_prompt) > user_budget:
+        user_prompt = user_prompt[: user_budget - 3] + "..."
+    return _PLAN_SYSTEM_PROMPT, user_prompt
+
+
+def build_plan_request(context: DecisionContext) -> ModelRequest:
+    system_prompt, user_prompt = build_plan_prompts(context)
+    return ModelRequest(
+        system_prompt=system_prompt,
+        prompt=user_prompt,
+        max_output_tokens=min(context.max_output_tokens_per_call, PLAN_MAX_OUTPUT_TOKENS),
+        json_mode=True,
+        temperature=0.7,
+    )
 
 
 def build_decision_prompts(context: DecisionContext) -> tuple[str, str]:
@@ -86,17 +220,23 @@ def build_decision_prompts(context: DecisionContext) -> tuple[str, str]:
     if context.current_action is not None:
         lines.append(
             f"当前状态：正在从 {context.current_action.from_location_id} 移动前往 "
-            f"{context.current_action.to_location_id}（如需中途改道可直接 MOVE 新目标）"
+            f"{context.current_action.to_location_id}"
+            "（若决定继续原路线请输出 MOVE 原目标地点；若中途改道请输出 MOVE 新地点）"
+        )
+    elif context.ongoing_action is not None:
+        rem_sec = max(0, (context.ongoing_action.ends_at_ms - context.sim_time_ms) // 1000)
+        act_label = "校园活动" if context.ongoing_action.type == "JOIN_ACTIVITY" else "停留活动"
+        desc = context.ongoing_action.description or act_label
+        lines.append(
+            f"当前状态：正在进行{act_label}「{desc}」（约剩{rem_sec}秒结束；"
+            "可输出 WAIT/JOIN_ACTIVITY 继续当前活动，也可直接 MOVE 或 TALK 切换行动）"
         )
     if context.trigger_summary:
         lines.append(f"本轮触发：{context.trigger_summary}")
 
-    next_sched = context.next_schedule()
-    if next_sched is not None:
-        loc_map = {loc.location_id: loc.name for loc in context.known_locations}
-        target_label = loc_map.get(next_sched.target_location_id, next_sched.target_location_id)
-        due_hint = "已到点" if next_sched.at_sim_time_ms <= context.sim_time_ms else f"计划于 {_format_sim_time(next_sched.at_sim_time_ms)}"
-        lines.append(f"待办日程提示：{due_hint} 前往 {target_label} ({next_sched.target_location_id})（可根据最新对话/线索自主决定遵循或改道）")
+    # Fixed schedule board placed before memories so high-frequency chat never crowds it out.
+    lines.append("")
+    lines.extend(_format_schedule_lines(context))
 
     if context.active_conversation is not None:
         conv = context.active_conversation
@@ -205,6 +345,134 @@ def _clean_text(value: object, max_chars: int) -> str | None:
     if len(stripped) > max_chars:
         return stripped[:max_chars]
     return stripped
+
+
+def _parse_future_time_ms(entry: dict, sim_time_ms: int) -> int | None:
+    """Prefer relative after_seconds clamped to [15s, 600s]; tolerantly accept valid future at_sim_time_ms."""
+    min_ms = sim_time_ms + MIN_SCHEDULE_LEAD_SECONDS * 1000
+    max_ms = sim_time_ms + MAX_SCHEDULE_HORIZON_SECONDS * 1000
+    raw_after = entry.get("after_seconds")
+    if isinstance(raw_after, (int, float)) and not isinstance(raw_after, bool):
+        clamped_sec = max(MIN_SCHEDULE_LEAD_SECONDS, min(MAX_SCHEDULE_HORIZON_SECONDS, int(round(raw_after))))
+        return sim_time_ms + clamped_sec * 1000
+    raw_at = entry.get("at_sim_time_ms")
+    if isinstance(raw_at, int) and not isinstance(raw_at, bool) and raw_at > sim_time_ms:
+        return max(min_ms, min(max_ms, raw_at))
+    return None
+
+
+def _parse_priority(raw: object) -> str | None:
+    if isinstance(raw, str):
+        val = raw.strip().lower()
+        if val in _VALID_PRIORITIES:
+            return val
+    return None
+
+
+def parse_llm_plan(raw_text: str, context: DecisionContext) -> tuple[ScheduleUpdate, ...]:
+    """Tolerant parser for Stage 1 batch schedule planning output."""
+    data = _extract_json_object(raw_text)
+    raw_items = data.get("schedule_items")
+    if not isinstance(raw_items, list):
+        return ()
+    open_location_ids = {loc.location_id for loc in context.known_locations if loc.is_open}
+    updates: list[ScheduleUpdate] = []
+    for entry in raw_items:
+        if len(updates) >= MAX_PLAN_ITEMS:
+            break
+        if not isinstance(entry, dict):
+            continue
+        target = entry.get("target_location_id")
+        if not isinstance(target, str) or target.strip() not in open_location_ids:
+            continue
+        at_ms = _parse_future_time_ms(entry, context.sim_time_ms)
+        if at_ms is None:
+            continue
+        description = _clean_text(entry.get("description"), MAX_SCHEDULE_DESCRIPTION_CHARS) or ""
+        priority = _parse_priority(entry.get("priority")) or "normal"
+        updates.append(ScheduleUpdate(
+            op="add",
+            schedule_id=f"dyn-{uuid4().hex[:10]}",
+            at_sim_time_ms=at_ms,
+            target_location_id=target.strip(),
+            description=description,
+            priority=priority,
+            source="plan",
+        ))
+    return tuple(updates)
+
+
+def _parse_schedule_updates(raw: object, context: DecisionContext) -> tuple[ScheduleUpdate, ...]:
+    """Tolerant metadata parser for real-time schedule_updates inside unified decision JSON."""
+    if not isinstance(raw, list):
+        return ()
+    open_location_ids = {loc.location_id for loc in context.known_locations if loc.is_open}
+    allowed_ids = {item.schedule_id for item in context.pending_schedules()}
+    updates: list[ScheduleUpdate] = []
+    for entry in raw:
+        if len(updates) >= MAX_SCHEDULE_UPDATES_PER_DECISION:
+            break
+        if not isinstance(entry, dict):
+            continue
+        raw_op = entry.get("op")
+        if not isinstance(raw_op, str):
+            continue
+        op = raw_op.strip().lower()
+        if op == "add":
+            target = entry.get("target_location_id")
+            if not isinstance(target, str) or target.strip() not in open_location_ids:
+                continue
+            at_ms = _parse_future_time_ms(entry, context.sim_time_ms)
+            if at_ms is None:
+                continue
+            new_id = f"dyn-{uuid4().hex[:10]}"
+            allowed_ids.add(new_id)
+            updates.append(ScheduleUpdate(
+                op="add",
+                schedule_id=new_id,
+                at_sim_time_ms=at_ms,
+                target_location_id=target.strip(),
+                description=_clean_text(entry.get("description"), MAX_SCHEDULE_DESCRIPTION_CHARS) or "",
+                priority=_parse_priority(entry.get("priority")) or "normal",
+                source="adjusted",
+            ))
+        elif op == "update":
+            sid = entry.get("schedule_id")
+            if not isinstance(sid, str) or sid.strip() not in allowed_ids:
+                continue
+            sid = sid.strip()
+            target_val: str | None = None
+            if "target_location_id" in entry and entry["target_location_id"] is not None:
+                raw_target = entry["target_location_id"]
+                if not isinstance(raw_target, str) or raw_target.strip() not in open_location_ids:
+                    continue
+                target_val = raw_target.strip()
+            at_ms = _parse_future_time_ms(entry, context.sim_time_ms)
+            desc = _clean_text(entry.get("description"), MAX_SCHEDULE_DESCRIPTION_CHARS) if "description" in entry else None
+            prio = _parse_priority(entry.get("priority")) if "priority" in entry else None
+            if target_val is None and at_ms is None and desc is None and prio is None:
+                continue
+            updates.append(ScheduleUpdate(
+                op="update",
+                schedule_id=sid,
+                at_sim_time_ms=at_ms,
+                target_location_id=target_val,
+                description=desc,
+                priority=prio,
+                source="adjusted",
+            ))
+        elif op == "cancel":
+            sid = entry.get("schedule_id")
+            if not isinstance(sid, str) or sid.strip() not in allowed_ids:
+                continue
+            sid = sid.strip()
+            allowed_ids.discard(sid)
+            updates.append(ScheduleUpdate(
+                op="cancel",
+                schedule_id=sid,
+                source="adjusted",
+            ))
+    return tuple(updates)
 
 
 def _parse_importance_updates(
@@ -356,6 +624,8 @@ def parse_llm_decision(raw_text: str, context: DecisionContext) -> ParsedLLMDeci
         else:
             summary = activity_description or "在当前位置停留片刻"
 
+    schedule_updates = _parse_schedule_updates(data.get("schedule_updates"), context)
+
     proposal = ActionProposal(
         agent_id=context.agent_id,
         action=action,
@@ -370,6 +640,7 @@ def parse_llm_decision(raw_text: str, context: DecisionContext) -> ParsedLLMDeci
         emoji=emoji,
         duration_ms=duration_ms,
         location_note=location_note,
+        schedule_updates=schedule_updates,
     )
     importance_updates = _parse_importance_updates(
         data.get("memory_importance_updates"),

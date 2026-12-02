@@ -17,6 +17,8 @@ const connectionNames: Record<ConnectionState, string> = {
 };
 
 const decisionNames = { idle: '空闲', pending: '等待评估', running: '评估中', failed: '评估失败' };
+const priorityNames: Record<'high' | 'normal' | 'low', string> = { high: '高', normal: '中', low: '低' };
+const priorityColors: Record<'high' | 'normal' | 'low', string | undefined> = { high: 'volcano', normal: 'blue', low: undefined };
 
 function locationLabel(run: RunState, locationId: string | null | undefined) {
   return run.locations.find((location) => location.location_id === locationId)?.name ?? '—';
@@ -89,6 +91,8 @@ function eventDescription(event: DomainEvent, run: RunState) {
   if (event.type === 'ActionInterrupted') {
     if (payload.reason === 'schedule_changed') return `${agent ?? '角色'}的新日程已到，结束原路线。`;
     if (payload.reason === 'conversation_started') return `${agent ?? '角色'}被搭话，暂停当前停留活动。`;
+    if (payload.reason === 'conversation_partner_left') return `${agent ?? '角色'}因对方离开，结束了刚才的对话。`;
+    if (payload.reason === 'conversation_timeout') return `${agent ?? '角色'}等待回复超时，对话已自动结束。`;
     return `${agent ?? '角色'}停在当前位置。`;
   }
   if (event.type === 'ActionRejected') return `${agent ?? '角色'}的行动提案被拒绝 · ${payload.reason}`;
@@ -249,6 +253,22 @@ export function Workbench({ runId }: { runId: string }) {
               {run.activities.map((item) => <div className="activity-row" key={item.activity_id}>
                 <strong>{item.name}</strong><span>{locationLabel(run, item.location_id)} · {simTime(item.starts_at_ms)}–{simTime(item.ends_at_ms)}</span>
               </div>)}
+            </Card>}
+            {selected && <Card title={`${selected.name}的后续日程`} extra={<Tag>{memories.data?.schedule?.length ?? 0}条</Tag>}>
+              {memories.isPending ? <Spin description="正在读取日程…" />
+                : !memories.data?.schedule?.length ? <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="暂无待办后续日程。" />
+                  : <ul className="memory-list" data-testid="agent-schedule-list">
+                    {memories.data.schedule.map((item) => <li key={item.schedule_id}>
+                      <p>
+                        <strong>{simTime(item.at_sim_time_ms)}</strong>
+                        {' · '}
+                        {item.target_location_name ?? locationLabel(run, item.target_location_id)}
+                        {' '}
+                        <Tag color={priorityColors[item.priority]}>优先级：{priorityNames[item.priority]}</Tag>
+                      </p>
+                      {item.description && <span>{item.description}</span>}
+                    </li>)}
+                  </ul>}
             </Card>}
             <Card title={selected ? `${selected.name}的观察记忆` : '观察记忆'} extra={<Tag>{memories.data?.memories.length ?? 0}条</Tag>}>
               <Typography.Paragraph type="secondary" className="section-intro">选择角色，查看其从通知中获得的信息。</Typography.Paragraph>

@@ -13,8 +13,9 @@ from sqlalchemy.orm import aliased
 from app.application.rule_jobs import JobClaim
 from app.cognition.observers import RuleDecisionObserver
 from app.cognition.perception import MEMORY_EVENTS
+from app.domain.campus_world import apply_schedule_updates_to_items
 from app.domain.commands import CommandEnvelope, CommandKind, PROPOSAL_VALIDITY_MS
-from app.domain.decisions import ActionProposal, ActionType, DecisionContext
+from app.domain.decisions import ActionProposal, ActionType, DecisionContext, RuleScheduleItem
 from app.domain.events import DomainEvent, EventType
 from app.infrastructure.postgres.budget import PostgresBudgetCoordinator
 from app.infrastructure.postgres.models import (
@@ -24,10 +25,12 @@ from app.infrastructure.postgres.observations import ensure_event_memories
 from app.infrastructure.postgres.repositories import PostgresTransactionalCommandWriter, event_from_record
 
 logger = logging.getLogger(__name__)
+CONVERSATION_INTERRUPT_REASONS = ("conversation_partner_left", "conversation_timeout")
 DECISION_EVENTS = (
     EventType.RUN_STARTED, EventType.RUN_RESUMED, EventType.AGENT_ARRIVED,
-    EventType.ACTION_COMPLETED, EventType.ACTION_REJECTED, EventType.RUN_STOPPED,
-    EventType.NOTICE_PUBLISHED, EventType.MESSAGE_DELIVERED, EventType.AGENT_OBSERVED,
+    EventType.ACTION_COMPLETED, EventType.ACTION_INTERRUPTED, EventType.ACTION_REJECTED,
+    EventType.RUN_STOPPED, EventType.NOTICE_PUBLISHED, EventType.MESSAGE_DELIVERED,
+    EventType.AGENT_OBSERVED,
 )
 RULE_EVENTS = DECISION_EVENTS
 ACTIVE = ("pending", "running")
@@ -155,11 +158,42 @@ class PostgresRuleJobStore:
         base = select(AgentState).where(AgentState.run_id == run.run_id)
         if event.type in (EventType.RUN_STARTED, EventType.RUN_RESUMED):
             return list((await session.scalars(base.order_by(AgentState.agent_id))).all())
-        if event.type in (EventType.AGENT_ARRIVED, EventType.ACTION_COMPLETED, EventType.ACTION_REJECTED):
+        if event.type in (EventType.AGENT_ARRIVED, EventType.ACTION_REJECTED):
             aid = event.payload.get("agent_id")
             if not isinstance(aid, str) or not aid:
                 return []
             return list((await session.scalars(base.where(AgentState.agent_id == aid))).all())
+        if event.type is EventType.ACTION_COMPLETED:
+            target_ids: list[str] = []
+            aid = event.payload.get("agent_id")
+            if isinstance(aid, str) and aid:
+                target_ids.append(aid)
+            if event.payload.get("type") == "TALK" and event.payload.get("conversation_ended") is True:
+                pid = event.payload.get("partner_agent_id")
+                if isinstance(pid, str) and pid and pid not in target_ids:
+                    target_ids.append(pid)
+            if not target_ids:
+                return []
+            return list((await session.scalars(
+                base.where(AgentState.agent_id.in_(target_ids)).order_by(AgentState.agent_id)
+            )).all())
+        if event.type is EventType.ACTION_INTERRUPTED:
+            reason = event.payload.get("reason")
+            if reason not in CONVERSATION_INTERRUPT_REASONS:
+                return []
+            target_ids = []
+            aid = event.payload.get("agent_id")
+            if isinstance(aid, str) and aid:
+                target_ids.append(aid)
+            if reason == "conversation_timeout":
+                pid = event.payload.get("partner_agent_id")
+                if isinstance(pid, str) and pid and pid not in target_ids:
+                    target_ids.append(pid)
+            if not target_ids:
+                return []
+            return list((await session.scalars(
+                base.where(AgentState.agent_id.in_(target_ids)).order_by(AgentState.agent_id)
+            )).all())
         if event.type is EventType.NOTICE_PUBLISHED:
             if not _is_hybrid_v3(run):
                 return []
@@ -199,7 +233,12 @@ class PostgresRuleJobStore:
                             if item["agent_id"] == actor.agent_id), {})
             handled = {*actor.plan.get("completed_schedule_ids", []),
                        *actor.plan.get("superseded_schedule_ids", []), actor.action_payload.get("schedule_id")}
-            if not any(item["schedule_id"] not in handled for item in profile.get("schedule", [])):
+            schedule_source = (
+                actor.plan["dynamic_schedule"]
+                if isinstance(actor.plan.get("dynamic_schedule"), list)
+                else profile.get("schedule", [])
+            )
+            if not any(item["schedule_id"] not in handled for item in schedule_source):
                 return False
 
         # Ignore stale AgentObserved stimuli if the actor is already busy or conversing.
@@ -207,16 +246,31 @@ class PostgresRuleJobStore:
             if actor.action_id is not None or _in_active_conversation(actor, run.sim_time_ms):
                 return False
 
-        # Do not immediately re-wake the speaker who just finished speaking a non-final TALK turn;
-        # the listener receives MessageDelivered to reply first.
+        # Handle TALK ActionCompleted:
+        # - Non-final turn: suppress speaker while waiting for listener's MessageDelivered reply.
+        # - Final ended turn: wake both speaker & partner, skipping a partner already busy/conversing.
         if event.type is EventType.ACTION_COMPLETED and event.payload.get("type") == "TALK":
-            active_conv = actor.state.get("active_conversation") if isinstance(actor.state, dict) else None
-            if (
-                isinstance(active_conv, dict)
-                and not active_conv.get("ended", False)
-                and active_conv.get("last_speaker_id") == actor.agent_id
-                and run.sim_time_ms < int(active_conv.get("locked_until_ms", 0))
-            ):
+            if event.payload.get("conversation_ended") is True:
+                if actor.agent_id != event.payload.get("agent_id") and (
+                    actor.action_id is not None or _in_active_conversation(actor, run.sim_time_ms)
+                ):
+                    return False
+            else:
+                active_conv = actor.state.get("active_conversation") if isinstance(actor.state, dict) else None
+                if (
+                    isinstance(active_conv, dict)
+                    and not active_conv.get("ended", False)
+                    and active_conv.get("last_speaker_id") == actor.agent_id
+                    and run.sim_time_ms < int(active_conv.get("locked_until_ms", 0))
+                ):
+                    return False
+
+        if event.type is EventType.ACTION_INTERRUPTED:
+            if event.payload.get("reason") not in CONVERSATION_INTERRUPT_REASONS:
+                return False
+            if event.payload.get("run_epoch") != run.run_epoch:
+                return False
+            if actor.action_id is not None or _in_active_conversation(actor, run.sim_time_ms):
                 return False
 
         rejection_count = 0
@@ -300,7 +354,7 @@ class PostgresRuleJobStore:
 
     async def wake_due(self) -> int:
         due = cast(AgentState.plan["next_evaluation_at_sim_time_ms"].astext, BigInteger)
-        wakeable_action = or_(AgentState.action_type.is_(None), AgentState.action_type == "MOVE")
+        wakeable_action = or_(AgentState.action_type.is_(None), AgentState.action_type != "TALK")
         async with self.sessions() as session:
             run_ids = (await session.scalars(select(Run.run_id).join(
                 AgentState, AgentState.run_id == Run.run_id,
@@ -395,7 +449,7 @@ class PostgresRuleJobStore:
                             actor.action_id is not None or in_conv
                         )
                         stale_sched = source_type == "ScheduleDue" and (
-                            actor.action_type in ("WAIT", "JOIN_ACTIVITY", "TALK") or in_conv
+                            actor.action_type == "TALK" or in_conv
                         )
                         if stale_obs or stale_sched:
                             reason = "stale_observation" if stale_obs else "stale_schedule_wake"
@@ -476,13 +530,31 @@ class PostgresRuleJobStore:
             source = await session.get(EventRecord, job.source_event_id)
             if source is None:
                 raise ValueError("rule task lacks a committed source event")
-            item = context.next_schedule()
+            effective_context = context
+            if (
+                proposal.schedule_updates
+                and context.simulation_mode == "hybrid"
+                and context.agent_tier != "background"
+            ):
+                open_ids = {loc.location_id for loc in context.known_locations if loc.is_open}
+                base_items = [sched.model_dump(mode="json") for sched in context.pending_schedules()]
+                merged_dicts = apply_schedule_updates_to_items(
+                    base_items,
+                    proposal.schedule_updates,
+                    sim_time_ms=context.sim_time_ms,
+                    open_location_ids=open_ids,
+                )
+                effective_context = context.model_copy(
+                    update={"schedule": tuple(RuleScheduleItem.model_validate(entry) for entry in merged_dicts)}
+                )
+
+            item = effective_context.next_schedule()
             if proposal.source == "rule":
                 schedule_id = item.schedule_id if item is not None else None
             elif (
                 proposal.action == ActionType.MOVE
                 and item is not None
-                and item.at_sim_time_ms <= context.sim_time_ms
+                and item.at_sim_time_ms <= effective_context.sim_time_ms
                 and proposal.target == item.target_location_id
             ):
                 schedule_id = item.schedule_id
@@ -505,26 +577,37 @@ class PostgresRuleJobStore:
             )
             if proposal.source == "model":
                 handled_ids = {
-                    *context.completed_schedule_ids,
-                    *context.superseded_schedule_ids,
-                    context.active_schedule_id,
+                    *effective_context.completed_schedule_ids,
+                    *effective_context.superseded_schedule_ids,
+                    effective_context.active_schedule_id,
                     schedule_id,
                 }
-                future_item = min(
-                    (
-                        sched for sched in context.schedule
-                        if sched.schedule_id not in handled_ids and sched.at_sim_time_ms > context.sim_time_ms
-                    ),
-                    key=lambda sched: (sched.at_sim_time_ms, sched.schedule_id),
-                    default=None,
-                )
-                due = future_item.at_sim_time_ms if future_item is not None else None
+                if proposal.action == ActionType.TALK:
+                    next_item = min(
+                        (
+                            sched for sched in effective_context.schedule
+                            if sched.schedule_id not in handled_ids
+                        ),
+                        key=lambda sched: (sched.at_sim_time_ms, sched.schedule_id),
+                        default=None,
+                    )
+                else:
+                    next_item = min(
+                        (
+                            sched for sched in effective_context.schedule
+                            if sched.schedule_id not in handled_ids
+                            and sched.at_sim_time_ms > effective_context.sim_time_ms
+                        ),
+                        key=lambda sched: (sched.at_sim_time_ms, sched.schedule_id),
+                        default=None,
+                    )
+                due = next_item.at_sim_time_ms if next_item is not None else None
             else:
                 if item is not None and schedule_id is not None and (proposal.action == ActionType.MOVE or (
-                    context.current_action is None and item.at_sim_time_ms <= context.sim_time_ms
-                    and item.target_location_id == context.location_id
+                    effective_context.current_action is None and item.at_sim_time_ms <= effective_context.sim_time_ms
+                    and item.target_location_id == effective_context.location_id
                 )):
-                    item = context.next_schedule(excluding=item.schedule_id)
+                    item = effective_context.next_schedule(excluding=item.schedule_id)
                 due = item.at_sim_time_ms if item is not None else None
             job.result = _result(proposal_data, receipt.command_id, due)
             job.status = "completed"

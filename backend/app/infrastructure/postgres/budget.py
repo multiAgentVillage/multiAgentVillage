@@ -27,13 +27,15 @@ class PostgresBudgetCoordinator:
         provider: str | None,
         model_name: str | None,
         prompt_version: str | None,
+        min_remaining: int = 1,
     ) -> str | None:
         call_id = f"call-{uuid4().hex}"
+        required = max(1, int(min_remaining))
         async with self.sessions.begin() as session:
             run = await session.scalar(select(Run).where(Run.run_id == run_id).with_for_update())
             if run is None or run.status != "RUNNING":
                 return None
-            if run.model_requests_used + run.model_requests_reserved >= run.max_model_requests:
+            if run.model_requests_used + run.model_requests_reserved + required > run.max_model_requests:
                 return None
             run.model_requests_reserved += 1
             session.add(ModelCall(

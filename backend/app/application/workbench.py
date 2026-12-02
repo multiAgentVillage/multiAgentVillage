@@ -91,6 +91,16 @@ class RunView(RunSummary):
     budget: RunBudgetView | None = None
 
 
+class AgentScheduleView(ContractModel):
+    schedule_id: Identifier
+    at_sim_time_ms: NonNegativeInt
+    target_location_id: Identifier
+    target_location_name: str | None = None
+    description: str = ""
+    priority: Literal["high", "normal", "low"] = "normal"
+    source: Literal["initial", "plan", "adjusted"] = "initial"
+
+
 class MemoryView(ContractModel):
     memory_id: Identifier
     source_event_id: Identifier
@@ -101,6 +111,7 @@ class MemoryView(ContractModel):
 
 class AgentDetail(AgentView):
     memories: tuple[MemoryView, ...]
+    schedule: tuple[AgentScheduleView, ...] = ()
 
 
 class EventPage(ContractModel):

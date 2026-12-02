@@ -1,11 +1,14 @@
-"""LLMDecisionStrategy: provider-neutral structured decision and importance rating."""
+"""LLMDecisionStrategy: provider-neutral structured decision, batch planning, and importance rating."""
 from collections.abc import Callable
 from dataclasses import dataclass
 
 from app.cognition.prompts import (
-    ParsedLLMDecision, PROMPT_VERSION, build_decision_request, parse_llm_decision,
+    PLAN_PROMPT_VERSION, PROMPT_VERSION, ParsedLLMDecision,
+    build_decision_request, build_plan_request, parse_llm_decision, parse_llm_plan,
 )
-from app.domain.decisions import ActionProposal, DecisionContext, MemoryImportanceUpdate
+from app.domain.decisions import (
+    ActionProposal, DecisionContext, MemoryImportanceUpdate, ScheduleUpdate,
+)
 from app.ports.model_gateway import ModelGateway, ModelRequest, ModelResponse
 
 
@@ -25,12 +28,23 @@ class LLMDecisionStrategy:
         parse_decision: Callable[[str, DecisionContext], ParsedLLMDecision] = parse_llm_decision,
         *,
         prompt_version: str = PROMPT_VERSION,
+        plan_request_builder: Callable[[DecisionContext], ModelRequest] = build_plan_request,
+        plan_parser: Callable[[str, DecisionContext], tuple[ScheduleUpdate, ...]] = parse_llm_plan,
+        plan_prompt_version: str = PLAN_PROMPT_VERSION,
     ) -> None:
         self.gateway = gateway
         self.build_request = build_request
         self.parse_proposal = parse_proposal
         self.parse_decision = parse_decision
         self.prompt_version = prompt_version
+        self.build_plan_request = plan_request_builder
+        self.parse_plan = plan_parser
+        self.plan_prompt_version = plan_prompt_version
+
+    def parse_plan_response(
+        self, response: ModelResponse, context: DecisionContext
+    ) -> tuple[ScheduleUpdate, ...]:
+        return self.parse_plan(response.text, context)
 
     def parse_response(self, response: ModelResponse, context: DecisionContext) -> DecisionOutcome:
         if self.parse_proposal is not None:

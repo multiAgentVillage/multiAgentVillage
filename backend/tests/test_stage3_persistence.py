@@ -365,10 +365,11 @@ async def test_stage3_concurrent_budget_atomicity_and_orphan_lease_reclaim(stage
         assert orphan_call.error_code == "lease_reclaimed"
 
 
-async def test_stage3_blocker1_wake_due_skips_stationary_actions_and_model_settles_past_due(stage3_sandbox):
+async def test_stage3_blocker1_wake_due_wakes_stationary_wait_skips_talk_and_settles_past_due(stage3_sandbox):
     sb = stage3_sandbox
     run_id, _, by_name = await sb.create_hybrid_run(max_model_requests=20)
     lin_id = by_name["林夏"]
+    chen_id = by_name["陈宇"]
 
     assert (await _submit(sb, run_id, "ValidateConfig")).status == ProcessStatus.APPLIED
     assert (await _submit(sb, run_id, "StartRun")).status == ProcessStatus.APPLIED
@@ -393,23 +394,26 @@ async def test_stage3_blocker1_wake_due_skips_stationary_actions_and_model_settl
     assert res_wait1.status == ProcessStatus.APPLIED
 
     jobs = PostgresRuleJobStore(sb.sessions, lease_seconds=60, budget=sb.budget)
-    # Advance past 15000ms while Lin Xia is still in timed WAIT -> wake_due MUST NOT wake her!
+    # Stage 3.5: advancing past 15000ms while Lin Xia is in timed WAIT MUST wake her via ScheduleDue!
     await sb.processor.advance_time(run_id, 20000)
-    assert await jobs.wake_due() == 0
+    assert await jobs.wake_due() == 1
+    claim = await jobs.claim()
+    assert claim is not None and claim.agent_id == lin_id and claim.source_event_type == "ScheduleDue"
 
-    # Complete her 30s WAIT at t=30000ms
-    await sb.processor.advance_time(run_id, 10000)
-    for due in await sb.source.due_actions(run_id):
-        await sb.source.enqueue_completion(due)
-    await _drain_commands(sb, run_id)
+    # Context exposes her ongoing WAIT and clear Chinese ScheduleDue trigger summary
+    reader = PostgresRuleContextReader(sb.sessions, llm_enabled=True)
+    ctx = await reader.load(
+        run_id, lin_id,
+        trigger_event_id=claim.source_event_id,
+        trigger_event_type=claim.source_event_type,
+    )
+    assert ctx.ongoing_action is not None and ctx.ongoing_action.type == "WAIT"
+    assert ctx.trigger_summary and "计划日程已到点" in ctx.trigger_summary
 
-    # Now idle at t=30000ms (> 15000ms): model chooses another timed WAIT instead of activity-table
-    async with sb.sessions() as session:
-        lin_state = await session.get(AgentState, (run_id, lin_id))
-        plan_ver = lin_state.plan_version
+    # Model chooses to continue/replace WAIT mid-action without actor_busy -> settles past-due 15000ms schedule!
     res_wait2 = await _submit(sb, run_id, "ProposeAction", {
         "run_epoch": 0,
-        "agent_plan_version": plan_ver,
+        "agent_plan_version": ctx.agent_plan_version,
         "resource_revisions": [],
         "proposal": {
             "agent_id": lin_id,
@@ -425,11 +429,34 @@ async def test_stage3_blocker1_wake_due_skips_stationary_actions_and_model_settl
     })
     assert res_wait2.status == ProcessStatus.APPLIED
 
-    # Past-due 15000ms schedule must be settled in superseded_schedule_ids and next_evaluation cleared!
+    # Past-due 15000ms schedule must be settled in superseded_schedule_ids and next_evaluation cleared -> no second wake!
     async with sb.sessions() as session:
         lin_after = await session.get(AgentState, (run_id, lin_id))
         assert lin_after.plan["next_evaluation_at_sim_time_ms"] is None
         assert len(lin_after.plan.get("superseded_schedule_ids", [])) == 1
+    assert await jobs.wake_due() == 0
+
+    # Meanwhile, an agent in TALK / active_conversation MUST still be skipped by wake_due()!
+    talk_res = await _submit(sb, run_id, "ProposeAction", {
+        "run_epoch": 0,
+        "agent_plan_version": 0,
+        "resource_revisions": [],
+        "proposal": {
+            "agent_id": chen_id,
+            "action": "TALK",
+            "target": lin_id,
+            "source": "model",
+            "summary": "和林夏聊读书会",
+            "message": "林夏，读书会改去隔间了！",
+            "end_conversation": False,
+        },
+        "expires_at_sim_time_ms": 90000,
+    })
+    assert talk_res.status == ProcessStatus.APPLIED
+    # Advance to Chen Yu's 90000ms schedule? Even if a due schedule existed during TALK, TALK is excluded.
+    async with sb.sessions.begin() as session:
+        chen_row = await session.get(AgentState, (run_id, chen_id))
+        chen_row.plan = {**chen_row.plan, "next_evaluation_at_sim_time_ms": 20000}
     assert await jobs.wake_due() == 0
 
 
@@ -528,4 +555,206 @@ async def test_stage3_blocker2_partner_speaking_blocks_claim_and_stale_observed_
 
     rule_status = await sb.queries.decisions.run_status(run_id)
     assert rule_status.status == "ok" and rule_status.failed_jobs == 0
+
+
+async def test_stage35_two_stage_planning_realtime_updates_and_workbench_schedule_view(stage3_sandbox):
+    sb = stage3_sandbox
+    run_id, _, by_name = await sb.create_hybrid_run(max_model_requests=60)
+    zhou_id = by_name["周宁"]
+    zhao_id = by_name["赵航"]
+
+    def llm_handler(req: ModelRequest) -> ModelResponse:
+        if "schedule_items" in (req.system_prompt or ""):
+            return ModelResponse(text=json.dumps({
+                "schedule_items": [
+                    {"after_seconds": 30, "target_location_id": "library-carrel", "description": "前往研习隔间核对读书会场地", "priority": "high"},
+                    {"after_seconds": 90, "target_location_id": "plaza-fountain", "description": "去中心广场休息", "priority": "low"},
+                ]
+            }, ensure_ascii=False), input_tokens=150, output_tokens=70)
+        if f"agent_id={zhou_id}" in req.prompt and "计划日程已到点" in req.prompt:
+            return ModelResponse(text=json.dumps({
+                "action": "MOVE",
+                "target": "library-carrel",
+                "summary": "日程已到点，前往静谧研习隔间",
+                "schedule_updates": [
+                    {"op": "add", "after_seconds": 120, "target_location_id": "cafeteria-table-1", "description": "读书会后去食堂吃午饭", "priority": "normal"},
+                ],
+            }, ensure_ascii=False), input_tokens=180, output_tokens=60)
+        return ModelResponse(text=json.dumps({
+            "action": "WAIT", "target": None, "summary": "先整理手头工作",
+            "activity_description": "整理社团物资", "duration_ms": 60000,
+        }, ensure_ascii=False), input_tokens=160, output_tokens=45)
+
+    llm_gw = FakeModelGateway(handler=llm_handler)
+    reader = PostgresRuleContextReader(sb.sessions, llm_enabled=True)
+    jobs = PostgresRuleJobStore(sb.sessions, lease_seconds=60, budget=sb.budget)
+    decisions = DecisionService(
+        preferred=LLMDecisionStrategy(llm_gw),
+        budget=sb.budget,
+        importance_writer=sb.memory_store,
+        max_retries=0,
+        retry_backoff_seconds=0.0,
+        model_name="fake-chat-s35",
+    )
+    worker = RuleJobWorker(jobs, reader, decisions, max_concurrency=6, reclaim_orphans=sb.budget.reclaim_orphans)
+
+    hub = EventHub()
+    mem_obs = CognitionObserver(PostgresObservationStore(sb.sessions))
+    for k in MEMORY_EVENTS:
+        hub.subscribe(k, mem_obs)
+    job_obs = RuleDecisionObserver(jobs)
+    for k in DECISION_EVENTS:
+        hub.subscribe(k, job_obs)
+
+    assert (await _submit(sb, run_id, "ValidateConfig")).status == ProcessStatus.APPLIED
+    assert (await _submit(sb, run_id, "StartRun")).status == ProcessStatus.APPLIED
+    cursor = await _dispatch_events(sb, run_id, hub, 0)
+
+    # StartRun: zhou-ning (empty initial schedule) runs Stage 1 plan + Stage 2 WAIT atomically!
+    await worker.process_once(limit=16)
+    await _drain_commands(sb, run_id)
+    cursor = await _dispatch_events(sb, run_id, hub, cursor)
+
+    # Workbench AgentDetail exposes dynamic_schedule and AgentView.current_goal matches first planned target
+    zhou_detail = await sb.queries.agent(run_id, zhou_id)
+    assert len(zhou_detail.schedule) == 2
+    assert zhou_detail.schedule[0].target_location_id == "library-carrel"
+    assert zhou_detail.schedule[0].priority == "high"
+    assert zhou_detail.schedule[0].description == "前往研习隔间核对读书会场地"
+    assert zhou_detail.current_goal == "library-carrel"
+
+    # Background agent zhao-hang stayed on static schedule (zero dynamic_schedule)
+    async with sb.sessions() as session:
+        zhao_row = await session.get(AgentState, (run_id, zhao_id))
+        assert "dynamic_schedule" not in zhao_row.plan
+
+    # Advance 30s (still mid-60s WAIT!) -> wake_due wakes zhou-ning -> moves to library-carrel & adds lunch schedule!
+    await sb.processor.advance_time(run_id, 30000)
+    await worker.process_once(limit=16)
+    await _drain_commands(sb, run_id)
+    zhou_after = await sb.queries.agent(run_id, zhou_id)
+    assert zhou_after.action is not None and zhou_after.action.to_location_id == "library-carrel"
+    assert any(item.target_location_id == "cafeteria-table-1" for item in zhou_after.schedule)
+
+
+async def test_stage35_all_three_conversation_end_paths_wake_equally_in_postgres(stage3_sandbox):
+    sb = stage3_sandbox
+    run_id, _, by_name = await sb.create_hybrid_run(max_model_requests=60)
+    chen_id = by_name["陈宇"]
+    lin_id = by_name["林夏"]
+    li_id = by_name["李沐"]
+    wang_id = by_name["王悦"]
+
+    jobs = PostgresRuleJobStore(sb.sessions, lease_seconds=60, budget=sb.budget)
+    hub = EventHub()
+    job_obs = RuleDecisionObserver(jobs)
+    for k in DECISION_EVENTS:
+        hub.subscribe(k, job_obs)
+
+    assert (await _submit(sb, run_id, "ValidateConfig")).status == ProcessStatus.APPLIED
+    assert (await _submit(sb, run_id, "StartRun")).status == ProcessStatus.APPLIED
+    # Drain StartRun event cursor without queueing StartRun jobs so we isolate conversation-end wakeups cleanly
+    init_events = await sb.reads.events_after(run_id, 0, limit=50)
+    cursor = init_events[-1].seq
+
+    # --- Path 1: end_conversation=True wakes BOTH speaker (chen) and listener (lin) ---
+    assert (await _submit(sb, run_id, "ProposeAction", {
+        "run_epoch": 0, "agent_plan_version": 0, "resource_revisions": [],
+        "proposal": {
+            "agent_id": chen_id, "action": "TALK", "target": lin_id, "source": "model",
+            "summary": "通知改址并道别", "message": "林夏，读书会改去隔间了，一会儿见！",
+            "end_conversation": True,
+        },
+        "expires_at_sim_time_ms": 60000,
+    })).status == ProcessStatus.APPLIED
+    await sb.processor.advance_time(run_id, 4000)
+    for due in await sb.source.due_actions(run_id):
+        await sb.source.enqueue_completion(due)
+    await _drain_commands(sb, run_id)
+    cursor = await _dispatch_events(sb, run_id, hub, cursor)
+
+    woken_p1 = set()
+    while (c := await jobs.claim()) is not None:
+        woken_p1.add((c.agent_id, c.source_event_type))
+    assert (chen_id, "ActionCompleted") in woken_p1
+    assert (lin_id, "ActionCompleted") in woken_p1
+
+    # Clear earlier running jobs (including any Path 1 AgentObserved jobs on li/wang) before testing Path 2
+    async with sb.sessions.begin() as session:
+        await session.execute(
+            update(DecisionJob)
+            .where(DecisionJob.run_id == run_id, DecisionJob.status.in_(("pending", "running")))
+            .values(status="completed")
+        )
+
+    # --- Path 2: responder MOVE in inter-turn gap wakes left-behind speaker (li) ---
+    assert (await _submit(sb, run_id, "ProposeAction", {
+        "run_epoch": 0, "agent_plan_version": 0, "resource_revisions": [],
+        "proposal": {
+            "agent_id": li_id, "action": "TALK", "target": wang_id, "source": "model",
+            "summary": "询问摄影活动", "message": "王悦，广场活动几点开始呀？",
+            "end_conversation": False,
+        },
+        "expires_at_sim_time_ms": 60000,
+    })).status == ProcessStatus.APPLIED
+    await sb.processor.advance_time(run_id, 4000)
+    for due in await sb.source.due_actions(run_id):
+        await sb.source.enqueue_completion(due)
+    await _drain_commands(sb, run_id)
+    # Skip MessageDelivered wakeup; directly have responder wang-yue MOVE away in inter-turn gap
+    mid_events = await sb.reads.events_after(run_id, cursor, limit=100)
+    cursor = mid_events[-1].seq
+    async with sb.sessions() as session:
+        wang_row = await session.get(AgentState, (run_id, wang_id))
+        plaza_rev = (await session.execute(
+            select(AgentState.plan_version).where(AgentState.run_id == run_id, AgentState.agent_id == wang_id)
+        )).scalar_one()
+        assert wang_row is not None and plaza_rev == wang_row.plan_version
+    assert (await _submit(sb, run_id, "ProposeAction", {
+        "run_epoch": 0, "agent_plan_version": wang_row.plan_version,
+        "resource_revisions": [["plaza-fountain", 0]],
+        "proposal": {
+            "agent_id": wang_id, "action": "MOVE", "target": "plaza-fountain", "source": "model",
+            "summary": "直接出发去广场",
+        },
+        "expires_at_sim_time_ms": 80000,
+    })).status == ProcessStatus.APPLIED
+    cursor = await _dispatch_events(sb, run_id, hub, cursor)
+    c_p2 = await jobs.claim()
+    assert c_p2 is not None and c_p2.agent_id == li_id and c_p2.source_event_type == "ActionInterrupted"
+
+    # --- Path 3: 25s lease timeout wakes BOTH idle participants ---
+    # Cancel earlier running jobs for chen/lin first so uq_decision_jobs_unfinished_agent is clear
+    async with sb.sessions.begin() as session:
+        await session.execute(
+            update(DecisionJob)
+            .where(DecisionJob.run_id == run_id, DecisionJob.status.in_(("pending", "running")))
+            .values(status="completed")
+        )
+    async with sb.sessions() as session:
+        chen_ver = (await session.get(AgentState, (run_id, chen_id))).plan_version
+    assert (await _submit(sb, run_id, "ProposeAction", {
+        "run_epoch": 0, "agent_plan_version": chen_ver, "resource_revisions": [],
+        "proposal": {
+            "agent_id": chen_id, "action": "TALK", "target": lin_id, "source": "model",
+            "summary": "再次确认", "message": "对了，讲义带了吗？",
+            "end_conversation": False,
+        },
+        "expires_at_sim_time_ms": 90000,
+    })).status == ProcessStatus.APPLIED
+    await sb.processor.advance_time(run_id, 4000)
+    for due in await sb.source.due_actions(run_id):
+        await sb.source.enqueue_completion(due)
+    await _drain_commands(sb, run_id)
+    pre_timeout = await sb.reads.events_after(run_id, cursor, limit=100)
+    cursor = pre_timeout[-1].seq
+
+    # Advance past 25s reply grace -> ActionInterrupted(conversation_timeout) committed & wakes BOTH chen & lin!
+    await sb.processor.advance_time(run_id, 25000)
+    cursor = await _dispatch_events(sb, run_id, hub, cursor)
+    woken_p3 = set()
+    while (c := await jobs.claim()) is not None:
+        woken_p3.add((c.agent_id, c.source_event_type))
+    assert (chen_id, "ActionInterrupted") in woken_p3
+    assert (lin_id, "ActionInterrupted") in woken_p3
 

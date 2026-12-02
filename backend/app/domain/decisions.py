@@ -19,6 +19,29 @@ class RuleScheduleItem(ContractModel):
     schedule_id: Identifier
     at_sim_time_ms: NonNegativeInt
     target_location_id: Identifier
+    description: StrictStr = ""
+    priority: Literal["high", "normal", "low"] = "normal"
+    source: Literal["initial", "plan", "adjusted"] = "initial"
+
+
+class ScheduleUpdate(ContractModel):
+    op: Literal["add", "update", "cancel"]
+    schedule_id: BoundedId | None = None
+    at_sim_time_ms: NonNegativeInt | None = None
+    target_location_id: BoundedId | None = None
+    description: StrictStr | None = None
+    priority: Literal["high", "normal", "low"] | None = None
+    source: Literal["plan", "adjusted"] = "adjusted"
+
+
+class OngoingStationaryAction(ContractModel):
+    action_id: Identifier
+    type: Literal["WAIT", "JOIN_ACTIVITY"]
+    description: StrictStr | None = None
+    emoji: StrictStr | None = None
+    started_at_ms: NonNegativeInt
+    ends_at_ms: NonNegativeInt
+    activity_id: Identifier | None = None
 
 
 class KnownLocation(ContractModel):
@@ -109,6 +132,7 @@ class DecisionContext(ContractModel):
     context_event_seq: NonNegativeInt = 0
     location_id: Identifier | None = None
     current_action: CurrentMoveAction | None = None
+    ongoing_action: OngoingStationaryAction | None = None
     schedule: tuple[RuleScheduleItem, ...] = ()
     completed_schedule_ids: tuple[Identifier, ...] = ()
     superseded_schedule_ids: tuple[Identifier, ...] = ()
@@ -140,13 +164,22 @@ class DecisionContext(ContractModel):
     max_input_tokens_per_call: PositiveInt = 3000
     max_output_tokens_per_call: PositiveInt = 400
 
-    def next_schedule(self, excluding: str | None = None) -> RuleScheduleItem | None:
+    def pending_schedules(self, excluding: str | None = None) -> tuple[RuleScheduleItem, ...]:
         handled = {*self.completed_schedule_ids, *self.superseded_schedule_ids, self.active_schedule_id, excluding}
-        return min(
+        return tuple(sorted(
             (item for item in self.schedule if item.schedule_id not in handled),
             key=lambda item: (item.at_sim_time_ms, item.schedule_id),
-            default=None,
+        ))
+
+    def future_schedules(self, excluding: str | None = None) -> tuple[RuleScheduleItem, ...]:
+        return tuple(
+            item for item in self.pending_schedules(excluding=excluding)
+            if item.at_sim_time_ms > self.sim_time_ms
         )
+
+    def next_schedule(self, excluding: str | None = None) -> RuleScheduleItem | None:
+        pending = self.pending_schedules(excluding=excluding)
+        return pending[0] if pending else None
 
 
 class ActionProposal(ContractModel):
@@ -164,3 +197,5 @@ class ActionProposal(ContractModel):
     emoji: StrictStr | None = None
     duration_ms: PositiveInt | None = None
     location_note: StrictStr | None = None
+    # --- Stage 3.5 optional dynamic schedule updates (defaults preserve W2/rule compatibility) ---
+    schedule_updates: tuple[ScheduleUpdate, ...] = ()

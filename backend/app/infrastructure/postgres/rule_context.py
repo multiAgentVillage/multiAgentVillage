@@ -6,9 +6,11 @@ from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.cognition.memory import CandidateMemory, MemoryRetriever, build_query_text
+from app.domain.campus_world import normalize_schedule_item
 from app.domain.decisions import (
     ActiveConversationView, ConversationTurnView, CurrentMoveAction, DecisionContext,
     KnownActivityView, KnownLocation, MemoryImportanceUpdate, NearbyAgentView,
+    OngoingStationaryAction, RuleScheduleItem,
 )
 from app.domain.maps import MapNotFoundError, load_map_manifest
 from app.infrastructure.postgres.models import (
@@ -81,15 +83,48 @@ def _should_allow_model(
     return True
 
 
+def _partner_display_name(
+    data: dict,
+    actor_id: str | None,
+    profiles: dict[str, dict],
+) -> str:
+    agent_id = data.get("agent_id")
+    partner_id = data.get("partner_agent_id")
+    if actor_id is not None and actor_id == partner_id:
+        other_id = agent_id
+    else:
+        other_id = partner_id or agent_id
+    if isinstance(other_id, str) and other_id:
+        return str(profiles.get(other_id, {}).get("name", other_id))
+    return "同伴"
+
+
 def _build_trigger_summary(
     trigger_type: str | None,
     payload: dict | None,
     profiles: dict[str, dict],
     locations_by_id: dict[str, LocationState],
+    *,
+    actor_id: str | None = None,
+    next_schedule: RuleScheduleItem | None = None,
 ) -> str | None:
     if not trigger_type:
         return None
     data = payload if isinstance(payload, dict) else {}
+    if trigger_type == "ScheduleDue":
+        if next_schedule is not None:
+            loc_name = (
+                locations_by_id[next_schedule.target_location_id].name
+                if next_schedule.target_location_id in locations_by_id
+                else next_schedule.target_location_id
+            )
+            prio = {"high": "高", "normal": "中", "low": "低"}.get(next_schedule.priority, "中")
+            desc = f"「{next_schedule.description}」" if next_schedule.description else ""
+            return (
+                f"计划日程已到点：前往{loc_name}{desc}（优先级：{prio}），"
+                "请权衡是执行该日程、调整时间/取消还是继续当前行动"
+            )
+        return "计划日程已到点，请结合后续日程与当前状态决定下一步行动"
     if trigger_type == "MessageDelivered":
         speaker = profiles.get(str(data.get("from_agent_id", "")), {}).get("name", data.get("from_agent_id", "同伴"))
         return f"收到{speaker}发来的消息：{data.get('message', '')}"
@@ -110,7 +145,23 @@ def _build_trigger_summary(
         loc_name = locations_by_id[loc_id].name if isinstance(loc_id, str) and loc_id in locations_by_id else loc_id
         return f"刚抵达{loc_name or '目标地点'}"
     if trigger_type == "ActionCompleted":
-        return f"刚完成动作 {data.get('type', '')}"
+        action_kind = data.get("type", "")
+        if action_kind == "TALK" and data.get("conversation_ended"):
+            partner_name = _partner_display_name(data, actor_id, profiles)
+            return f"你刚与{partner_name}结束了对话，请结合刚获得的新情报与后续日程决定下一步行动（避免原地重复搭话）"
+        if action_kind == "WAIT":
+            return "刚完成了停留活动，请结合当前情况与后续日程决定下一步行动"
+        if action_kind == "JOIN_ACTIVITY":
+            return "刚完成了校园活动，请结合当前情况与后续日程决定下一步行动"
+        return f"刚完成动作 {action_kind}"
+    if trigger_type == "ActionInterrupted":
+        reason = data.get("reason")
+        partner_name = _partner_display_name(data, actor_id, profiles)
+        if reason == "conversation_partner_left":
+            return f"{partner_name}已离开并结束了刚才的对话，请结合当前情况与后续日程决定下一步行动（避免追着重复搭话）"
+        if reason == "conversation_timeout":
+            return f"与{partner_name}的对话因等待回复超时已自动结束，请结合当前情况与后续日程决定下一步行动（避免原地重复搭话）"
+        return "当前动作已中断，请决定下一步行动"
     if trigger_type == "RunStarted":
         return "仿真刚刚开始，制定当前行动"
     if trigger_type == "RunResumed":
@@ -370,6 +421,7 @@ class PostgresRuleContextReader:
                     )
 
             action = None
+            ongoing_action: OngoingStationaryAction | None = None
             if actor.action_id is not None and actor.action_type == "MOVE":
                 action = CurrentMoveAction(
                     action_id=actor.action_id,
@@ -379,6 +431,18 @@ class PostgresRuleContextReader:
                     started_at_ms=actor.action_started_at_ms,
                     ends_at_ms=actor.action_ends_at_ms,
                     replaces_action_id=actor.action_payload.get("replaces_action_id"),
+                )
+            elif actor.action_id is not None and actor.action_type in ("WAIT", "JOIN_ACTIVITY"):
+                started_at = int(actor.action_started_at_ms or 0)
+                ends_at = int(actor.action_ends_at_ms if actor.action_ends_at_ms is not None else started_at)
+                ongoing_action = OngoingStationaryAction(
+                    action_id=actor.action_id,
+                    type=actor.action_type,
+                    description=actor.action_payload.get("description"),
+                    emoji=actor.action_payload.get("emoji"),
+                    started_at_ms=started_at,
+                    ends_at_ms=ends_at,
+                    activity_id=actor.action_payload.get("activity_id") or actor.activity_id,
                 )
 
             known_locations = []
@@ -422,9 +486,6 @@ class PostgresRuleContextReader:
                 trigger_event_type=resolved_trigger_type,
                 trigger_payload=trigger_payload,
             )
-            trigger_summary = _build_trigger_summary(
-                resolved_trigger_type, trigger_payload, profiles, locations_by_id,
-            )
             actor_loc_name = locations_by_id[actor.location_id].name if actor.location_id in locations_by_id else None
             snapshot_run_epoch = run.run_epoch
             snapshot_sim_time_ms = run.sim_time_ms
@@ -437,10 +498,40 @@ class PostgresRuleContextReader:
             snapshot_resource_revisions = tuple((row.location_id, row.resource_version) for row in locations)
             snapshot_max_in_tokens = max(1, int(run.max_input_tokens_per_call))
             snapshot_max_out_tokens = max(1, int(run.max_output_tokens_per_call))
-            snapshot_schedule = tuple(sorted(
-                profile.get("schedule", []),
-                key=lambda item: (item["at_sim_time_ms"], item["schedule_id"]),
-            ))
+            uses_dynamic = (
+                schema_version == 3
+                and simulation_mode == "hybrid"
+                and agent_tier != "background"
+                and isinstance(actor.plan.get("dynamic_schedule"), list)
+            )
+            raw_sched_items = actor.plan["dynamic_schedule"] if uses_dynamic else profile.get("schedule", [])
+            snapshot_schedule = tuple(
+                RuleScheduleItem.model_validate(normalize_schedule_item(item))
+                for item in sorted(
+                    (
+                        entry for entry in raw_sched_items
+                        if isinstance(entry, dict) and entry.get("schedule_id")
+                    ),
+                    key=lambda item: (int(item["at_sim_time_ms"]), str(item["schedule_id"])),
+                )
+            )
+            handled_sids = {
+                *snapshot_completed_schedules,
+                *snapshot_superseded_schedules,
+                snapshot_active_schedule_id,
+            }
+            next_due_schedule = next(
+                (item for item in snapshot_schedule if item.schedule_id not in handled_sids),
+                None,
+            )
+            trigger_summary = _build_trigger_summary(
+                resolved_trigger_type,
+                trigger_payload,
+                profiles,
+                locations_by_id,
+                actor_id=agent_id,
+                next_schedule=next_due_schedule,
+            )
             snapshot_interests = tuple(str(i) for i in profile.get("interests", ()))
             snapshot_goals = tuple(str(g) for g in profile.get("goals", ()))
             raw_rels = profile.get("relationships") or {}
@@ -487,6 +578,7 @@ class PostgresRuleContextReader:
             context_event_seq=snapshot_last_seq,
             location_id=snapshot_location_id,
             current_action=action,
+            ongoing_action=ongoing_action,
             schedule=snapshot_schedule,
             completed_schedule_ids=snapshot_completed_schedules,
             superseded_schedule_ids=snapshot_superseded_schedules,
