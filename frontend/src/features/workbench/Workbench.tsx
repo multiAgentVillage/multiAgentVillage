@@ -1,10 +1,12 @@
 import { useQuery } from '@tanstack/react-query';
-import { Alert, Button, Card, Col, Empty, Row, Space, Spin, Tag, Typography } from 'antd';
-import { getAgent, getRunState } from '../../api/simulation';
-import type { AgentSummary, DomainEvent, RunState, RunStatus } from '../../api/simulation';
+import { Alert, Button, Card, Col, Empty, Input, Row, Select, Space, Spin, Switch, Tag, Typography } from 'antd';
+import { useMemo, useState } from 'react';
+import { getAgent, getRunMetrics, getRunState } from '../../api/simulation';
+import type { AgentSummary, DomainEvent, RunMetrics, RunState, RunStatus } from '../../api/simulation';
 import { useUiStore } from '../../stores/ui-store';
-import { NoticeComposer } from './NoticeComposer';
 import { CampusMap } from './CampusMap';
+import { confirmationEventsFromFeed } from './event-state';
+import { NoticeComposer } from './NoticeComposer';
 import { RunControls } from './RunControls';
 import { useEventFeed, useRunUpdates } from './useEventFeed';
 import type { ConnectionState } from './useEventFeed';
@@ -20,6 +22,12 @@ const decisionNames = { idle: '空闲', pending: '等待评估', running: '评�
 const priorityNames: Record<'high' | 'normal' | 'low', string> = { high: '高', normal: '中', low: '低' };
 const priorityColors: Record<'high' | 'normal' | 'low', string | undefined> = { high: 'volcano', normal: 'blue', low: undefined };
 
+type AgentStatusFilter = 'all' | 'talking' | 'moving' | 'activity' | 'idle';
+type AgentTierFilter = 'all' | 'core' | 'background';
+type TimelineFilter = 'all' | 'dialogue' | 'notice' | 'movement' | 'rejected';
+
+const TIMELINE_PAGE_SIZE = 100;
+
 function locationLabel(run: RunState, locationId: string | null | undefined) {
   return run.locations.find((location) => location.location_id === locationId)?.name ?? '—';
 }
@@ -27,6 +35,13 @@ function locationLabel(run: RunState, locationId: string | null | undefined) {
 function agentNameById(run: RunState, agentId: unknown) {
   if (typeof agentId !== 'string') return undefined;
   return run.agents.find((item) => item.agent_id === agentId)?.name ?? agentId;
+}
+
+function agentStatusKind(agent: AgentSummary): Exclude<AgentStatusFilter, 'all'> {
+  if (agent.chatting_with) return 'talking';
+  if (agent.action) return 'moving';
+  if (agent.activity_description) return 'activity';
+  return 'idle';
 }
 
 function agentLocation(run: RunState, agent: AgentSummary) {
@@ -52,7 +67,14 @@ function eventHeading(type: string) {
 
 function eventDescription(event: DomainEvent, run: RunState) {
   const { payload } = event;
-  if (event.type === 'NoticePublished') return typeof payload.content === 'string' ? payload.content : undefined;
+  if (event.type === 'NoticePublished') {
+    const text = typeof payload.content === 'string' ? payload.content : '';
+    const recipients = Array.isArray(payload.recipient_agent_ids) ? payload.recipient_agent_ids : [];
+    const isBroadcast = payload.is_broadcast === true
+      || (payload.is_broadcast === undefined && recipients.length >= run.agents.length && run.agents.length > 1);
+    const prefix = isBroadcast ? '[全体广播] ' : `[定向 ${recipients.length} 人] `;
+    return text ? `${prefix}${text}` : undefined;
+  }
   if (event.type === 'MessageDelivered') {
     const from = agentNameById(run, payload.from_agent_id) ?? '角色';
     const to = agentNameById(run, payload.to_agent_id) ?? '同伴';
@@ -100,25 +122,199 @@ function eventDescription(event: DomainEvent, run: RunState) {
   return undefined;
 }
 
-function EventTimeline({ events, run }: { events: DomainEvent[]; run: RunState }) {
-  if (!events.length) return <Empty description="还没有事件。" image={Empty.PRESENTED_IMAGE_SIMPLE} />;
+function matchesTimelineFilter(event: DomainEvent, filter: TimelineFilter): boolean {
+  if (filter === 'all') return true;
+  if (filter === 'dialogue') return event.type === 'MessageDelivered';
+  if (filter === 'notice') return event.type === 'NoticePublished';
+  if (filter === 'movement') {
+    return event.type === 'ActionStarted'
+      || event.type === 'AgentArrived'
+      || event.type === 'ActionCompleted'
+      || event.type === 'ActionInterrupted';
+  }
+  return event.type === 'ActionRejected';
+}
+
+function eventInvolvesAgent(event: DomainEvent, agentId: string): boolean {
+  const { payload } = event;
+  if (payload.agent_id === agentId || payload.from_agent_id === agentId || payload.to_agent_id === agentId || payload.partner_agent_id === agentId) {
+    return true;
+  }
+  if (event.type === 'NoticePublished' && Array.isArray(payload.recipient_agent_ids)) {
+    return payload.recipient_agent_ids.includes(agentId);
+  }
+  return false;
+}
+
+function EventTimeline({
+  events,
+  run,
+  selectedAgentId,
+  selectedAgentName,
+  totalSeq,
+}: {
+  events: DomainEvent[];
+  run: RunState;
+  selectedAgentId?: string;
+  selectedAgentName?: string;
+  totalSeq: number;
+}) {
+  const [filter, setFilter] = useState<TimelineFilter>('all');
+  const [onlySelected, setOnlySelected] = useState(false);
+  const [visibleLimit, setVisibleLimit] = useState(TIMELINE_PAGE_SIZE);
+
+  const filtered = useMemo(() => {
+    const out: DomainEvent[] = [];
+    for (let i = events.length - 1; i >= 0; i -= 1) {
+      const ev = events[i];
+      if (!matchesTimelineFilter(ev, filter)) continue;
+      if (onlySelected && selectedAgentId && !eventInvolvesAgent(ev, selectedAgentId)) continue;
+      out.push(ev);
+    }
+    return out;
+  }, [events, filter, onlySelected, selectedAgentId]);
+
+  const displayed = filtered.slice(0, visibleLimit);
+  const hiddenCount = Math.max(0, filtered.length - displayed.length);
+
   return (
-    <ol className="event-timeline" data-testid="event-timeline">
-      {[...events].reverse().map((event) => (
-        <li key={event.event_id} data-testid={`event-${event.event_id}`} data-command-id={event.causation_id}
-          data-event-type={event.type} data-seq={event.seq} data-sim-time-ms={event.sim_time_ms}>
-          <div className="event-marker" />
-          <div className="event-body">
-            <div className="event-heading">
-              <strong>{eventHeading(event.type)}</strong>
-              <span>#{event.seq} · {simTime(event.sim_time_ms)}</span>
+    <div className="timeline-panel">
+      <div className="timeline-toolbar">
+        <Space size={8} wrap>
+          <Select
+            size="small"
+            data-testid="timeline-type-filter"
+            aria-label="按事件类型筛选"
+            value={filter}
+            style={{ width: 136 }}
+            virtual={false}
+            onChange={(value: TimelineFilter) => { setFilter(value); setVisibleLimit(TIMELINE_PAGE_SIZE); }}
+            options={[
+              { value: 'all', label: '全部事件' },
+              { value: 'dialogue', label: '角色对话' },
+              { value: 'notice', label: '活动通知' },
+              { value: 'movement', label: '移动与活动' },
+              { value: 'rejected', label: '提案拒绝' },
+            ]}
+          />
+          {selectedAgentId && (
+            <label className="timeline-only-selected">
+              <Switch size="small" checked={onlySelected} onChange={(checked) => { setOnlySelected(checked); setVisibleLimit(TIMELINE_PAGE_SIZE); }} />
+              <span>仅看 {selectedAgentName ?? selectedAgentId}</span>
+            </label>
+          )}
+        </Space>
+        <Typography.Text type="secondary" className="timeline-count">
+          窗口 {events.length} / 总计 {totalSeq} 条 · 命中 {filtered.length} 条
+        </Typography.Text>
+      </div>
+      {!displayed.length ? (
+        <Empty description="当前筛选条件下暂无事件。" image={Empty.PRESENTED_IMAGE_SIMPLE} />
+      ) : (
+        <div className="timeline-scroll-box">
+          <ol className="event-timeline" data-testid="event-timeline">
+            {displayed.map((event) => (
+              <li key={event.event_id} data-testid={`event-${event.event_id}`} data-command-id={event.causation_id}
+                data-event-type={event.type} data-seq={event.seq} data-sim-time-ms={event.sim_time_ms}>
+                <div className="event-marker" />
+                <div className="event-body">
+                  <div className="event-heading">
+                    <strong>{eventHeading(event.type)}</strong>
+                    <span>#{event.seq} · {simTime(event.sim_time_ms)}</span>
+                  </div>
+                  {eventDescription(event, run) && <p className="notice-text">{eventDescription(event, run)}</p>}
+                  <Typography.Text type="secondary" className="event-cause">来源 {event.causation_id}</Typography.Text>
+                </div>
+              </li>
+            ))}
+          </ol>
+          {hiddenCount > 0 && (
+            <div className="timeline-load-more">
+              <Button size="small" onClick={() => setVisibleLimit((cur) => cur + TIMELINE_PAGE_SIZE)}>
+                展开更早 {Math.min(TIMELINE_PAGE_SIZE, hiddenCount)} 条（剩余 {hiddenCount} 条）
+              </Button>
             </div>
-            {eventDescription(event, run) && <p className="notice-text">{eventDescription(event, run)}</p>}
-            <Typography.Text type="secondary" className="event-cause">来源 {event.causation_id}</Typography.Text>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function RunMetricsCard({ metrics, loading }: { metrics?: RunMetrics; loading: boolean }) {
+  const [open, setOpen] = useState(true);
+  return (
+    <Card
+      size="small"
+      className="metrics-card"
+      data-testid="run-metrics-card"
+      title="运行观测（模型 / 降级 / 队列）"
+      extra={
+        <Space size={8}>
+          {metrics && (
+            <Tag color={metrics.outbox_unpublished === 0 && metrics.streams.every((s) => s.pending === 0 && (s.lag ?? 0) === 0) ? 'green' : 'gold'}>
+              Outbox {metrics.outbox_unpublished}
+            </Tag>
+          )}
+          <Button size="small" type="link" onClick={() => setOpen((v) => !v)}>
+            {open ? '收起' : '展开'}
+          </Button>
+        </Space>
+      }
+    >
+      {open && (
+        loading && !metrics ? (
+          <Spin size="small" />
+        ) : !metrics ? (
+          <Typography.Text type="secondary">等待指标采样…</Typography.Text>
+        ) : (
+          <div className="metrics-grid">
+            <div className="metrics-item">
+              <span>预算（已用 / 在途 / 上限）</span>
+              <strong data-testid="metrics-budget">
+                {metrics.budget.used} / {metrics.budget.reserved} / {metrics.budget.max}
+              </strong>
+            </div>
+            <div className="metrics-item">
+              <span>模型调用（成功 / 失败 / 超时 / 非法）</span>
+              <strong data-testid="metrics-model-calls">
+                {metrics.model_calls.succeeded} / {metrics.model_calls.failed} / {metrics.model_calls.timed_out} / {metrics.model_calls.invalid_output}
+              </strong>
+            </div>
+            <div className="metrics-item">
+              <span>模型延迟（均值 / P95）</span>
+              <strong>
+                {metrics.model_calls.avg_latency_ms !== null ? `${metrics.model_calls.avg_latency_ms}ms` : '—'}
+                {' / '}
+                {metrics.model_calls.p95_latency_ms !== null ? `${metrics.model_calls.p95_latency_ms}ms` : '—'}
+              </strong>
+            </div>
+            <div className="metrics-item">
+              <span>决策分布（模型 / 规则 / 规则降级）</span>
+              <strong data-testid="metrics-decisions">
+                {metrics.decisions.model_decisions} / {metrics.decisions.rule_decisions} / {metrics.decisions.rule_fallbacks}
+              </strong>
+            </div>
+            <div className="metrics-item">
+              <span>实时并发（移动中 / 活跃对话 / 在途任务）</span>
+              <strong>
+                {metrics.moving_agents} / {metrics.active_conversations} / {metrics.decisions.running_jobs}
+              </strong>
+            </div>
+            <div className="metrics-item">
+              <span>Redis Streams（pending / lag）</span>
+              <strong data-testid="metrics-streams">
+                {!metrics.redis_available
+                  ? 'Redis 不可用'
+                  : metrics.streams.length === 0
+                    ? '0 / 0'
+                    : metrics.streams.map((s) => `${s.name}:${s.pending}/${s.lag ?? 0}`).join(' · ')}
+              </strong>
+            </div>
           </div>
-        </li>
-      ))}
-    </ol>
+        )
+      )}
+    </Card>
   );
 }
 
@@ -130,10 +326,26 @@ export function Workbench({ runId }: { runId: string }) {
     refetchInterval: connected ? 500 : false, refetchOnWindowFocus: connected, refetchOnReconnect: false,
     staleTime: 0,
   });
+  const metrics = useQuery({
+    queryKey: ['run-metrics', runId],
+    queryFn: ({ signal }) => getRunMetrics(runId, signal),
+    enabled: connected,
+    refetchInterval: connected ? 2_500 : false,
+    refetchOnWindowFocus: false,
+    staleTime: 1_000,
+  });
   const events = useEventFeed(runId, connected);
   const selectedAgentId = useUiStore((value) => value.selectedAgentId);
   const selectAgent = useUiStore((value) => value.selectAgent);
+  const focusAndFollowAgent = useUiStore((value) => value.focusAndFollowAgent);
+  const followSelectedAgent = useUiStore((value) => value.followSelectedAgent);
   const mapExpanded = useUiStore((value) => value.mapExpanded);
+
+  const [agentQuery, setAgentQuery] = useState('');
+  const [tierFilter, setTierFilter] = useState<AgentTierFilter>('all');
+  const [statusFilter, setStatusFilter] = useState<AgentStatusFilter>('all');
+  const [showAllLocations, setShowAllLocations] = useState(false);
+
   const selected = state.data?.agents.find((agent) => agent.agent_id === selectedAgentId)
     ?? state.data?.agents.find((agent) => agent.name === '陈宇') ?? state.data?.agents[0];
   const memories = useQuery({
@@ -141,6 +353,22 @@ export function Workbench({ runId }: { runId: string }) {
     queryFn: ({ signal }) => getAgent(runId, selected!.agent_id, signal),
     enabled: Boolean(selected && connected), refetchInterval: 2_000, refetchOnWindowFocus: true,
   });
+
+  const filteredAgents = useMemo(() => {
+    const runData = state.data;
+    if (!runData) return [];
+    const q = agentQuery.trim().toLowerCase();
+    return runData.agents.filter((agent) => {
+      const tier = agent.tier ?? 'core';
+      if (tierFilter !== 'all' && tier !== tierFilter) return false;
+      if (statusFilter !== 'all' && agentStatusKind(agent) !== statusFilter) return false;
+      if (!q) return true;
+      const loc = agentLocation(runData, agent).toLowerCase();
+      return agent.name.toLowerCase().includes(q)
+        || agent.agent_id.toLowerCase().includes(q)
+        || loc.includes(q);
+    });
+  }, [agentQuery, state.data, statusFilter, tierFilter]);
 
   if (state.isPending) return <Card><Spin description="正在读取当前运行…" /></Card>;
   if (!state.data) return (
@@ -150,7 +378,14 @@ export function Workbench({ runId }: { runId: string }) {
   const run = state.data;
   const active = connected && !state.isError;
   const eventItems = events.data?.items ?? [];
+  const confirmationEvents = confirmationEventsFromFeed(events.data);
   const selectedGoal = selected?.current_goal;
+  const coreCount = run.agents.filter((a) => (a.tier ?? 'core') === 'core').length;
+  const bgCount = run.agents.length - coreCount;
+  const notableLocations = run.locations.filter((loc) => !loc.is_open || (loc.notes && loc.notes.length > 0));
+  const displayedLocations = showAllLocations || run.locations.length <= 8
+    ? run.locations
+    : notableLocations;
 
   return (
     <Space orientation="vertical" size={24} style={{ width: '100%' }}>
@@ -169,22 +404,33 @@ export function Workbench({ runId }: { runId: string }) {
         <div className="run-stats">
           <div><span>运行状态</span><strong data-testid="run-status" data-status={run.status}>{statusNames[run.status]}</strong></div>
           <div><span>仿真时间</span><strong data-testid="sim-time" data-sim-time-ms={run.sim_time_ms}>{simTime(run.sim_time_ms)}</strong></div>
-          <div><span>参与角色</span><strong>{run.agents.length}<small>名</small></strong></div>
+          <div>
+            <span>参与角色</span>
+            <strong>
+              {run.agents.length}
+              <small>{bgCount > 0 ? `名（${coreCount}核/${bgCount}背）` : '名'}</small>
+            </strong>
+          </div>
           <div><span>已同步事件</span><strong data-testid="event-cursor">{events.data?.lastSeq ?? 0}<small>条</small></strong></div>
           {run.budget && (
             <div>
               <span>{run.simulation_mode === 'hybrid' ? '模型预算（混合）' : '模型预算（规则）'}</span>
               <strong data-testid="run-budget">
-                {run.budget.used}<small>/{run.budget.max}</small>
+                {run.budget.used}
+                <small>
+                  /{run.budget.max}
+                  {run.budget.reserved > 0 ? ` · 在途${run.budget.reserved}` : ''}
+                </small>
               </strong>
             </div>
           )}
         </div>
         {run.recovery_reason && <Alert className="editor-feedback" type="info" showIcon title="服务重启后，运行已暂停。继续前会校验配置。" />}
         {run.rule_status?.status === 'degraded' && <Alert className="editor-feedback" type="warning" showIcon
-          title={`规则评估有 ${run.rule_status.failed_jobs} 个失败任务`} description={run.rule_status.message} />}
-        <RunControls runId={runId} status={run.status} events={eventItems} connected={active} />
+          title={`规则评估有 ${run.rule_status.failed_jobs} 个失败或被拒任务`} description={run.rule_status.message} />}
+        <RunControls runId={runId} status={run.status} events={confirmationEvents} connected={active} />
       </Card>
+      <RunMetricsCard metrics={metrics.data} loading={metrics.isPending} />
       {state.isError && <Alert type="warning" showIcon title="运行状态暂时无法刷新，当前展示上次读取的结果。" description={state.error.message} />}
       <Row gutter={[24, 24]}>
         <Col xs={24} lg={mapExpanded ? 24 : 15}>
@@ -192,12 +438,20 @@ export function Workbench({ runId }: { runId: string }) {
             <CampusMap run={run} events={eventItems} connected={active} selected={selected?.agent_id} onSelect={selectAgent} />
             {!mapExpanded && (
               <>
-                <NoticeComposer runId={runId} status={run.status} events={eventItems} connected={active} />
+                <NoticeComposer runId={runId} status={run.status} events={confirmationEvents} connected={active} agents={run.agents} />
                 <Card title="事件时间线" extra={<Button size="small" disabled={!connected} loading={events.isFetching}
                   onClick={() => void events.refetch()}>补拉事件</Button>}>
                   <Typography.Paragraph type="secondary" className="section-intro">展示已生效的事实。断线后按事件序号补齐，最新事件在上方。</Typography.Paragraph>
                   {events.isError && <Alert type="warning" showIcon title="事件同步暂时失败，将自动重试。" description={events.error.message} />}
-                  {events.isPending && connected ? <Spin description="正在补拉事件…" /> : <EventTimeline events={eventItems} run={run} />}
+                  {events.isPending && connected ? <Spin description="正在补拉事件…" /> : (
+                    <EventTimeline
+                      events={eventItems}
+                      run={run}
+                      selectedAgentId={selected?.agent_id}
+                      selectedAgentName={selected?.name}
+                      totalSeq={events.data?.lastSeq ?? 0}
+                    />
+                  )}
                 </Card>
               </>
             )}
@@ -205,28 +459,131 @@ export function Workbench({ runId }: { runId: string }) {
         </Col>
         <Col xs={24} lg={mapExpanded ? 24 : 9}>
           <Space orientation="vertical" size={24} style={{ width: '100%' }}>
-            <Card title="校园角色" extra={<Typography.Text type="secondary">{run.agents.length}名</Typography.Text>}>
-              <div className="agent-grid" data-testid="agent-list">
-                {run.agents.map((agent) => (
-                  <button type="button" key={agent.agent_id} aria-pressed={agent.agent_id === selected?.agent_id}
-                    aria-label={`查看${agent.name}的记忆`} onClick={() => selectAgent(agent.agent_id)}
-                    className={`agent-button ${agent.agent_id === selected?.agent_id ? 'is-selected' : ''}`}>
-                    <span className="agent-avatar">{agent.emoji ?? agent.name.slice(0, 1)}</span>
-                    <span><strong>{agent.name}</strong><small>{agentLocation(run, agent)}</small></span>
-                  </button>
-                ))}
+            <Card
+              title="校园角色"
+              extra={
+                <Typography.Text type="secondary" data-testid="agent-filter-count">
+                  {filteredAgents.length}/{run.agents.length}名
+                </Typography.Text>
+              }
+            >
+              <div className="agent-filter-bar">
+                <Input
+                  size="small"
+                  allowClear
+                  data-testid="agent-search-input"
+                  aria-label="搜索角色"
+                  placeholder="搜索姓名、ID 或地点…"
+                  value={agentQuery}
+                  onChange={(event) => setAgentQuery(event.target.value)}
+                />
+                <div className="agent-filter-selects">
+                  {bgCount > 0 && (
+                    <Select
+                      size="small"
+                      data-testid="agent-tier-filter"
+                      aria-label="按层级筛选"
+                      value={tierFilter}
+                      style={{ flex: 1 }}
+                      virtual={false}
+                      onChange={(value: AgentTierFilter) => setTierFilter(value)}
+                      options={[
+                        { value: 'all', label: `全部层级(${run.agents.length})` },
+                        { value: 'core', label: `核心(${coreCount})` },
+                        { value: 'background', label: `背景(${bgCount})` },
+                      ]}
+                    />
+                  )}
+                  <Select
+                    size="small"
+                    data-testid="agent-status-filter"
+                    aria-label="按状态筛选"
+                    value={statusFilter}
+                    style={{ flex: 1 }}
+                    virtual={false}
+                    onChange={(value: AgentStatusFilter) => setStatusFilter(value)}
+                    options={[
+                      { value: 'all', label: '全部状态' },
+                      { value: 'talking', label: '对话中' },
+                      { value: 'moving', label: '移动中' },
+                      { value: 'activity', label: '活动中' },
+                      { value: 'idle', label: '空闲' },
+                    ]}
+                  />
+                </div>
               </div>
+              {filteredAgents.length === 0 ? (
+                <Empty description="没有匹配的角色。" image={Empty.PRESENTED_IMAGE_SIMPLE} />
+              ) : (
+                <div className="agent-scroll-box">
+                  <div className="agent-grid" data-testid="agent-list">
+                    {filteredAgents.map((agent) => {
+                      const isSelected = agent.agent_id === selected?.agent_id;
+                      const isFollowing = isSelected && followSelectedAgent;
+                      return (
+                        <div
+                          key={agent.agent_id}
+                          className={`agent-card-row ${isSelected ? 'is-selected' : ''}`}
+                        >
+                          <button
+                            type="button"
+                            aria-pressed={isSelected}
+                            aria-label={`查看${agent.name}的记忆`}
+                            onClick={() => selectAgent(agent.agent_id)}
+                            onDoubleClick={() => focusAndFollowAgent(agent.agent_id)}
+                            className="agent-card-main"
+                          >
+                            <span className="agent-avatar">{agent.emoji ?? agent.name.slice(0, 1)}</span>
+                            <span className="agent-meta">
+                              <strong>
+                                {agent.name}
+                                {(agent.tier ?? 'core') === 'core' && bgCount > 0 && (
+                                  <span className="agent-tier-pill">核</span>
+                                )}
+                              </strong>
+                              <small>{agentLocation(run, agent)}</small>
+                            </span>
+                          </button>
+                          <button
+                            type="button"
+                            className={`agent-locate-btn ${isFollowing ? 'is-following' : ''}`}
+                            data-testid={`locate-agent-${agent.agent_id}`}
+                            aria-label={`定位并跟随${agent.name}`}
+                            title="镜头定位并跟随该角色"
+                            onClick={() => focusAndFollowAgent(agent.agent_id)}
+                          >
+                            {isFollowing ? '跟随中' : '定位'}
+                          </button>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
               <div className="location-list" aria-label="校园地点">
-                {run.locations.map((location) => <Tag key={location.location_id} color={location.is_open ? undefined : 'red'}>
+                {displayedLocations.map((location) => <Tag key={location.location_id} color={location.is_open ? undefined : 'red'}>
                   {location.name}
                   {location.notes && location.notes.length > 0 ? ` · 便签${location.notes.length}` : ''}
                   {location.is_open ? '' : ' · 关闭'}
                 </Tag>)}
+                {run.locations.length > 8 && (
+                  <Button size="small" type="link" className="location-toggle-btn"
+                    onClick={() => setShowAllLocations((cur) => !cur)}>
+                    {showAllLocations ? '收起地点列表' : `展开全部 ${run.locations.length} 处地点`}
+                  </Button>
+                )}
               </div>
             </Card>
             {selected && <Card title={`${selected.name}的状态`} className="agent-detail" data-testid="agent-detail"
-              data-agent-id={selected.agent_id} data-location-id={selected.location_id ?? ''} data-action-id={selected.action?.action_id ?? ''}>
+              data-agent-id={selected.agent_id} data-location-id={selected.location_id ?? ''} data-action-id={selected.action?.action_id ?? ''}
+              extra={
+                <Button size="small" type={followSelectedAgent ? 'primary' : 'default'}
+                  onClick={() => focusAndFollowAgent(selected.agent_id)}>
+                  {followSelectedAgent ? '跟随中' : '定位跟随'}
+                </Button>
+              }>
               <dl>
+                <div><dt>层级</dt><dd>{selected.tier === 'background' ? '背景角色（规则优先）' : '核心角色（混合模型）'}</dd></div>
                 <div><dt>位置</dt><dd>{agentLocation(run, selected)}</dd></div>
                 {selected.arena_id && <div><dt>所在区域</dt><dd>{selected.arena_id}</dd></div>}
                 <div><dt>当前目标</dt><dd>{locationLabel(run, selectedGoal)}</dd></div>
@@ -240,12 +597,20 @@ export function Workbench({ runId }: { runId: string }) {
             </Card>}
             {mapExpanded && (
               <>
-                <NoticeComposer runId={runId} status={run.status} events={eventItems} connected={active} />
+                <NoticeComposer runId={runId} status={run.status} events={confirmationEvents} connected={active} agents={run.agents} />
                 <Card title="事件时间线" extra={<Button size="small" disabled={!connected} loading={events.isFetching}
                   onClick={() => void events.refetch()}>补拉事件</Button>}>
                   <Typography.Paragraph type="secondary" className="section-intro">展示已生效的事实。断线后按事件序号补齐，最新事件在上方。</Typography.Paragraph>
                   {events.isError && <Alert type="warning" showIcon title="事件同步暂时失败，将自动重试。" description={events.error.message} />}
-                  {events.isPending && connected ? <Spin description="正在补拉事件…" /> : <EventTimeline events={eventItems} run={run} />}
+                  {events.isPending && connected ? <Spin description="正在补拉事件…" /> : (
+                    <EventTimeline
+                      events={eventItems}
+                      run={run}
+                      selectedAgentId={selected?.agent_id}
+                      selectedAgentName={selected?.name}
+                      totalSeq={events.data?.lastSeq ?? 0}
+                    />
+                  )}
                 </Card>
               </>
             )}
@@ -271,7 +636,7 @@ export function Workbench({ runId }: { runId: string }) {
                   </ul>}
             </Card>}
             <Card title={selected ? `${selected.name}的观察记忆` : '观察记忆'} extra={<Tag>{memories.data?.memories.length ?? 0}条</Tag>}>
-              <Typography.Paragraph type="secondary" className="section-intro">选择角色，查看其从通知中获得的信息。</Typography.Paragraph>
+              <Typography.Paragraph type="secondary" className="section-intro">选择角色，查看其从通知与交流中获得的信息。</Typography.Paragraph>
               {memories.isError && <Alert type="warning" showIcon title="记忆暂时无法刷新，将自动重试。" description={memories.error.message} />}
               {memories.isPending && selected ? <Spin description="正在读取记忆…" />
                 : !memories.data?.memories.length ? <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="暂时没有观察记忆。通知生效后请稍候。" />

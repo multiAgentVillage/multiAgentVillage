@@ -15,6 +15,7 @@ export interface ResolvedAgentPose {
   emoji: string | null;
   activityDescription: string | null;
   chattingWith: string | null;
+  tier: 'core' | 'background';
   selected: boolean;
 }
 
@@ -55,6 +56,7 @@ export interface ProjectedAgentOverlay {
   nameplateOffsetX: number;
   nameplateOffsetY: number;
   nameplateShifted: boolean;
+  nameplateVisible: boolean;
   visible: boolean;
 }
 

@@ -189,7 +189,7 @@ def main() -> None:
                 "LLM_MODEL": cfg["DEEPSEEK_MODEL"],
                 "LLM_TIMEOUT_SECONDS": "20.0",
                 "LLM_MAX_RETRIES": "1",
-                "LLM_MAX_CONCURRENCY": "6",
+                "LLM_MAX_CONCURRENCY": "8",
                 "DECISION_JOB_LEASE_SECONDS": "60",
             },
         )

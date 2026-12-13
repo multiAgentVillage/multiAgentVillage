@@ -76,6 +76,59 @@ class RunBudgetView(ContractModel):
     max: NonNegativeInt
 
 
+class ModelCallMetricsView(ContractModel):
+    total: NonNegativeInt = 0
+    succeeded: NonNegativeInt = 0
+    failed: NonNegativeInt = 0
+    timed_out: NonNegativeInt = 0
+    cancelled: NonNegativeInt = 0
+    running: NonNegativeInt = 0
+    invalid_output: NonNegativeInt = 0
+    avg_latency_ms: float | None = None
+    p95_latency_ms: float | None = None
+    total_input_tokens: NonNegativeInt = 0
+    total_output_tokens: NonNegativeInt = 0
+
+
+class DecisionMetricsView(ContractModel):
+    model_decisions: NonNegativeInt = 0
+    rule_decisions: NonNegativeInt = 0
+    rule_fallbacks: NonNegativeInt = 0
+    pending_jobs: NonNegativeInt = 0
+    running_jobs: NonNegativeInt = 0
+    completed_jobs: NonNegativeInt = 0
+    failed_jobs: NonNegativeInt = 0
+    cancelled_jobs: NonNegativeInt = 0
+    rejected_proposals: NonNegativeInt = 0
+
+
+class StreamGroupMetricsView(ContractModel):
+    name: str
+    consumers: NonNegativeInt = 0
+    pending: NonNegativeInt = 0
+    lag: NonNegativeInt | None = None
+
+
+class RunMetricsView(ContractModel):
+    run_id: Identifier
+    status: RunStatus
+    sim_time_ms: NonNegativeInt
+    last_seq: NonNegativeInt
+    sampled_at: UtcTimestamp = Field(default_factory=lambda: datetime.now(timezone.utc))
+    simulation_mode: Literal["rule", "hybrid"] = "rule"
+    agent_count: NonNegativeInt = 0
+    core_agent_count: NonNegativeInt = 0
+    background_agent_count: NonNegativeInt = 0
+    moving_agents: NonNegativeInt = 0
+    active_conversations: NonNegativeInt = 0
+    budget: RunBudgetView
+    model_calls: ModelCallMetricsView = Field(default_factory=ModelCallMetricsView)
+    decisions: DecisionMetricsView = Field(default_factory=DecisionMetricsView)
+    outbox_unpublished: NonNegativeInt = 0
+    streams: tuple[StreamGroupMetricsView, ...] = ()
+    redis_available: bool = True
+
+
 class RunView(RunSummary):
     locations: tuple[LocationView, ...]
     agents: tuple[AgentView, ...]
@@ -126,6 +179,7 @@ class WorkbenchQueries(Protocol):
     async def events(self, run_id: str, after_seq: int, limit: int) -> EventPage: ...
     async def receipt(self, run_id: str, command_id: str) -> CommandReceipt: ...
     async def agent(self, run_id: str, agent_id: str) -> AgentDetail: ...
+    async def metrics(self, run_id: str) -> RunMetricsView: ...
 
 
 class DecisionSummaries(Protocol):

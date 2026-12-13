@@ -14,7 +14,7 @@
 | `3`（v3 当前目标） | 静态 Tiled 格子地图（`map_id` 引用）+ 后端 A\* | 1–50（目标 25） | `rule` 或 `hybrid` | 本文档冻结的全部新能力均在 `schema_version=3` 生效 |
 
 - **命令与事件信封**继续保持 `schema_version=1`，沿用既有 `CommandEnvelope`、`DomainEvent`、`FrozenJsonObject`、字符串 ID（`<= 128` 字符）与 UTC 时间规范。
-- 严禁修改已发布的 `0001_baseline.py`、`0002_core_schema.py`、`0003_w2_runtime.py`、`0004_v3_interaction.py`、`0005_memory_embeddings.py`；Stage 3.5 严格遵守**零新增数据库迁移、零新增 `EventType`、零新增 `CommandKind`**约束。
+- 严禁修改已发布的 `0001_baseline.py`、`0002_core_schema.py`、`0003_w2_runtime.py`、`0004_v3_interaction.py`、`0005_memory_embeddings.py`；Stage 3.5 与 Stage 4 均严格遵守**零新增数据库迁移、零新增 `EventType`、零新增 `CommandKind`**约束。
 
 ---
 
@@ -28,7 +28,7 @@
 - 新增公开只读接口：
   - `GET /maps` → `{items: [{map_id, version, name, width_tiles, height_tiles, tile_size_px}]}`
   - `GET /maps/{map_id}` → 返回地图 manifest（含 `sectors`、`arenas`、`spots` 与前端 Tiled 资源路径 `tiled_map_url`，**不包含完整碰撞矩阵时也可独立提供轻量视图**；前端从 `tiled_map_url` 加载完整瓦片层）
-  - `GET /templates/campus-v3` → 返回 v3 模板（支持 query 参数 `?preset=demo8|demo8_hybrid|town25`：默认 `demo8` 保留 `simulation_mode="rule"` 纯规则兼容基线；Stage 3 新增 `demo8_hybrid` 提供 8 人 `6 core + 2 background` 差异化人设、人物关系与初始私有线索信息差；Stage 4 补齐 25 人 `town25` 预设）
+  - `GET /templates/campus-v3` → 返回 v3 模板（支持 query 参数 `?preset=demo8|demo8_hybrid|town25`：默认 `demo8` 保留 `simulation_mode="rule"` 纯规则兼容基线；Stage 3 新增 `demo8_hybrid` 提供 8 人 `6 core + 2 background` 差异化人设、人物关系与初始私有线索信息差；Stage 4 补齐 25 人 `town25` 预设，含 `8 core + 17 background`、覆盖全部 26 交互点与 `0–900s` 错峰长跑日程、默认预算 `1200` 及 25 套独立程序化原创精灵 `student-1..student-25`）
 
 ### 2.2 `manifest.json` 冻结字段
 ```json
@@ -199,6 +199,8 @@ class ActionProposal(ContractModel):
 
 - **新增 1 个事件枚举**：`EventType.ACTION_COMPLETED = "ActionCompleted"`（区分“移动到达 `AgentArrived`”与“定时停留/对话/活动结束 `ActionCompleted`”）；**Stage 3.5 不新增任何 `EventType`**。
 - **既有事件启用/冻结 Payload**：
+  - `NoticePublished`（Stage 4 扩展向后兼容字段 `is_broadcast`）：
+    `{content, recipient_agent_ids, is_broadcast}`（`is_broadcast = (len(command.recipient_agent_ids) == 0)`；历史不含 `is_broadcast` 的事件按全员收件人回退推断。全体广播仍为全部角色落库记忆，但仅唤醒 `core` 角色入队决策，`_should_allow_model` 同步阻断 `background` 调模型；定向通知 `is_broadcast=false` 可精准唤醒并升级指定 `background` 角色调用 LLM）。
   - `MessageDelivered`（已在 `0002` CHECK 约束内）：
     `{conversation_id, turn, from_agent_id, to_agent_id, message, end_conversation, location_id, arena_id, position, emoji}`
   - `AgentObserved`（已在 `0002` CHECK 约束内）：
@@ -332,7 +334,8 @@ class ActionProposal(ContractModel):
 | `LLM_MODEL` | `""` | 对话决策模型名称 |
 | `LLM_TIMEOUT_SECONDS` | `20.0` | 单次模型请求超时 |
 | `LLM_MAX_RETRIES` | `1` | 网络/5xx/429 最大重试次数 |
-| `LLM_MAX_CONCURRENCY` | `6` | `cognition` 进程全局并发模型调用信号量上限 |
+| `LLM_MAX_CONCURRENCY` | `8` | `cognition` 进程全局上游 LLM 并发信号量上限（Stage 4 从 `6` 校准为 `8`，与 `RuleJobWorker` 在途槽位 `DECISION_WORKER_CONCURRENCY >= 16` 解耦，防止慢 LLM 阻塞背景规则任务） |
+| `DECISION_WORKER_CONCURRENCY` | `max(16, 2*LLM_MAX_CONCURRENCY)` | `RuleJobWorker` 在途并发任务槽位上限（默认 `16`），确保 `background` 纯规则任务零队头阻塞 |
 | `DECISION_JOB_LEASE_SECONDS` | `60` | `DecisionJob` 租约秒数（配置校验须严格大于 `LLM_TIMEOUT_SECONDS * (1 + LLM_MAX_RETRIES)`） |
 | `EMBEDDING_ENABLED` | `false` | Embedding 语义相关性总开关；默认关闭自动退化为 `topic_overlap` |
 | `EMBEDDING_BASE_URL` | `""` | OpenAI 兼容 `/embeddings` 根地址（可与 `LLM_BASE_URL` 分开配置不同供应商） |
@@ -342,18 +345,19 @@ class ActionProposal(ContractModel):
 | `EMBEDDING_BATCH_MAX_TEXTS` | `16` | 单次检索前惰性补齐的最大新记忆条数上限（不含查询文本） |
 
 ### 7.2 25 人并发与数据库性能要求
-1. **并发任务执行（`5A`）**：`RuleJobWorker` 必须从串行循环改造为异步在途任务池（受 `asyncio.Semaphore(LLM_MAX_CONCURRENCY)` 限制，单个慢 LLM 请求不阻塞空闲槽位继续认领新任务），保留 `uq_decision_jobs_unfinished_agent` 防止单角色并发双任务，租约取 `DECISION_JOB_LEASE_SECONDS`（默认 60s）。
+1. **并发任务执行（`5A` & `5B`）**：`RuleJobWorker` 运行异步在途任务池（默认 `DECISION_WORKER_CONCURRENCY = max(16, 2 * LLM_MAX_CONCURRENCY)`），同时 `DecisionService` 在真实上游 LLM HTTP 调用处施加 `asyncio.Semaphore(LLM_MAX_CONCURRENCY)`（默认 `8`），彻底消除慢 LLM 对 `background` 规则任务的队头阻塞；保留 `uq_decision_jobs_unfinished_agent` 防止单角色并发双任务，租约取 `DECISION_JOB_LEASE_SECONDS`（默认 60s）；连接池与批大小同步校准（`DB_POOL_SIZE=10`、`DB_MAX_OVERFLOW=20`、`SCHEDULER_COMMAND_BATCH_SIZE=64`、`OUTBOX_BATCH_SIZE=100`、`STREAM_CONSUME_BATCH_SIZE=100`）。
 2. **预算原子预留与孤儿回收**：
    - 按**单次真实上游 HTTP 请求**（含 retry 的每次 `attempt`）在短事务内持 `runs` 锁检查 `model_requests_used + model_requests_reserved < max_model_requests`，成功则 `model_requests_reserved += 1` 并写入 `model_calls(attempt=n, request_status='running')`；
    - 请求结束后（无论成功、超时或异常）在独立短事务内持 `runs` 锁扣减 `model_requests_reserved = max(0, reserved - 1)`、累加 `model_requests_used += 1` 并结算 `model_calls`（`succeeded | timed_out | failed`，保留真实 `latency_ms` 与真实/可空 Token）；
    - 当 `DecisionJob` 租约过期被回收、`RunStopped` 或 `cognition` 启动恢复时，自动将对应残留 `running` 的 `model_calls` 标记为 `cancelled` 并同步扣减 `runs.model_requests_reserved`，防止进程异常退出造成预算永久泄漏。
-3. **脏写优化（`5B`）**：`PostgresWorldRepository` 追踪被修改的 `dirty_agent_ids` 与 `dirty_location_ids`，`save()` 仅写回脏行；`advance_time` 仅更新 `action_type == "MOVE"` 的移动中角色位置，避免 25 人每 250ms 全量深拷贝与全表更新拖长排他锁。
+3. **脏写与读热路径优化（`5B`）**：`CampusWorld` 显式追踪被修改的 `dirty_agent_ids`、`dirty_location_ids` 与 `dirty_activity_ids`，`PostgresWorldRepository.save()` 仅写回脏行并做字段级变更比对，`load()` 免除只读 `config_snapshot` 与静态地点/活动的冗余深拷贝及 `RUNNING` 态多余 `RunStarted` 查询；`advance_time` 仅更新 `action_type == "MOVE"` 的移动中角色位置；`DecisionReadService.run_summaries()` 使用 PostgreSQL `DISTINCT ON (agent_id)` 与 SQL 聚合，避免 500ms `/state` 轮询随长跑退化为全表扫描。
 
 ### 7.3 只读视图 DTO 扩展（向后兼容旧前端）
 - `RunView` 新增可选/默认字段：`map_id: str | None = None`、`simulation_mode: Literal["rule", "hybrid"] = "rule"`、`budget: {used, reserved, max} | None = None`。
 - `LocationView` 新增：`sector_id: str | None = None`、`arena_id: str | None = None`、`object_name: str | None = None`、`notes: tuple[LocationNoteView, ...] = ()`。
 - `AgentView` / `AgentDetail` 新增：`sprite_key: str = "default"`、`tier: Literal["core", "background"] = "core"`、`arena_id: str | None = None`、`emoji: str | None = None`、`activity_description: str | None = None`、`chatting_with: str | None = None`（按 `active_conversation` 未过期租约或活跃 `TALK` 计算）；`AgentView.current_goal` 优先读取 `agent_states.plan["dynamic_schedule"]` 中的下一条待办（无则回退静态 `profile["schedule"]`）；`AgentDetail` 新增向后兼容可选字段 `schedule: tuple[AgentScheduleView, ...] = ()`（每项含 `{schedule_id, at_sim_time_ms, target_location_id, target_location_name, description, priority, source}`，只读展示当前待办日程）；放宽 `LastDecisionView.source` 为 `"rule" | "model"`、`action` 为 `"MOVE" | "TALK" | "WAIT" | "JOIN_ACTIVITY"` 并增加可选 `emoji`、`activity_description`、`message`；放宽 `DecisionStatus.source` 为 `"rule" | "model"`、`RuleStatus.mode` 为 `"rule" | "hybrid"`；`MemoryView` 新增向后兼容可选字段 `importance: NonNegativeInt = 0`（透出基线或模型重评后的记忆重要度）。
-- **前端渲染与工作台硬规则（Phaser 3，已于 Stage 2 落地冻结，Stage 3.5 轻量增强）**：
+- 新增独立只读可观测接口 `GET /runs/{run_id}/metrics`（与 500ms `/state` 热路径解耦）：返回 `RunMetricsView`，含 `budget`（`used/reserved/max`）、`model_calls`（`total/succeeded/failed/timed_out/cancelled/running/invalid_output/avg_latency_ms/p95_latency_ms/total_input_tokens/total_output_tokens`）、`decisions`（`model_decisions/rule_decisions/rule_fallbacks/pending_jobs/running_jobs/completed_jobs/failed_jobs/cancelled_jobs/rejected_proposals`）、`outbox_unpublished` 与 Redis Streams `display`/`cognition` 消费组 `{name, consumers, pending, lag}`（`redis_available` 断链降级不报 500）。
+- **前端渲染与工作台硬规则（Phaser 3，已于 Stage 2 落地冻结，Stage 3.5 & Stage 4 增强）**：
   - 位置与时钟纠偏复用 `map-motion.ts` + 框架无关的 `CampusMotionEngine`（`motion-engine.ts`）驱动 `segments` 折线插值，由 Phaser 3 单帧循环同步四向行走动画与 HTML/DOM 叠加层投影（不在 60fps 循环中触发 React 重渲染）；行走方向由当前折线段 `(dx, dy)` 决定；
   - 对话气泡只由权威 `events` 中的 `MessageDelivered` 驱动（开发态 / `?previewBubbles=1` 可启用本地只读预览样本），头顶徽章同时兼容 `emoji` 与纯 `activity_description` 悬停提示；工作台事件时间线补齐 `ActionInterrupted`（`conversation_partner_left` / `conversation_timeout`）中文描述，并在角色详情侧栏以纯文本只读展示 `AgentDetail.schedule` 后续日程列表；所有动态文本严格按 React 纯文本渲染（防 XSS），支持仿真时钟自动淡出、多气泡防遮挡及低缩放紧凑名牌确定性防遮挡（不篡改外层锚点世界坐标）；
   - `PAUSED` / `FINISHED` / `FAILED` / 断线时必须立刻停止动画帧外推并冻结显示时钟、气泡倒计时与权威角色坐标；行走途中 `PAUSED` 刷新页面时，坐标严格锁定服务端 `agent.position`（零跳变），同时按未完成 `MoveAction` 当前折线段还原四向朝向。

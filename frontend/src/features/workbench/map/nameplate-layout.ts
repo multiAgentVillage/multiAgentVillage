@@ -18,6 +18,7 @@ export interface NameplateLayoutInput {
   selected: boolean;
   compact: boolean;
   hasOverheadBadge: boolean;
+  priority?: number;
 }
 
 export interface NameplateLayoutPlacement {
@@ -101,6 +102,7 @@ export function resolveNameplateLayout(
 ): NameplateLayoutPlacement[] {
   const ordered = [...items].sort((a, b) =>
     ((b.selected ? 1 : 0) - (a.selected ? 1 : 0))
+    || ((b.priority ?? 0) - (a.priority ?? 0))
     || a.agentId.localeCompare(b.agentId),
   );
 

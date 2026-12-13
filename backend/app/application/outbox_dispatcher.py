@@ -30,3 +30,13 @@ class OutboxDispatcher:
             await self.queue.sent(item.outbox_id)
             published += 1
         return published
+
+    async def drain(self, max_events: int = 100) -> int:
+        """Drain up to max_events across sequential per-run claim rounds in one tick."""
+        published = 0
+        while published < max_events:
+            sent_in_round = await self.dispatch_once(limit=max_events - published)
+            if sent_in_round <= 0:
+                break
+            published += sent_in_round
+        return published

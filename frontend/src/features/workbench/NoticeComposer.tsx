@@ -1,9 +1,9 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Alert, Button, Card, Input, Space, Tag, Typography } from 'antd';
-import { useEffect, useRef, useState } from 'react';
+import { Alert, Button, Card, Input, Select, Space, Tag, Typography } from 'antd';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { ApiError } from '../../api/client';
 import { getCommand, publishNotice } from '../../api/simulation';
-import type { DomainEvent, NoticeRequest, RunStatus } from '../../api/simulation';
+import type { AgentSummary, DomainEvent, NoticeRequest, RunStatus } from '../../api/simulation';
 import { findAppliedNotice, makeNoticeRequest, newRequestId } from './event-state';
 
 interface Attempt {
@@ -20,20 +20,23 @@ function restoreAttempt(runId: string): Attempt | undefined {
       || value.request.type !== 'PublishNotice' || value.request.schema_version !== 1
       || typeof value.request.payload?.content !== 'string'
       || !Array.isArray(value.request.payload.recipient_agent_ids)
-      || value.request.payload.recipient_agent_ids.length !== 0
+      || !value.request.payload.recipient_agent_ids.every((id) => typeof id === 'string')
       || !['sending', 'accepted', 'uncertain', 'rejected', 'error'].includes(value.phase)) return undefined;
     if (value.commandId !== undefined && typeof value.commandId !== 'string') return undefined;
     return { ...value, phase: value.phase === 'sending' ? 'uncertain' : value.phase };
   } catch { return undefined; }
 }
 
-export function NoticeComposer({ runId, status, events, connected }: {
-  runId: string; status: RunStatus; events: DomainEvent[]; connected: boolean;
+export function NoticeComposer({ runId, status, events, connected, agents = [] }: {
+  runId: string; status: RunStatus; events: DomainEvent[]; connected: boolean; agents?: AgentSummary[];
 }) {
   const client = useQueryClient();
   const [attempt, setAttempt] = useState<Attempt | undefined>(() => restoreAttempt(runId));
   const [content, setContent] = useState(() => restoreAttempt(runId)?.request.payload.content
-    ?? '读书会将在活动室举行，欢迎同学们参加。');
+    ?? '读书会将在图书馆静谧研习隔间举行，欢迎同学们参加。');
+  const [recipientIds, setRecipientIds] = useState<string[]>(
+    () => restoreAttempt(runId)?.request.payload.recipient_agent_ids ?? [],
+  );
   const appliedEvent = findAppliedNotice(events, attempt?.commandId);
   const inFlight = useRef(false);
   const mutation = useMutation({
@@ -58,6 +61,27 @@ export function NoticeComposer({ runId, status, events, connected }: {
       setAttempt((current) => current ? { ...current, phase: 'rejected', reason } : current);
     }
   }, [receipt.data?.status, receipt.data?.reason]);
+
+  const validAgentIdSet = useMemo(() => new Set(agents.map((a) => a.agent_id)), [agents]);
+  const effectiveRecipients = useMemo(
+    () => recipientIds.filter((id) => validAgentIdSet.has(id)),
+    [recipientIds, validAgentIdSet],
+  );
+  const coreAgentIds = useMemo(
+    () => agents.filter((a) => (a.tier ?? 'core') === 'core').map((a) => a.agent_id),
+    [agents],
+  );
+  const selectedBackgroundCount = useMemo(
+    () => agents.filter((a) => a.tier === 'background' && effectiveRecipients.includes(a.agent_id)).length,
+    [agents, effectiveRecipients],
+  );
+  const recipientOptions = useMemo(
+    () => agents.map((agent) => ({
+      value: agent.agent_id,
+      label: `${agent.name}（${agent.tier === 'background' ? '背景' : '核心'} · ${agent.location_name ?? '移动中'}）`,
+    })),
+    [agents],
+  );
 
   async function send(request: NoticeRequest) {
     if (!connected || inFlight.current) return;
@@ -84,6 +108,7 @@ export function NoticeComposer({ runId, status, events, connected }: {
 
   const waiting = !appliedEvent && (attempt?.phase === 'sending' || attempt?.phase === 'accepted');
   const locked = waiting || attempt?.phase === 'uncertain';
+  const isTargeted = effectiveRecipients.length > 0;
   const label = appliedEvent ? '已生效'
     : attempt?.phase === 'accepted' ? '已接收'
     : attempt?.phase === 'rejected' ? '已拒绝'
@@ -93,22 +118,75 @@ export function NoticeComposer({ runId, status, events, connected }: {
     ? 'error' : attempt?.phase === 'uncertain' ? 'warning' : 'info';
 
   return (
-    <Card title="发布活动通知" className="notice-card" extra={<Tag color="cyan">全体角色</Tag>}>
+    <Card
+      title="发布活动通知"
+      className="notice-card"
+      extra={isTargeted
+        ? <Tag color="purple">定向 {effectiveRecipients.length} 人</Tag>
+        : <Tag color="cyan">全体广播</Tag>}
+    >
       <form onSubmit={(event) => {
         event.preventDefault();
         if (!locked && content.trim() && status === 'RUNNING') {
-          void send(makeNoticeRequest(content, newRequestId()));
+          void send(makeNoticeRequest(content, newRequestId(), effectiveRecipients));
         }
       }}>
+        {agents.length > 0 && (
+          <div className="notice-recipient-bar">
+            <div className="notice-recipient-head">
+              <label className="field-label" htmlFor="notice-recipients" style={{ marginBottom: 0 }}>
+                收件范围（留空为全体广播）
+              </label>
+              <Space size={6}>
+                <Button size="small" type={!isTargeted ? 'primary' : 'default'} ghost={!isTargeted}
+                  disabled={locked} data-testid="notice-select-broadcast"
+                  onClick={() => setRecipientIds([])}>
+                  全体广播
+                </Button>
+                {coreAgentIds.length > 0 && coreAgentIds.length < agents.length && (
+                  <Button size="small" disabled={locked} data-testid="notice-select-core"
+                    onClick={() => setRecipientIds(coreAgentIds)}>
+                    仅核心({coreAgentIds.length})
+                  </Button>
+                )}
+              </Space>
+            </div>
+            <Select
+              id="notice-recipients"
+              data-testid="notice-recipients"
+              mode="multiple"
+              allowClear
+              showSearch
+              optionFilterProp="label"
+              maxTagCount="responsive"
+              style={{ width: '100%' }}
+              placeholder="留空发送全体广播；或搜索选择 1–25 名定向收件角色"
+              value={effectiveRecipients}
+              options={recipientOptions}
+              disabled={locked}
+              onChange={(values: string[]) => setRecipientIds(values)}
+            />
+          </div>
+        )}
         <label className="field-label" htmlFor="notice-content">通知内容</label>
         <Input.TextArea id="notice-content" value={content} onChange={(event) => setContent(event.target.value)}
           rows={3} maxLength={2000} showCount disabled={locked}
-          placeholder="例如：读书会将在活动室举行，欢迎同学们参加。" />
+          placeholder="例如：读书会改到图书馆静谧研习隔间举行，欢迎同学们参加。" />
         <div className="composer-actions">
-          <Typography.Text type="secondary">通知生效后，角色会分别形成观察记忆。</Typography.Text>
-          <Button type="primary" htmlType="submit" aria-label="发布全体通知"
+          <Typography.Text type="secondary">
+            {isTargeted
+              ? (selectedBackgroundCount > 0
+                ? `定向通知：已选 ${effectiveRecipients.length} 人（含 ${selectedBackgroundCount} 名背景角色，将升级触发模型响应）。`
+                : `定向通知：仅发送给已选 ${effectiveRecipients.length} 名角色并唤醒决策。`)
+              : '全体广播：全员写入记忆；仅唤醒核心角色自主决策，背景角色不消耗模型预算。'}
+          </Typography.Text>
+          <Button type="primary" htmlType="submit"
+            aria-label={isTargeted ? '发布定向通知' : '发布全体通知'}
+            data-testid="notice-submit"
             aria-busy={attempt?.phase === 'sending'} loading={attempt?.phase === 'sending'}
-            disabled={!connected || locked || !content.trim() || status !== 'RUNNING'}>发布全体通知</Button>
+            disabled={!connected || locked || !content.trim() || status !== 'RUNNING'}>
+            {isTargeted ? `发布定向通知（${effectiveRecipients.length}人）` : '发布全体通知'}
+          </Button>
         </div>
         {status !== 'RUNNING' && <Alert type="warning" showIcon title="当前运行未处于运行中状态，暂不能发布通知。" />}
       </form>

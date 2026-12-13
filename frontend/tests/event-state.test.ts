@@ -1,7 +1,12 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import type { DomainEvent } from '../src/api/simulation.ts';
-import { appendContiguousEvents, findAppliedNotice, makeNoticeRequest } from '../src/features/workbench/event-state.ts';
+import {
+  appendContiguousEvents,
+  confirmationEventsFromFeed,
+  findAppliedNotice,
+  makeNoticeRequest,
+} from '../src/features/workbench/event-state.ts';
 
 function event(seq: number, overrides: Partial<DomainEvent> = {}): DomainEvent {
   return {
@@ -53,4 +58,33 @@ test('reusing a request preserves its identifier and exact original notice text'
   assert.deepEqual(request.payload.recipient_agent_ids, []);
   assert.equal(request.type, 'PublishNotice');
   assert.equal(request.schema_version, 1);
+
+  const targeted = makeNoticeRequest('定向测试', 'req-targeted', ['zhao-hang', 'chen-yu', 'zhao-hang', '']);
+  assert.deepEqual(targeted.payload.recipient_agent_ids, ['zhao-hang', 'chen-yu']);
+});
+
+test('bounded sliding window evicts old events while preserving contiguous seq and command confirmations', () => {
+  const initialEvents: DomainEvent[] = [
+    event(1, { type: 'RunStarted', causation_id: 'cmd-start' }),
+    event(2, { type: 'NoticePublished', causation_id: 'cmd-notice-1' }),
+    ...Array.from({ length: 12 }, (_, idx) => event(idx + 3, {
+      type: 'AgentArrived',
+      causation_id: `cmd-move-${idx}`,
+    })),
+  ];
+  const feed = appendContiguousEvents({ items: [], lastSeq: 0 }, initialEvents, 'run-a', 5);
+  assert.equal(feed.lastSeq, 14);
+  assert.equal(feed.items.length, 5);
+  assert.deepEqual(feed.items.map((e) => e.seq), [10, 11, 12, 13, 14]);
+
+  // Evicted RunStarted & NoticePublished remain available via confirmationEventsFromFeed
+  const confirmations = confirmationEventsFromFeed(feed);
+  assert.equal(findAppliedNotice(confirmations, 'cmd-notice-1')?.seq, 2);
+  assert.ok(confirmations.some((e) => e.type === 'RunStarted' && e.causation_id === 'cmd-start'));
+
+  // Contiguous next event appends cleanly; gap still throws; old evicted seq duplicate is ignored safely
+  const next = appendContiguousEvents(feed, [event(1, { type: 'RunStarted', causation_id: 'cmd-start' }), event(15, { type: 'AgentArrived' })], 'run-a', 5);
+  assert.equal(next.lastSeq, 15);
+  assert.equal(next.items.length, 5);
+  assert.throws(() => appendContiguousEvents(next, [event(17, { type: 'AgentArrived' })], 'run-a', 5), /不连续/);
 });

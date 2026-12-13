@@ -3,7 +3,7 @@
  *
  * Outputs (100% project-original pixel assets, easy to replace later):
  *   - frontend/public/maps/campus-grid-v1/tileset.png   (256x32: 8 tiles x 32x32)
- *   - frontend/public/sprites/{default,student-1..student-8}.png (96x128: 3x4 frames of 32x32)
+ *   - frontend/public/sprites/{default,student-1..student-25}.png (96x128: 3x4 frames of 32x32)
  */
 import fs from 'node:fs';
 import path from 'node:path';
@@ -318,6 +318,74 @@ const SPRITE_PALETTES = {
   'student-8': { // 许安 - 复古砖红棒球服
     hair: '#4a3525', hairHi: '#6b4e38', skin: '#f5cfa8', skinShade: '#dba578',
     coat: '#b85042', coatShade: '#8c372b', accent: '#f0ead6', pants: '#2f3d4c', shoe: '#24211f', style: 'cap',
+  },
+  'student-9': { // 海军蓝针织衫
+    hair: '#1f2937', hairHi: '#374151', skin: '#f6d2b4', skinShade: '#dda782',
+    coat: '#284b63', coatShade: '#1b3445', accent: '#f4e8c1', pants: '#353e4a', shoe: '#1f2329', style: 'short',
+  },
+  'student-10': { // 薄荷绿开衫 + 长发
+    hair: '#4e3529', hairHi: '#704e3d', skin: '#fbe1cc', skinShade: '#e2b695',
+    coat: '#4aa38b', coatShade: '#347866', accent: '#fff7e6', pants: '#45515e', shoe: '#2f2925', style: 'long',
+  },
+  'student-11': { // 焦糖棕风衣 + 马尾
+    hair: '#3b241d', hairHi: '#5c3a30', skin: '#f7d5b7', skinShade: '#dea982',
+    coat: '#b67243', coatShade: '#8a522c', accent: '#f6ebd5', pants: '#3b3c4a', shoe: '#2b201b', style: 'ponytail',
+  },
+  'student-12': { // 靛蓝工装夹克 + 鸭舌帽
+    hair: '#242b38', hairHi: '#3e4a61', skin: '#f1c7a4', skinShade: '#d6a076',
+    coat: '#3d5a99', coatShade: '#2b406e', accent: '#f3c669', pants: '#2c3642', shoe: '#1f242b', style: 'cap',
+  },
+  'student-13': { // 珊瑚橙卫衣
+    hair: '#3e2d24', hairHi: '#5e4538', skin: '#f9dac0', skinShade: '#e0b08d',
+    coat: '#d96b52', coatShade: '#ae4e38', accent: '#faf2dc', pants: '#36454f', shoe: '#282320', style: 'short',
+  },
+  'student-14': { // 灰绿风衣 + 长发
+    hair: '#29303b', hairHi: '#445063', skin: '#fae0c9', skinShade: '#e0b695',
+    coat: '#6c8c78', coatShade: '#4e6958', accent: '#f3e7cb', pants: '#38414c', shoe: '#25282c', style: 'long',
+  },
+  'student-15': { // 梅子红学院衫 + 马尾
+    hair: '#342433', hairHi: '#543c52', skin: '#f7d6bc', skinShade: '#ddae8c',
+    coat: '#8f4767', coatShade: '#69314a', accent: '#f7e5c3', pants: '#373b4d', shoe: '#271e26', style: 'ponytail',
+  },
+  'student-16': { // 暖沙色冲锋衣 + 鸭舌帽
+    hair: '#3d3025', hairHi: '#5c4939', skin: '#f0c5a1', skinShade: '#d49d74',
+    coat: '#c29b61', coatShade: '#967442', accent: '#284a54', pants: '#34404a', shoe: '#25211d', style: 'cap',
+  },
+  'student-17': { // 湖蓝衬衫
+    hair: '#222c36', hairHi: '#394a5b', skin: '#f8d7bc', skinShade: '#dfaf8c',
+    coat: '#3588a8', coatShade: '#25647d', accent: '#f4f8fa', pants: '#303e4d', shoe: '#1e252c', style: 'short',
+  },
+  'student-18': { // 奶油黄针织 + 长发
+    hair: '#5a3d2b', hairHi: '#7a553e', skin: '#fbe2cd', skinShade: '#e3b896',
+    coat: '#d9b85b', coatShade: '#b0913d', accent: '#3d5a5e', pants: '#49525e', shoe: '#332922', style: 'long',
+  },
+  'student-19': { // 松柏绿运动服 + 鸭舌帽
+    hair: '#272a28', hairHi: '#424744', skin: '#f2c8a4', skinShade: '#d7a177',
+    coat: '#336b58', coatShade: '#224a3c', accent: '#e8d79b', pants: '#2f3a3f', shoe: '#1f2422', style: 'cap',
+  },
+  'student-20': { // 藕荷紫衬衫 + 马尾
+    hair: '#3a2d40', hairHi: '#594763', skin: '#fae0c8', skinShade: '#e1b592',
+    coat: '#957dad', coatShade: '#6f5a85', accent: '#fbf4ea', pants: '#3d4254', shoe: '#292530', style: 'ponytail',
+  },
+  'student-21': { // 石墨灰西装外套
+    hair: '#23262b', hairHi: '#3d424a', skin: '#f4cda9', skinShade: '#d9a47a',
+    coat: '#566470', coatShade: '#3c4750', accent: '#d8b67c', pants: '#2d353d', shoe: '#1d2126', style: 'short',
+  },
+  'student-22': { // 晴空蓝开衫 + 长发
+    hair: '#4a352a', hairHi: '#6b4e3e', skin: '#fbe1cc', skinShade: '#e2b796',
+    coat: '#629ec9', coatShade: '#45789e', accent: '#fff7e8', pants: '#414d5c', shoe: '#2d2724', style: 'long',
+  },
+  'student-23': { // 铁锈红工装 + 鸭舌帽
+    hair: '#33251e', hairHi: '#523c31', skin: '#f1c6a2', skinShade: '#d69e74',
+    coat: '#a64d3d', coatShade: '#7a3529', accent: '#eeddb6', pants: '#343c44', shoe: '#241e1b', style: 'cap',
+  },
+  'student-24': { // 苔藓绿马甲 + 马尾
+    hair: '#3d3326', hairHi: '#5e4f3b', skin: '#f8d9be', skinShade: '#dfb18d',
+    coat: '#768f4c', coatShade: '#566b35', accent: '#f7efd7', pants: '#3c4246', shoe: '#28251e', style: 'ponytail',
+  },
+  'student-25': { // 藏青条纹毛衣
+    hair: '#222533', hairHi: '#3b4059', skin: '#f5d0b0', skinShade: '#dda780',
+    coat: '#3b4d7a', coatShade: '#293657', accent: '#e5a96b', pants: '#2f3644', shoe: '#1e2129', style: 'short',
   },
 };
 

@@ -4,12 +4,34 @@ import type { SpeechBubbleModel } from './types.ts';
 export const BUBBLE_DEFAULT_DURATION_MS = 4_500;
 export const BUBBLE_FADE_MS = 600;
 export const BUBBLE_MAX_CHARS = 160;
+export const MAX_CONCURRENT_BUBBLES = 4;
 const CLOCK_LEAD_TOLERANCE_MS = 1_000;
 
 export interface ExtractBubbleOptions {
   durationMs?: number;
   fadeMs?: number;
   previewEvents?: readonly DomainEvent[];
+  selectedAgentId?: string;
+  maxBubbles?: number;
+}
+
+/**
+ * Pre-filters only recent MessageDelivered events when the feed changes so the
+ * 60fps Phaser loop never scans thousands of historical events every frame.
+ */
+export function indexDialogueEvents(
+  events: readonly DomainEvent[],
+  maxEvents: number = 80,
+): DomainEvent[] {
+  const result: DomainEvent[] = [];
+  for (let i = events.length - 1; i >= 0 && result.length < maxEvents; i -= 1) {
+    const event = events[i];
+    if (event.type === 'MessageDelivered') {
+      result.push(event);
+    }
+  }
+  result.reverse();
+  return result;
 }
 
 export function normalizeBubbleText(raw: unknown): string {
@@ -88,6 +110,17 @@ export function extractSpeechBubbles(
       opacity,
       isPreview,
     });
+  }
+
+  const maxBubbles = options.maxBubbles;
+  const selectedId = options.selectedAgentId;
+  if (typeof maxBubbles === 'number' && maxBubbles > 0 && bubbles.length > maxBubbles) {
+    bubbles.sort((a, b) =>
+      ((b.agentId === selectedId ? 1 : 0) - (a.agentId === selectedId ? 1 : 0))
+      || (b.startedAtMs - a.startedAtMs)
+      || a.agentId.localeCompare(b.agentId),
+    );
+    bubbles.length = maxBubbles;
   }
 
   return bubbles.sort((a, b) => a.startedAtMs - b.startedAtMs || a.agentId.localeCompare(b.agentId));

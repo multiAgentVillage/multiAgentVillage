@@ -6,12 +6,15 @@ interface MapToolbarProps {
   selectedAgentName?: string;
   followSelectedAgent: boolean;
   showLabels: boolean;
+  showAllNameplates: boolean;
+  hasBackgroundAgents: boolean;
   expanded: boolean;
   previewAvailable: boolean;
   previewEnabled: boolean;
   onCameraCommand: (kind: CameraCommandKind) => void;
   onToggleFollow: () => void;
   onToggleLabels: () => void;
+  onToggleAllNameplates: () => void;
   onToggleExpand: () => void;
   onTogglePreview: () => void;
 }
@@ -21,12 +24,15 @@ export function MapToolbar({
   selectedAgentName,
   followSelectedAgent,
   showLabels,
+  showAllNameplates,
+  hasBackgroundAgents,
   expanded,
   previewAvailable,
   previewEnabled,
   onCameraCommand,
   onToggleFollow,
   onToggleLabels,
+  onToggleAllNameplates,
   onToggleExpand,
   onTogglePreview,
 }: MapToolbarProps) {
@@ -85,6 +91,21 @@ export function MapToolbar({
         >
           地标标签
         </Button>
+
+        {hasBackgroundAgents && (
+          <Tooltip title="低缩放(<60%)默认仅显示核心/选中/对话名牌；开启后展示全部角色名牌">
+            <Button
+              size="small"
+              type={showAllNameplates ? 'primary' : 'default'}
+              ghost={showAllNameplates}
+              data-testid="map-all-nameplates-toggle"
+              aria-pressed={showAllNameplates}
+              onClick={onToggleAllNameplates}
+            >
+              全部名牌
+            </Button>
+          </Tooltip>
+        )}
 
         {previewAvailable && (
           <Tooltip title="仅前端本地只读预览：注入示例对话气泡与特殊字符，不写入后端">

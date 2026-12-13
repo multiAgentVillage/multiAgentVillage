@@ -66,6 +66,7 @@ export function MapOverlayLayer({
 
       const nameplate = nameplateNodes.current.get(agentId);
       if (nameplate) {
+        nameplate.style.visibility = proj.nameplateVisible ? 'visible' : 'hidden';
         nameplate.style.transform = `translate3d(${proj.nameplateOffsetX}px, ${proj.nameplateOffsetY}px, 0)`;
         nameplate.dataset.shifted = String(proj.nameplateShifted);
       }
@@ -176,7 +177,8 @@ export function MapOverlayLayer({
                   else nameplateNodes.current.delete(agent.agentId);
                 }}
                 type="button"
-                className={`pixel-nameplate${agent.selected ? ' is-selected' : ''}`}
+                className={`pixel-nameplate${agent.selected ? ' is-selected' : ''}${agent.tier === 'core' ? ' is-core' : ' is-background'}`}
+                data-tier={agent.tier}
                 aria-label={`定位${agent.name}`}
                 aria-pressed={agent.selected}
                 onClick={() => onSelectAgent(agent.agentId)}

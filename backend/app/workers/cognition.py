@@ -62,6 +62,7 @@ def build_cognition_loops(resources: Resources) -> tuple[Loop, ...]:
         max_retries=settings.llm_max_retries,
         provider_name=settings.llm_provider,
         model_name=settings.llm_model,
+        llm_max_concurrency=settings.llm_max_concurrency,
     )
     job_store = PostgresRuleJobStore(
         sessions,
@@ -72,7 +73,7 @@ def build_cognition_loops(resources: Resources) -> tuple[Loop, ...]:
         job_store,
         reader,
         decisions,
-        max_concurrency=settings.llm_max_concurrency,
+        max_concurrency=settings.effective_worker_concurrency,
         reclaim_orphans=budget.reclaim_orphans,
     )
 

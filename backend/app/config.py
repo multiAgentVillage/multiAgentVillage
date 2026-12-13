@@ -24,7 +24,7 @@ class Settings(BaseSettings):
     consumer_retry_idle_ms: int = Field(default=1000, ge=100)
     consumer_reconcile_interval_seconds: float = Field(default=3.0, gt=0)
 
-    # --- Stage 3 LLM & concurrency settings (backend-only; never expose via VITE_*) ---
+    # --- Stage 3/4 LLM & 25-agent concurrency settings (backend-only; never expose via VITE_*) ---
     llm_enabled: bool = False
     llm_provider: Literal["openai_compatible"] = "openai_compatible"
     llm_base_url: str = ""
@@ -32,8 +32,16 @@ class Settings(BaseSettings):
     llm_model: str = ""
     llm_timeout_seconds: float = Field(default=20.0, gt=0)
     llm_max_retries: int = Field(default=1, ge=0, le=5)
-    llm_max_concurrency: int = Field(default=6, ge=1, le=64)
+    llm_max_concurrency: int = Field(default=8, ge=1, le=64)
+    decision_worker_concurrency: int | None = Field(default=None, ge=1, le=128)
     decision_job_lease_seconds: int = Field(default=60, ge=5, le=600)
+
+    # --- Stage 4 DB pool & batch throughput calibration ---
+    db_pool_size: int = Field(default=10, ge=2, le=64)
+    db_max_overflow: int = Field(default=20, ge=0, le=128)
+    scheduler_command_batch_size: int = Field(default=64, ge=1, le=256)
+    outbox_batch_size: int = Field(default=100, ge=1, le=500)
+    stream_consume_batch_size: int = Field(default=100, ge=1, le=500)
 
     # --- Stage 3 optional Embedding settings (auto-fallback to topic_overlap when disabled) ---
     embedding_enabled: bool = False
@@ -46,6 +54,11 @@ class Settings(BaseSettings):
     @field_validator("database_url", mode="before")
     @classmethod
     def empty_database_url(cls, value: object) -> object:
+        return None if isinstance(value, str) and not value.strip() else value
+
+    @field_validator("decision_worker_concurrency", mode="before")
+    @classmethod
+    def empty_decision_worker_concurrency(cls, value: object) -> object:
         return None if isinstance(value, str) and not value.strip() else value
 
     @field_validator("database_url")
@@ -74,6 +87,12 @@ class Settings(BaseSettings):
             if not self.embedding_model.strip():
                 raise ValueError("EMBEDDING_MODEL is required when EMBEDDING_ENABLED=true")
         return self
+
+    @property
+    def effective_worker_concurrency(self) -> int:
+        if self.decision_worker_concurrency is not None:
+            return self.decision_worker_concurrency
+        return max(16, self.llm_max_concurrency * 2)
 
     @property
     def sqlalchemy_url(self) -> URL:

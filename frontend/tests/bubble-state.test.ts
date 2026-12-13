@@ -5,7 +5,9 @@ import {
   BUBBLE_DEFAULT_DURATION_MS,
   buildPreviewDialogueEvents,
   extractSpeechBubbles,
+  indexDialogueEvents,
   isBubblePreviewAvailable,
+  MAX_CONCURRENT_BUBBLES,
   normalizeBubbleText,
 } from '../src/features/workbench/map/bubble-state.ts';
 
@@ -130,4 +132,38 @@ test('preview bubble helper only unlocks in DEV or with ?previewBubbles=1 and em
   const extracted = extractSpeechBubbles([], run.agents, 8_000, { previewEvents: preview.events });
   assert.equal(extracted.length, 3);
   assert.ok(extracted.every((bubble) => bubble.isPreview));
+});
+
+test('indexDialogueEvents filters recent dialogues and extractSpeechBubbles caps concurrent bubbles prioritizing selected + newest', () => {
+  const agents = Array.from({ length: 6 }, (_, i) => makeAgent(`a${i + 1}`, `角色${i + 1}`, 100 + i * 20, 100));
+  const noise: DomainEvent[] = Array.from({ length: 200 }, (_, i) => ({
+    event_id: `noise-${i + 1}`,
+    run_id: 'run-v3',
+    seq: i + 1,
+    type: 'AgentArrived',
+    schema_version: 1,
+    sim_time_ms: i * 10,
+    occurred_at: '2026-12-14T00:00:00Z',
+    correlation_id: 'c',
+    causation_id: 'c',
+    payload: { agent_id: 'a1' },
+  }));
+  const dialogues = [
+    makeMessageEvent(201, 'a1', 'a2', '最早发言（选中角色）', 10_000),
+    makeMessageEvent(202, 'a2', 'a1', '第二句', 10_100),
+    makeMessageEvent(203, 'a3', 'a4', '第三句', 10_200),
+    makeMessageEvent(204, 'a4', 'a3', '第四句', 10_300),
+    makeMessageEvent(205, 'a5', 'a6', '第五句', 10_400),
+    makeMessageEvent(206, 'a6', 'a5', '第六句最新', 10_500),
+  ];
+  const indexed = indexDialogueEvents([...noise, ...dialogues], 80);
+  assert.equal(indexed.length, 6);
+
+  const capped = extractSpeechBubbles(indexed, agents, 11_000, {
+    selectedAgentId: 'a1',
+    maxBubbles: MAX_CONCURRENT_BUBBLES,
+  });
+  assert.equal(capped.length, 4);
+  const keptIds = new Set(capped.map((b) => b.agentId));
+  assert.deepEqual(keptIds, new Set(['a1', 'a4', 'a5', 'a6']));
 });

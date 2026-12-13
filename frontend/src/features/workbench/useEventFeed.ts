@@ -32,6 +32,7 @@ export function useEventFeed(runId: string, enabled = true) {
 }
 
 export type ConnectionState = 'connecting' | 'connected' | 'reconnecting' | 'offline';
+const WS_COALESCE_MS = 300;
 
 /** WebSocket messages only wake REST catch-up; no event or seq is trusted here. */
 export function useRunUpdates(runId: string) {
@@ -49,9 +50,17 @@ export function useRunUpdates(runId: string) {
     let disposed = false;
     let socket: WebSocket | undefined;
     let retry: ReturnType<typeof setTimeout> | undefined;
+    let coalesceTimer: ReturnType<typeof setTimeout> | undefined;
     let failures = 0;
+    const clearCoalesce = () => {
+      if (coalesceTimer !== undefined) {
+        clearTimeout(coalesceTimer);
+        coalesceTimer = undefined;
+      }
+    };
     const connect = () => {
       if (disposed) return;
+      clearCoalesce();
       if (!navigator.onLine) {
         setConnection('offline');
         return;
@@ -74,10 +83,17 @@ export function useRunUpdates(runId: string) {
         }).catch(() => { if (current()) activeSocket.close(); });
       };
       activeSocket.onmessage = () => {
-        if (current() && synchronized) void catchUp().catch(() => { if (current()) activeSocket.close(); });
+        if (!current() || !synchronized || coalesceTimer !== undefined) return;
+        coalesceTimer = setTimeout(() => {
+          coalesceTimer = undefined;
+          if (current() && synchronized) {
+            void catchUp().catch(() => { if (current()) activeSocket.close(); });
+          }
+        }, WS_COALESCE_MS);
       };
       activeSocket.onerror = () => activeSocket.close();
       activeSocket.onclose = () => {
+        clearCoalesce();
         if (disposed || socket !== activeSocket) return;
         setConnection(navigator.onLine ? 'reconnecting' : 'offline');
         failures += 1;
@@ -86,6 +102,7 @@ export function useRunUpdates(runId: string) {
     };
     const online = () => {
       clearTimeout(retry);
+      clearCoalesce();
       const previous = socket;
       socket = undefined;
       previous?.close();
@@ -93,6 +110,7 @@ export function useRunUpdates(runId: string) {
     };
     const offline = () => {
       clearTimeout(retry);
+      clearCoalesce();
       setConnection('offline');
       socket?.close();
     };
@@ -102,6 +120,7 @@ export function useRunUpdates(runId: string) {
     return () => {
       disposed = true;
       clearTimeout(retry);
+      clearCoalesce();
       window.removeEventListener('online', online);
       window.removeEventListener('offline', offline);
       if (socket) {

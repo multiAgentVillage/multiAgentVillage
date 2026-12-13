@@ -11,4 +11,10 @@ from app.workers.base import repeat
 async def run(resources: Resources, stop: asyncio.Event) -> None:
     publisher = RedisStreamTransport(resources.redis, stream_name=resources.settings.event_stream)
     dispatcher = OutboxDispatcher(PostgresDispatchQueue(resources.sessions), publisher)
-    await repeat("OutboxDispatcher", stop, resources.settings.worker_poll_interval_seconds, dispatcher.dispatch_once)
+    batch_size = resources.settings.outbox_batch_size
+    await repeat(
+        "OutboxDispatcher",
+        stop,
+        resources.settings.worker_poll_interval_seconds,
+        lambda: dispatcher.drain(max_events=batch_size),
+    )

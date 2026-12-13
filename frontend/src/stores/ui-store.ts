@@ -5,6 +5,8 @@ interface UiState {
   selectedAgentId: string | undefined;
   selectRun: (runId: string) => void;
   selectAgent: (agentId: string) => void;
+  focusRequestSeq: number;
+  focusAndFollowAgent: (agentId: string) => void;
   showConnectionDetails: boolean;
   toggleConnectionDetails: () => void;
   followSelectedAgent: boolean;
@@ -12,6 +14,8 @@ interface UiState {
   toggleFollowSelectedAgent: () => void;
   showMapLabels: boolean;
   toggleShowMapLabels: () => void;
+  showAllNameplates: boolean;
+  toggleShowAllNameplates: () => void;
   mapExpanded: boolean;
   setMapExpanded: (value: boolean) => void;
   toggleMapExpanded: () => void;
@@ -29,6 +33,12 @@ export const useUiStore = create<UiState>((set) => ({
     followSelectedAgent: false,
   }),
   selectAgent: (selectedAgentId) => set({ selectedAgentId }),
+  focusRequestSeq: 0,
+  focusAndFollowAgent: (selectedAgentId) => set((state) => ({
+    selectedAgentId,
+    followSelectedAgent: true,
+    focusRequestSeq: state.focusRequestSeq + 1,
+  })),
   showConnectionDetails: false,
   toggleConnectionDetails: () =>
     set((state) => ({ showConnectionDetails: !state.showConnectionDetails })),
@@ -39,6 +49,9 @@ export const useUiStore = create<UiState>((set) => ({
   showMapLabels: true,
   toggleShowMapLabels: () =>
     set((state) => ({ showMapLabels: !state.showMapLabels })),
+  showAllNameplates: false,
+  toggleShowAllNameplates: () =>
+    set((state) => ({ showAllNameplates: !state.showAllNameplates })),
   mapExpanded: false,
   setMapExpanded: (mapExpanded) => set({ mapExpanded }),
   toggleMapExpanded: () =>

@@ -82,6 +82,23 @@ const SPRITE_ENTRIES: ReadonlyArray<{ key: string; label: string }> = [
   { key: 'student-6', label: '学生 6（橄榄夹克）' },
   { key: 'student-7', label: '学生 7（浅紫毛衣）' },
   { key: 'student-8', label: '学生 8（砖红棒球服）' },
+  { key: 'student-9', label: '学生 9（海军蓝针织）' },
+  { key: 'student-10', label: '学生 10（薄荷绿开衫）' },
+  { key: 'student-11', label: '学生 11（焦糖棕风衣）' },
+  { key: 'student-12', label: '学生 12（靛蓝工装）' },
+  { key: 'student-13', label: '学生 13（珊瑚橙卫衣）' },
+  { key: 'student-14', label: '学生 14（灰绿风衣）' },
+  { key: 'student-15', label: '学生 15（梅子红学院装）' },
+  { key: 'student-16', label: '学生 16（暖沙冲锋衣）' },
+  { key: 'student-17', label: '学生 17（湖蓝衬衫）' },
+  { key: 'student-18', label: '学生 18（奶油黄针织）' },
+  { key: 'student-19', label: '学生 19（松柏绿运动服）' },
+  { key: 'student-20', label: '学生 20（藕荷紫衬衫）' },
+  { key: 'student-21', label: '学生 21（石墨灰西装）' },
+  { key: 'student-22', label: '学生 22（晴空蓝开衫）' },
+  { key: 'student-23', label: '学生 23（铁锈红工装）' },
+  { key: 'student-24', label: '学生 24（苔藓绿马甲）' },
+  { key: 'student-25', label: '学生 25（藏青毛衣）' },
 ];
 
 export const SPRITE_SHEET_REGISTRY: Readonly<Record<string, SpriteSheetSpec>> = Object.fromEntries(

@@ -57,19 +57,19 @@ class RedisStreamTransport:
             if "BUSYGROUP" not in str(error):
                 raise
 
-    async def consume_once(self, group: str, consumer: str, hub: EventHub) -> int:
+    async def consume_once(self, group: str, consumer: str, hub: EventHub, *, count: int = 100) -> int:
         """Reclaim idle pending messages, then read new ones; ACK after effects."""
         await self._ensure_group(group)
         key = (group, consumer)
         result = await self.redis.xautoclaim(
             self.stream_name, group, consumer, min_idle_time=self.retry_idle_ms,
-            start_id=self._claim_cursors.get(key, "0-0"), count=50,
+            start_id=self._claim_cursors.get(key, "0-0"), count=count,
         )
         self._claim_cursors[key] = result[0]
         messages = result[1]
         if not messages:
             streams = await self.redis.xreadgroup(
-                group, consumer, {self.stream_name: ">"}, count=50, block=100,
+                group, consumer, {self.stream_name: ">"}, count=count, block=100,
             )
             messages = [message for _, batch in streams for message in batch]
         acknowledged = 0

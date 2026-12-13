@@ -18,6 +18,7 @@ interface PhaserCampusStageProps {
   previewActivityOverrides: Map<string, string>;
   followSelectedAgent: boolean;
   showLabels: boolean;
+  showAllNameplates: boolean;
   cameraCommand: CameraCommand | null;
   onSelectAgent: (agentId: string) => void;
   onUserPanBreakFollow: () => void;
@@ -41,6 +42,7 @@ export function PhaserCampusStage({
   previewActivityOverrides,
   followSelectedAgent,
   showLabels,
+  showAllNameplates,
   cameraCommand,
   onSelectAgent,
   onUserPanBreakFollow,
@@ -70,6 +72,7 @@ export function PhaserCampusStage({
       previewActivityOverrides,
       followSelectedAgent,
       showLabels,
+      showAllNameplates,
       pendingCommand: cameraCommand,
       motionEngine: motionEngineRef.current,
       onSelectAgent,
@@ -94,6 +97,7 @@ export function PhaserCampusStage({
   bridge.previewActivityOverrides = previewActivityOverrides;
   bridge.followSelectedAgent = followSelectedAgent;
   bridge.showLabels = showLabels;
+  bridge.showAllNameplates = showAllNameplates;
   bridge.pendingCommand = cameraCommand;
   bridge.onSelectAgent = onSelectAgent;
   bridge.onUserPanBreakFollow = onUserPanBreakFollow;

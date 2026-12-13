@@ -3,6 +3,7 @@
 Only CommandInbox opens its own short submission transaction. Repositories
 owned by PostgresUnitOfWork share one AsyncSession and never commit themselves.
 """
+from dataclasses import dataclass
 from datetime import datetime, timezone
 from copy import deepcopy
 import hashlib
@@ -190,10 +191,26 @@ class RuntimeCommandCodec:
             raise CommandDecodeError("invalid_command_payload") from error
 
 
+_AGENT_SCALAR_FIELDS = (
+    "location_id", "activity_id", "plan_version", "action_id",
+    "action_type", "action_started_at_ms", "action_ends_at_ms",
+)
+_AGENT_JSON_FIELDS = ("plan", "position", "action_payload", "state")
+
+
+@dataclass
+class _LoadedWorld:
+    record: Run
+    world: CampusWorld
+    agents_by_id: dict[str, AgentState]
+    locations_by_id: dict[str, LocationState]
+    activities_by_id: dict[str, Activity]
+
+
 class PostgresWorldRepository:
     def __init__(self, session: AsyncSession) -> None:
         self.session = session
-        self.loaded: dict[str, tuple[Run, CampusWorld]] = {}
+        self.loaded: dict[str, _LoadedWorld] = {}
 
     async def load(self, run_id: str, *, for_update: bool) -> CampusWorld:
         statement = select(Run).where(Run.run_id == run_id)
@@ -211,18 +228,22 @@ class PostgresWorldRepository:
         activity_rows = (await self.session.scalars(select(Activity).where(
             Activity.run_id == run_id,
         ))).all()
-        has_started = await self.session.scalar(select(EventRecord.event_id).where(
-            EventRecord.run_id == run_id, EventRecord.type == "RunStarted",
-        ).limit(1)) is not None
+        # A RUNNING run is guaranteed to have emitted RunStarted; skip extra query on the 250ms tick path.
+        if record.status == RunStatus.RUNNING.value:
+            has_started = True
+        else:
+            has_started = await self.session.scalar(select(EventRecord.event_id).where(
+                EventRecord.run_id == run_id, EventRecord.type == "RunStarted",
+            ).limit(1)) is not None
         world = CampusWorld(
             run_id=run_id, status=RunStatus(record.status),
             sim_time_ms=record.sim_time_ms, run_epoch=record.run_epoch,
             last_seq=record.last_seq, agent_ids=tuple(row.agent_id for row in agent_rows),
-            config_snapshot=deepcopy(record.config_snapshot), recovery_reason=record.recovery_reason,
+            config_snapshot=record.config_snapshot, recovery_reason=record.recovery_reason,
             has_started=has_started,
             agents={row.agent_id: AgentRuntime(
                 agent_id=row.agent_id, location_id=row.location_id, plan_version=row.plan_version,
-                plan=deepcopy(row.plan), position=deepcopy(row.position), action_id=row.action_id,
+                plan=deepcopy(row.plan), position=dict(row.position), action_id=row.action_id,
                 action_type=row.action_type, action_payload=deepcopy(row.action_payload),
                 action_started_at_ms=row.action_started_at_ms, action_ends_at_ms=row.action_ends_at_ms,
                 state=deepcopy(row.state), activity_id=row.activity_id,
@@ -230,55 +251,81 @@ class PostgresWorldRepository:
             locations={row.location_id: LocationRuntime(
                 location_id=row.location_id, is_open=row.is_open, resource_version=row.resource_version,
                 position=dict(row.state.get("position", {})),
-                state=deepcopy(row.state),
+                state=row.state,
             ) for row in location_rows},
             activities={row.activity_id: ActivityRuntime(
                 activity_id=row.activity_id, location_id=row.location_id, name=row.name,
                 starts_at_ms=row.starts_at_ms, ends_at_ms=row.ends_at_ms, status=row.status,
                 resource_version=row.resource_version, participants=list(row.participants),
-                state=deepcopy(row.state),
+                state=row.state,
             ) for row in activity_rows},
         )
-        self.loaded[run_id] = (record, world)
+        self.loaded[run_id] = _LoadedWorld(
+            record=record,
+            world=world,
+            agents_by_id={row.agent_id: row for row in agent_rows},
+            locations_by_id={row.location_id: row for row in location_rows},
+            activities_by_id={row.activity_id: row for row in activity_rows},
+        )
         return world
 
     async def save(self, world: World) -> None:
         if not isinstance(world, CampusWorld) or world.run_id not in self.loaded:
             raise ValueError("Only a world loaded by this UnitOfWork can be saved")
-        record, _ = self.loaded[world.run_id]
-        record.status = world.status.value
-        record.sim_time_ms = world.sim_time_ms
-        record.run_epoch = world.run_epoch
-        record.recovery_reason = world.recovery_reason
-        for agent_id, agent in world.agents.items():
-            row = await self.session.get(AgentState, (world.run_id, agent_id))
-            for field in ("location_id", "activity_id", "plan_version", "plan", "position", "action_id",
-                          "action_type", "action_payload", "action_started_at_ms", "action_ends_at_ms", "state"):
-                setattr(row, field, deepcopy(getattr(agent, field)))
-        for location_id, location in world.locations.items():
-            row = await self.session.get(LocationState, (world.run_id, location_id))
-            if row is not None and (
-                row.is_open != location.is_open
-                or row.resource_version != location.resource_version
-                or row.state != location.state
-            ):
+        loaded = self.loaded[world.run_id]
+        record = loaded.record
+        if record.status != world.status.value:
+            record.status = world.status.value
+        if record.sim_time_ms != world.sim_time_ms:
+            record.sim_time_ms = world.sim_time_ms
+        if record.run_epoch != world.run_epoch:
+            record.run_epoch = world.run_epoch
+        if record.recovery_reason != world.recovery_reason:
+            record.recovery_reason = world.recovery_reason
+
+        for agent_id in sorted(world.dirty_agent_ids):
+            agent = world.agents.get(agent_id)
+            row = loaded.agents_by_id.get(agent_id)
+            if agent is None or row is None:
+                continue
+            for field in _AGENT_SCALAR_FIELDS:
+                value = getattr(agent, field)
+                if getattr(row, field) != value:
+                    setattr(row, field, value)
+            for field in _AGENT_JSON_FIELDS:
+                value = getattr(agent, field)
+                if getattr(row, field) != value:
+                    setattr(row, field, dict(value) if field == "position" else deepcopy(value))
+
+        for location_id in sorted(world.dirty_location_ids):
+            location = world.locations.get(location_id)
+            row = loaded.locations_by_id.get(location_id)
+            if location is None or row is None:
+                continue
+            if row.is_open != location.is_open:
                 row.is_open = location.is_open
+            if row.resource_version != location.resource_version:
                 row.resource_version = location.resource_version
+            if row.state != location.state:
                 row.state = deepcopy(location.state)
-        for activity_id, activity in world.activities.items():
-            row = await self.session.get(Activity, (world.run_id, activity_id))
-            if row is not None and (
-                row.status != activity.status
-                or row.resource_version != activity.resource_version
-                or row.participants != activity.participants
-                or row.state != activity.state
-            ):
+
+        for activity_id in sorted(world.dirty_activity_ids):
+            activity = world.activities.get(activity_id)
+            row = loaded.activities_by_id.get(activity_id)
+            if activity is None or row is None:
+                continue
+            if row.status != activity.status:
                 row.status = activity.status
+            if row.resource_version != activity.resource_version:
                 row.resource_version = activity.resource_version
+            if row.participants != activity.participants:
                 row.participants = list(activity.participants)
+            if row.state != activity.state:
                 row.state = deepcopy(activity.state)
+
         # EventStore owns seq allocation after this save; never replace it here.
         await self.session.flush()
+        world.clear_dirty()
 
 
 class PostgresCommandRepository:
@@ -337,7 +384,8 @@ class PostgresEventStore:
     async def append_with_seq(self, run_id: str, drafts: tuple[EventDraft, ...]) -> tuple[DomainEvent, ...]:
         if self.worlds is None or run_id not in self.worlds.loaded:
             raise RuntimeError("Event append requires the owning run lock in a UnitOfWork")
-        record, world = self.worlds.loaded[run_id]
+        loaded = self.worlds.loaded[run_id]
+        record, world = loaded.record, loaded.world
         events = []
         for draft in drafts:
             if draft.run_id != run_id:

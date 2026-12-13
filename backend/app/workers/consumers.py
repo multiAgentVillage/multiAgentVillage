@@ -21,10 +21,11 @@ async def run_group(resources: Resources, stop: asyncio.Event, group: str, hub: 
         retry_idle_ms=resources.settings.consumer_retry_idle_ms,
     )
     consumer = f"{group}-{socket.gethostname()}-{uuid4().hex[:8]}"
+    batch_size = resources.settings.stream_consume_batch_size
     async with asyncio.TaskGroup() as tasks:
         tasks.create_task(repeat(
             f"{group} stream", stop, 0.1,
-            lambda: transport.consume_once(group, consumer, hub),
+            lambda: transport.consume_once(group, consumer, hub, count=batch_size),
         ))
         for observer_id in hub.observer_ids():
             tasks.create_task(repeat(

@@ -1,5 +1,5 @@
 """One coherent, actor-scoped decision context reader + non-world-locked memory updates."""
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from math import hypot
 
 from sqlalchemy import select, update
@@ -61,6 +61,21 @@ def _agent_arena_tile(
     return arena_id, tile
 
 
+def is_broadcast_notice(payload: Mapping | None, all_agent_ids: Sequence[str] = ()) -> bool:
+    """Identify broadcast vs targeted notices, with backward-compatible inference for legacy events."""
+    if not isinstance(payload, Mapping):
+        return False
+    explicit = payload.get("is_broadcast")
+    if isinstance(explicit, bool):
+        return explicit
+    recipients = payload.get("recipient_agent_ids")
+    if not isinstance(recipients, (list, tuple)) or not recipients:
+        return True
+    if len(all_agent_ids) > 1:
+        return set(all_agent_ids).issubset(set(recipients))
+    return False
+
+
 def _should_allow_model(
     *,
     llm_enabled: bool,
@@ -69,14 +84,17 @@ def _should_allow_model(
     agent_tier: str,
     agent_id: str,
     trigger_event_type: str | None,
-    trigger_payload: dict | None,
+    trigger_payload: Mapping | None,
+    all_agent_ids: Sequence[str] = (),
 ) -> bool:
     if not llm_enabled or schema_version != 3 or simulation_mode != "hybrid":
         return False
     if agent_tier == "background":
-        if trigger_event_type == "MessageDelivered" and isinstance(trigger_payload, dict):
+        if trigger_event_type == "MessageDelivered" and isinstance(trigger_payload, Mapping):
             return trigger_payload.get("to_agent_id") == agent_id
-        if trigger_event_type == "NoticePublished" and isinstance(trigger_payload, dict):
+        if trigger_event_type == "NoticePublished" and isinstance(trigger_payload, Mapping):
+            if is_broadcast_notice(trigger_payload, all_agent_ids):
+                return False
             recipients = trigger_payload.get("recipient_agent_ids") or ()
             return agent_id in recipients
         return False
@@ -485,6 +503,7 @@ class PostgresRuleContextReader:
                 agent_id=agent_id,
                 trigger_event_type=resolved_trigger_type,
                 trigger_payload=trigger_payload,
+                all_agent_ids=tuple(agents_by_id),
             )
             actor_loc_name = locations_by_id[actor.location_id].name if actor.location_id in locations_by_id else None
             snapshot_run_epoch = run.run_epoch

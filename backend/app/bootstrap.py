@@ -53,7 +53,12 @@ class Resources:
 
 
 def build_resources(settings: Settings) -> Resources:
-    engine = create_async_engine(settings.sqlalchemy_url, pool_pre_ping=True)
+    engine = create_async_engine(
+        settings.sqlalchemy_url,
+        pool_pre_ping=True,
+        pool_size=settings.db_pool_size,
+        max_overflow=settings.db_max_overflow,
+    )
     redis = Redis.from_url(
         settings.redis_url.get_secret_value(), decode_responses=True,
         socket_connect_timeout=settings.health_timeout_seconds,
@@ -71,7 +76,12 @@ def build_queries(resources: Resources):
     from app.infrastructure.postgres.decision_reads import DecisionReadService
     from app.infrastructure.postgres.workbench import PostgresWorkbenchQueries
     sessions = resources.sessions
-    return PostgresWorkbenchQueries(sessions, DecisionReadService(sessions))
+    return PostgresWorkbenchQueries(
+        sessions,
+        DecisionReadService(sessions),
+        redis=resources.redis,
+        event_stream=resources.settings.event_stream,
+    )
 
 
 def build_processor(resources: Resources):

@@ -1,6 +1,7 @@
 """Compute agent intentions from consistent context, outside world locks, with safe rule fallback."""
 import asyncio
 from collections.abc import Sequence
+from contextlib import asynccontextmanager
 import inspect
 import logging
 import time
@@ -119,6 +120,7 @@ class DecisionService:
         provider_name: str = "openai_compatible",
         model_name: str = "",
         prompt_version: str = PROMPT_VERSION,
+        llm_max_concurrency: int | None = None,
     ) -> None:
         self.preferred = preferred
         self.rule = fallback or RuleDecisionStrategy()
@@ -129,6 +131,19 @@ class DecisionService:
         self.provider_name = provider_name
         self.model_name = model_name
         self.prompt_version = prompt_version
+        if llm_max_concurrency is not None and llm_max_concurrency < 1:
+            raise ValueError("llm_max_concurrency must be positive")
+        self._llm_semaphore = (
+            asyncio.Semaphore(llm_max_concurrency) if llm_max_concurrency is not None else None
+        )
+
+    @asynccontextmanager
+    async def _llm_slot(self):
+        if self._llm_semaphore is None:
+            yield
+            return
+        async with self._llm_semaphore:
+            yield
 
     async def decide(self, context: DecisionContext, *, job_id: str | None = None) -> ActionProposal:
         if not context.model_allowed or self.preferred is None:
@@ -177,80 +192,81 @@ class DecisionService:
         """Stage 1 single-shot, non-fatal dedicated batch schedule planner."""
         call_id: str | None = None
         plan_prompt_ver = getattr(strategy, "plan_prompt_version", "campus-v3-plan-1")
-        if self.budget is not None and job_id is not None:
-            call_id = await self._reserve_budget(
-                context.run_id,
-                job_id,
-                attempt=1,
-                prompt_version=plan_prompt_ver,
-                min_remaining=2,
-            )
-            if call_id is None:
-                logger.info(
-                    "Skipping Stage 1 batch plan due to tight budget (<2 remaining) run_id=%s agent_id=%s job_id=%s",
-                    context.run_id, context.agent_id, job_id,
-                )
-                return ()
-
         plan_request = strategy.build_plan_request(context)
-        started = time.monotonic()
         response = None
-        status: Literal["succeeded", "failed", "timed_out", "cancelled"] = "failed"
-        error_code: str | None = None
-        in_tokens: int | None = None
-        out_tokens: int | None = None
-        resp_model: str | None = None
-        resp_version: str | None = None
-
-        try:
-            response = await strategy.gateway.generate(plan_request)
-            status = "succeeded"
-            in_tokens = response.input_tokens
-            out_tokens = response.output_tokens
-            resp_model = response.model_name
-            resp_version = response.model_version
-        except ModelTimeout as err:
-            status = "timed_out"
-            error_code = err.error_code
-            logger.warning("Stage 1 batch plan timed out run_id=%s agent_id=%s", context.run_id, context.agent_id)
-        except ModelUnavailable as err:
-            status = "failed"
-            error_code = err.error_code
-            logger.warning(
-                "Stage 1 batch plan unavailable run_id=%s agent_id=%s code=%s",
-                context.run_id, context.agent_id, err.error_code,
-            )
-        except InvalidModelOutput as err:
-            status = "failed"
-            error_code = err.error_code
-            logger.warning("Stage 1 batch plan malformed run_id=%s agent_id=%s", context.run_id, context.agent_id)
-        except asyncio.CancelledError:
-            status = "cancelled"
-            error_code = "cancelled"
-            raise
-        except Exception as err:
-            status = "failed"
-            error_code = type(err).__name__[:128]
-            logger.exception("Unexpected Stage 1 batch plan error run_id=%s agent_id=%s", context.run_id, context.agent_id)
-        finally:
-            if self.budget is not None and call_id is not None:
-                elapsed = max(0, int((time.monotonic() - started) * 1000))
-                final_latency = (
-                    response.latency_ms
-                    if (response is not None and response.latency_ms is not None)
-                    else elapsed
-                )
-                await self.budget.settle(
-                    call_id,
+        async with self._llm_slot():
+            if self.budget is not None and job_id is not None:
+                call_id = await self._reserve_budget(
                     context.run_id,
-                    request_status=status,
-                    latency_ms=final_latency,
-                    input_tokens=in_tokens,
-                    output_tokens=out_tokens,
-                    error_code=error_code,
-                    model_name=resp_model,
-                    model_version=resp_version,
+                    job_id,
+                    attempt=1,
+                    prompt_version=plan_prompt_ver,
+                    min_remaining=2,
                 )
+                if call_id is None:
+                    logger.info(
+                        "Skipping Stage 1 batch plan due to tight budget (<2 remaining) run_id=%s agent_id=%s job_id=%s",
+                        context.run_id, context.agent_id, job_id,
+                    )
+                    return ()
+
+            started = time.monotonic()
+            status: Literal["succeeded", "failed", "timed_out", "cancelled"] = "failed"
+            error_code: str | None = None
+            in_tokens: int | None = None
+            out_tokens: int | None = None
+            resp_model: str | None = None
+            resp_version: str | None = None
+
+            try:
+                response = await strategy.gateway.generate(plan_request)
+                status = "succeeded"
+                in_tokens = response.input_tokens
+                out_tokens = response.output_tokens
+                resp_model = response.model_name
+                resp_version = response.model_version
+            except ModelTimeout as err:
+                status = "timed_out"
+                error_code = err.error_code
+                logger.warning("Stage 1 batch plan timed out run_id=%s agent_id=%s", context.run_id, context.agent_id)
+            except ModelUnavailable as err:
+                status = "failed"
+                error_code = err.error_code
+                logger.warning(
+                    "Stage 1 batch plan unavailable run_id=%s agent_id=%s code=%s",
+                    context.run_id, context.agent_id, err.error_code,
+                )
+            except InvalidModelOutput as err:
+                status = "failed"
+                error_code = err.error_code
+                logger.warning("Stage 1 batch plan malformed run_id=%s agent_id=%s", context.run_id, context.agent_id)
+            except asyncio.CancelledError:
+                status = "cancelled"
+                error_code = "cancelled"
+                raise
+            except Exception as err:
+                status = "failed"
+                error_code = type(err).__name__[:128]
+                logger.exception("Unexpected Stage 1 batch plan error run_id=%s agent_id=%s", context.run_id, context.agent_id)
+            finally:
+                if self.budget is not None and call_id is not None:
+                    elapsed = max(0, int((time.monotonic() - started) * 1000))
+                    final_latency = (
+                        response.latency_ms
+                        if (response is not None and response.latency_ms is not None)
+                        else elapsed
+                    )
+                    await self.budget.settle(
+                        call_id,
+                        context.run_id,
+                        request_status=status,
+                        latency_ms=final_latency,
+                        input_tokens=in_tokens,
+                        output_tokens=out_tokens,
+                        error_code=error_code,
+                        model_name=resp_model,
+                        model_version=resp_version,
+                    )
 
         if response is None:
             return ()
@@ -293,89 +309,90 @@ class DecisionService:
 
         for attempt in range(1, self.max_retries + 2):
             call_id: str | None = None
-            if self.budget is not None and job_id is not None:
-                call_id = await self._reserve_budget(
-                    decision_context.run_id,
-                    job_id,
-                    attempt=attempt,
-                    prompt_version=prompt_ver,
-                    min_remaining=1,
-                )
-                if call_id is None:
-                    logger.info(
-                        "LLM budget exhausted or run inactive; falling back to rules run_id=%s agent_id=%s job_id=%s",
-                        decision_context.run_id, decision_context.agent_id, job_id,
-                    )
-                    return _attach_plan(await self.rule.decide(decision_context))
-
-            started = time.monotonic()
-            status: Literal["succeeded", "failed", "timed_out", "cancelled"] = "failed"
-            error_code: str | None = None
-            in_tokens: int | None = None
-            out_tokens: int | None = None
-            resp_model: str | None = None
-            resp_version: str | None = None
             retryable = False
-
-            try:
-                response = await strategy.gateway.generate(request)
-                status = "succeeded"
-                in_tokens = response.input_tokens
-                out_tokens = response.output_tokens
-                resp_model = response.model_name
-                resp_version = response.model_version
-                last_call_id = call_id
-            except ModelTimeout as err:
-                status = "timed_out"
-                error_code = err.error_code
-                retryable = err.retryable
-                logger.warning(
-                    "LLM timed out run_id=%s agent_id=%s attempt=%s",
-                    decision_context.run_id, decision_context.agent_id, attempt,
-                )
-            except ModelUnavailable as err:
-                status = "failed"
-                error_code = err.error_code
-                retryable = err.retryable
-                logger.warning(
-                    "LLM unavailable run_id=%s agent_id=%s attempt=%s code=%s",
-                    decision_context.run_id, decision_context.agent_id, attempt, err.error_code,
-                )
-            except InvalidModelOutput as err:
-                status = "failed"
-                error_code = err.error_code
-                retryable = False
-                logger.warning(
-                    "LLM returned malformed payload run_id=%s agent_id=%s attempt=%s",
-                    decision_context.run_id, decision_context.agent_id, attempt,
-                )
-            except asyncio.CancelledError:
-                status = "cancelled"
-                error_code = "cancelled"
-                raise
-            except Exception as err:
-                status = "failed"
-                error_code = type(err).__name__[:128]
-                retryable = False
-                logger.exception(
-                    "Unexpected LLM error run_id=%s agent_id=%s attempt=%s",
-                    decision_context.run_id, decision_context.agent_id, attempt,
-                )
-            finally:
-                if self.budget is not None and call_id is not None:
-                    elapsed = max(0, int((time.monotonic() - started) * 1000))
-                    final_latency = response.latency_ms if (response is not None and response.latency_ms is not None) else elapsed
-                    await self.budget.settle(
-                        call_id,
+            async with self._llm_slot():
+                if self.budget is not None and job_id is not None:
+                    call_id = await self._reserve_budget(
                         decision_context.run_id,
-                        request_status=status,
-                        latency_ms=final_latency,
-                        input_tokens=in_tokens,
-                        output_tokens=out_tokens,
-                        error_code=error_code,
-                        model_name=resp_model,
-                        model_version=resp_version,
+                        job_id,
+                        attempt=attempt,
+                        prompt_version=prompt_ver,
+                        min_remaining=1,
                     )
+                    if call_id is None:
+                        logger.info(
+                            "LLM budget exhausted or run inactive; falling back to rules run_id=%s agent_id=%s job_id=%s",
+                            decision_context.run_id, decision_context.agent_id, job_id,
+                        )
+                        return _attach_plan(await self.rule.decide(decision_context))
+
+                started = time.monotonic()
+                status: Literal["succeeded", "failed", "timed_out", "cancelled"] = "failed"
+                error_code: str | None = None
+                in_tokens: int | None = None
+                out_tokens: int | None = None
+                resp_model: str | None = None
+                resp_version: str | None = None
+
+                try:
+                    response = await strategy.gateway.generate(request)
+                    status = "succeeded"
+                    in_tokens = response.input_tokens
+                    out_tokens = response.output_tokens
+                    resp_model = response.model_name
+                    resp_version = response.model_version
+                    last_call_id = call_id
+                except ModelTimeout as err:
+                    status = "timed_out"
+                    error_code = err.error_code
+                    retryable = err.retryable
+                    logger.warning(
+                        "LLM timed out run_id=%s agent_id=%s attempt=%s",
+                        decision_context.run_id, decision_context.agent_id, attempt,
+                    )
+                except ModelUnavailable as err:
+                    status = "failed"
+                    error_code = err.error_code
+                    retryable = err.retryable
+                    logger.warning(
+                        "LLM unavailable run_id=%s agent_id=%s attempt=%s code=%s",
+                        decision_context.run_id, decision_context.agent_id, attempt, err.error_code,
+                    )
+                except InvalidModelOutput as err:
+                    status = "failed"
+                    error_code = err.error_code
+                    retryable = False
+                    logger.warning(
+                        "LLM returned malformed payload run_id=%s agent_id=%s attempt=%s",
+                        decision_context.run_id, decision_context.agent_id, attempt,
+                    )
+                except asyncio.CancelledError:
+                    status = "cancelled"
+                    error_code = "cancelled"
+                    raise
+                except Exception as err:
+                    status = "failed"
+                    error_code = type(err).__name__[:128]
+                    retryable = False
+                    logger.exception(
+                        "Unexpected LLM error run_id=%s agent_id=%s attempt=%s",
+                        decision_context.run_id, decision_context.agent_id, attempt,
+                    )
+                finally:
+                    if self.budget is not None and call_id is not None:
+                        elapsed = max(0, int((time.monotonic() - started) * 1000))
+                        final_latency = response.latency_ms if (response is not None and response.latency_ms is not None) else elapsed
+                        await self.budget.settle(
+                            call_id,
+                            decision_context.run_id,
+                            request_status=status,
+                            latency_ms=final_latency,
+                            input_tokens=in_tokens,
+                            output_tokens=out_tokens,
+                            error_code=error_code,
+                            model_name=resp_model,
+                            model_version=resp_version,
+                        )
 
             if response is not None:
                 break

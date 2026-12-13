@@ -86,7 +86,7 @@ class LocationRuntime:
 
     def __post_init__(self) -> None:
         if self.position and "position" not in self.state:
-            self.state["position"] = dict(self.position)
+            self.state = {**self.state, "position": dict(self.position)}
         elif "position" in self.state and not self.position:
             self.position = dict(self.state["position"])
 
@@ -110,7 +110,7 @@ class LocationRuntime:
             "sim_time_ms": sim_time_ms,
         }
         notes.append(entry)
-        self.state["notes"] = notes[-MAX_LOCATION_NOTES:]
+        self.state = {**self.state, "notes": notes[-MAX_LOCATION_NOTES:]}
         self.resource_version += 1
         return entry
 
@@ -130,7 +130,7 @@ class ActivityRuntime:
     def add_participant(self, agent_id: str) -> bool:
         if agent_id in self.participants:
             return False
-        self.participants.append(agent_id)
+        self.participants = [*self.participants, agent_id]
         self.resource_version += 1
         return True
 

@@ -224,6 +224,7 @@ export class CampusMotionEngine {
         emoji: emojiOverrides?.get(agent.agent_id) ?? agent.emoji ?? null,
         activityDescription: activityOverrides?.get(agent.agent_id) ?? agent.activity_description ?? null,
         chattingWith: agent.chatting_with ?? null,
+        tier: agent.tier ?? 'core',
         selected: agent.agent_id === this.selectedAgentId,
       });
     }

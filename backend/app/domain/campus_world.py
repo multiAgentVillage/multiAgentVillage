@@ -201,6 +201,23 @@ class CampusWorld:
     result_reason: str | None = field(default=None, init=False)
     execution_context: ExecutionContext | None = field(default=None, init=False, repr=False)
     _clock_drafts: list[EventDraft] = field(default_factory=list, init=False, repr=False)
+    dirty_agent_ids: set[str] = field(default_factory=set, init=False, repr=False)
+    dirty_location_ids: set[str] = field(default_factory=set, init=False, repr=False)
+    dirty_activity_ids: set[str] = field(default_factory=set, init=False, repr=False)
+
+    def mark_agent_dirty(self, agent_id: str) -> None:
+        self.dirty_agent_ids.add(agent_id)
+
+    def mark_location_dirty(self, location_id: str) -> None:
+        self.dirty_location_ids.add(location_id)
+
+    def mark_activity_dirty(self, activity_id: str) -> None:
+        self.dirty_activity_ids.add(activity_id)
+
+    def clear_dirty(self) -> None:
+        self.dirty_agent_ids.clear()
+        self.dirty_location_ids.clear()
+        self.dirty_activity_ids.clear()
 
     def __post_init__(self) -> None:
         if not self.activities and self.config_snapshot.get("activities"):
@@ -337,10 +354,13 @@ class CampusWorld:
         for actor in (agent_a, agent_b):
             if actor is None:
                 continue
+            changed = False
             active = actor.state.get("active_conversation")
             if mark_ended_conv_id is None or (
                 isinstance(active, dict) and active.get("conversation_id") == mark_ended_conv_id
             ):
+                if actor.state.get("active_conversation") is not None or actor.state.get("chatting_with") is not None:
+                    changed = True
                 actor.state["active_conversation"] = None
                 actor.state["chatting_with"] = None
             if mark_ended_conv_id is not None:
@@ -349,6 +369,9 @@ class CampusWorld:
                     updated = dict(history[mark_ended_conv_id])
                     updated["ended"] = True
                     self._record_conversation_meta(actor, mark_ended_conv_id, updated)
+                    changed = True
+            if changed:
+                self.mark_agent_dirty(actor.agent_id)
         # Refresh pairwise encounter cooldowns in hybrid v3 so newly separated partners
         # don't immediately re-trigger AgentObserved spam after saying goodbye.
         if agent_a is not None and agent_b is not None and self._is_hybrid_v3():
@@ -359,6 +382,7 @@ class CampusWorld:
                     cooldowns = dict(src.state.get("encounter_cooldowns") or {})
                     cooldowns[dst.agent_id] = max(int(cooldowns.get(dst.agent_id, 0)), until)
                     src.state["encounter_cooldowns"] = cooldowns
+                    self.mark_agent_dirty(src.agent_id)
 
     def _expire_stale_conversations(self) -> list[EventDraft]:
         drafts: list[EventDraft] = []
@@ -779,9 +803,12 @@ class CampusWorld:
     def publish_notice(self, command: PublishNoticeCommand) -> tuple[EventDraft, ...]:
         self._require(command)
         requested = set(command.recipient_agent_ids)
-        recipients = [agent_id for agent_id in self.agent_ids if not requested or agent_id in requested]
+        is_broadcast = not requested
+        recipients = [agent_id for agent_id in self.agent_ids if is_broadcast or agent_id in requested]
         return (self._draft(EventType.NOTICE_PUBLISHED, {
-            "content": command.content, "recipient_agent_ids": recipients,
+            "content": command.content,
+            "recipient_agent_ids": recipients,
+            "is_broadcast": is_broadcast,
         }, command.command_id),)
 
     def record_rejection(self, command: WorldCommand, reason: str) -> tuple[EventDraft, ...]:
@@ -864,6 +891,7 @@ class CampusWorld:
             }, command.command_id))
             self._clear_action(agent)
             agent.plan["next_evaluation_at_sim_time_ms"] = None
+            self.mark_agent_dirty(agent.agent_id)
         return tuple(events)
 
     def consume_clock_events(self) -> tuple[EventDraft, ...]:
@@ -966,6 +994,7 @@ class CampusWorld:
             if selected_notes:
                 seen_notes.extend(note_id for note_id, _ in selected_notes)
                 observer.state["seen_note_ids"] = seen_notes[-MAX_SEEN_NOTE_IDS:]
+            self.mark_agent_dirty(agent_id)
 
             drafts.append(self._draft(EventType.AGENT_OBSERVED, {
                 "agent_id": agent_id,
@@ -988,6 +1017,7 @@ class CampusWorld:
                 agent.position = self._position_for_world(
                     action_position(agent.current_action(), self.sim_time_ms)
                 )
+                self.mark_agent_dirty(agent.agent_id)
         self._clock_drafts.clear()
         self._clock_drafts.extend(self._expire_stale_conversations())
         if self.sim_time_ms // PERCEPTION_SCAN_INTERVAL_MS > prev_bucket:
@@ -1071,6 +1101,7 @@ class CampusWorld:
             self._remove_from_dynamic_schedule(agent, sid)
 
     def _execute_move(self, agent: AgentRuntime, command: ProposeActionCommand) -> tuple[EventDraft, ...]:
+        self.mark_agent_dirty(agent.agent_id)
         proposal = command.proposal
         schedule_id = getattr(command, "schedule_id", None)
         previous_action = agent.current_action()
@@ -1185,6 +1216,7 @@ class CampusWorld:
         return tuple(events)
 
     def _execute_wait(self, agent: AgentRuntime, command: ProposeActionCommand) -> tuple[EventDraft, ...]:
+        self.mark_agent_dirty(agent.agent_id)
         proposal = command.proposal
         schedule_id = getattr(command, "schedule_id", None)
         previous_action = agent.current_action()
@@ -1218,6 +1250,7 @@ class CampusWorld:
             self.locations[agent.location_id].append_note(
                 agent.agent_id, proposal.location_note, self.sim_time_ms
             )
+            self.mark_location_dirty(agent.location_id)
 
         if proposal.source == "model":
             self._settle_due_model_schedules(agent)
@@ -1269,6 +1302,8 @@ class CampusWorld:
     def _execute_talk(self, agent: AgentRuntime, command: ProposeActionCommand) -> tuple[EventDraft, ...]:
         proposal = command.proposal
         target_agent = self.agents[proposal.target]
+        self.mark_agent_dirty(agent.agent_id)
+        self.mark_agent_dirty(target_agent.agent_id)
         dialogue = self._dialogue_config()
         turn_duration_ms = dialogue["turn_duration_ms"]
         max_turns = dialogue["max_turns"]
@@ -1401,7 +1436,9 @@ class CampusWorld:
         self._apply_dynamic_schedule_updates(agent, proposal.schedule_updates)
 
         interrupted = self._interrupt_stationary_action(agent, "action_replaced", command.command_id)
-        activity.add_participant(agent.agent_id)
+        if activity.add_participant(agent.agent_id):
+            self.mark_activity_dirty(activity.activity_id)
+        self.mark_agent_dirty(agent.agent_id)
         agent.plan_version += 1
         agent.activity_id = activity.activity_id
 
@@ -1410,6 +1447,7 @@ class CampusWorld:
             self.locations[note_location_id].append_note(
                 agent.agent_id, proposal.location_note, self.sim_time_ms
             )
+            self.mark_location_dirty(note_location_id)
 
         if proposal.duration_ms is not None:
             duration_ms = proposal.duration_ms
@@ -1483,6 +1521,7 @@ class CampusWorld:
         if command.action_id in agent.state.get("completed_action_ids", []):
             self.result_reason = "already_completed"
             return ()
+        self.mark_agent_dirty(agent.agent_id)
         action_type = agent.action_type
         action = agent.current_action()
         payload = dict(agent.action_payload)

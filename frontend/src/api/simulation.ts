@@ -96,6 +96,59 @@ export interface RunBudgetView {
   max: number;
 }
 
+export interface ModelCallMetrics {
+  total: number;
+  succeeded: number;
+  failed: number;
+  timed_out: number;
+  cancelled: number;
+  running: number;
+  invalid_output: number;
+  avg_latency_ms: number | null;
+  p95_latency_ms: number | null;
+  total_input_tokens: number;
+  total_output_tokens: number;
+}
+
+export interface DecisionMetrics {
+  model_decisions: number;
+  rule_decisions: number;
+  rule_fallbacks: number;
+  pending_jobs: number;
+  running_jobs: number;
+  completed_jobs: number;
+  failed_jobs: number;
+  cancelled_jobs: number;
+  rejected_proposals: number;
+}
+
+export interface StreamGroupMetrics {
+  name: string;
+  consumers: number;
+  pending: number;
+  lag: number | null;
+}
+
+export interface RunMetrics {
+  run_id: string;
+  status: RunStatus;
+  sim_time_ms: number;
+  last_seq: number;
+  sampled_at: string;
+  simulation_mode: 'rule' | 'hybrid';
+  agent_count: number;
+  core_agent_count: number;
+  background_agent_count: number;
+  moving_agents: number;
+  active_conversations: number;
+  budget: RunBudgetView;
+  model_calls: ModelCallMetrics;
+  decisions: DecisionMetrics;
+  outbox_unpublished: number;
+  streams: StreamGroupMetrics[];
+  redis_available: boolean;
+}
+
 export interface RunState extends RunSummary {
   agents: AgentSummary[];
   locations: LocationView[];
@@ -204,6 +257,8 @@ export const listRuns = (signal?: AbortSignal) =>
   jsonRequest<{ items: RunSummary[] }>('/runs', { signal });
 export const getRunState = (runId: string, signal?: AbortSignal) =>
   jsonRequest<RunState>(`${runPath(runId)}/state`, { signal });
+export const getRunMetrics = (runId: string, signal?: AbortSignal) =>
+  jsonRequest<RunMetrics>(`${runPath(runId)}/metrics`, { signal });
 export const listEvents = (runId: string, afterSeq: number, signal?: AbortSignal) =>
   jsonRequest<EventPage>(`${runPath(runId)}/events?after_seq=${afterSeq}&limit=100`, { signal });
 export const submitCommand = (runId: string, request: NoticeRequest | ControlRequest) =>

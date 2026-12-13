@@ -60,8 +60,10 @@ test('generated pixel tileset and character spritesheet PNGs exist with exact co
   const tilesetPath = path.join(frontendRoot, 'public', 'maps', 'campus-grid-v1', 'tileset.png');
   assert.deepEqual(readPngDimensions(tilesetPath), { width: 256, height: 32 });
 
-  for (const key of ['default', 'student-1', 'student-2', 'student-3', 'student-4', 'student-5', 'student-6', 'student-7', 'student-8']) {
+  const expectedSprites = ['default', ...Array.from({ length: 25 }, (_, i) => `student-${i + 1}`)];
+  for (const key of expectedSprites) {
     const spritePath = path.join(frontendRoot, 'public', 'sprites', `${key}.png`);
     assert.deepEqual(readPngDimensions(spritePath), { width: 96, height: 128 });
+    assert.equal(resolveSpriteSheetSpec(key).key, key);
   }
 });

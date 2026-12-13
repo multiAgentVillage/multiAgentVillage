@@ -39,6 +39,9 @@ export function CampusMap({ run, events = emptyEvents, connected, selected, onSe
   const toggleFollowSelectedAgent = useUiStore((state) => state.toggleFollowSelectedAgent);
   const showLabels = useUiStore((state) => state.showMapLabels);
   const toggleShowLabels = useUiStore((state) => state.toggleShowMapLabels);
+  const showAllNameplates = useUiStore((state) => state.showAllNameplates);
+  const toggleShowAllNameplates = useUiStore((state) => state.toggleShowAllNameplates);
+  const focusRequestSeq = useUiStore((state) => state.focusRequestSeq);
   const expanded = useUiStore((state) => state.mapExpanded);
   const setExpanded = useUiStore((state) => state.setMapExpanded);
   const toggleExpanded = useUiStore((state) => state.toggleMapExpanded);
@@ -86,6 +89,12 @@ export function CampusMap({ run, events = emptyEvents, connected, selected, onSe
     setCameraCommand({ id: commandSeqRef.current, kind });
   }, []);
 
+  useEffect(() => {
+    if (focusRequestSeq > 0) {
+      dispatchCameraCommand('focus-selected');
+    }
+  }, [dispatchCameraCommand, focusRequestSeq]);
+
   const handleToggleFollow = useCallback(() => {
     const next = !followSelectedAgent;
     toggleFollowSelectedAgent();
@@ -116,6 +125,7 @@ export function CampusMap({ run, events = emptyEvents, connected, selected, onSe
   }, []);
 
   const selectedAgentName = run.agents.find((agent) => agent.agent_id === selected)?.name;
+  const hasBackgroundAgents = run.agents.some((agent) => agent.tier === 'background');
   const hasCoordinates = Boolean(mapId) || run.locations.some((location) => location.position);
   const frozen = run.status !== 'RUNNING' || !connected;
 
@@ -152,12 +162,15 @@ export function CampusMap({ run, events = emptyEvents, connected, selected, onSe
             selectedAgentName={selectedAgentName}
             followSelectedAgent={followSelectedAgent}
             showLabels={showLabels}
+            showAllNameplates={showAllNameplates}
+            hasBackgroundAgents={hasBackgroundAgents}
             expanded={expanded}
             previewAvailable={previewAvailable}
             previewEnabled={previewEnabled}
             onCameraCommand={dispatchCameraCommand}
             onToggleFollow={handleToggleFollow}
             onToggleLabels={toggleShowLabels}
+            onToggleAllNameplates={toggleShowAllNameplates}
             onToggleExpand={toggleExpanded}
             onTogglePreview={togglePreview}
           />
@@ -181,6 +194,7 @@ export function CampusMap({ run, events = emptyEvents, connected, selected, onSe
               previewActivityOverrides={previewBundle?.activityOverrides ?? emptyStringMap}
               followSelectedAgent={followSelectedAgent}
               showLabels={showLabels}
+              showAllNameplates={showAllNameplates}
               cameraCommand={cameraCommand}
               onSelectAgent={onSelect}
               onUserPanBreakFollow={handleUserPanBreakFollow}

@@ -118,14 +118,16 @@ export function ExperimentEditor({ onRunCreated }: { onRunCreated: (run: RunSumm
     }
   }
 
-  async function openTemplate(kind: 'w2' | 'v3' | 'v3-hybrid' = 'w2') {
+  async function openTemplate(kind: 'w2' | 'v3' | 'v3-hybrid' | 'v3-town25' = 'w2') {
     if (!begin('read')) return;
     try {
-      const template = kind === 'v3-hybrid'
-        ? await getV3Template('demo8_hybrid')
-        : kind === 'v3'
-          ? await getV3Template('demo8')
-          : await getTemplate();
+      const template = kind === 'v3-town25'
+        ? await getV3Template('town25')
+        : kind === 'v3-hybrid'
+          ? await getV3Template('demo8_hybrid')
+          : kind === 'v3'
+            ? await getV3Template('demo8')
+            : await getTemplate();
       setDraft(makeDraft(template.config, template.name));
       setSelectedId(undefined);
       setAgentIndex(0);
@@ -207,8 +209,11 @@ export function ExperimentEditor({ onRunCreated }: { onRunCreated: (run: RunSumm
       className="experiment-card"
     >
       <Space wrap size={12}>
-        <Button type="primary" data-testid="new-v3-hybrid-experiment" onClick={() => void openTemplate('v3-hybrid')} disabled={locked}>
-          打开 v3 智能体混合预设
+        <Button type="primary" data-testid="new-v3-town25-experiment" onClick={() => void openTemplate('v3-town25')} disabled={locked}>
+          打开 25 人校园小镇预设（town25）
+        </Button>
+        <Button data-testid="new-v3-hybrid-experiment" onClick={() => void openTemplate('v3-hybrid')} disabled={locked}>
+          打开 v3 智能体混合预设（8人）
         </Button>
         <Button data-testid="new-v3-experiment" onClick={() => void openTemplate('v3')} disabled={locked}>
           打开 v3 格子地图模板
@@ -241,27 +246,78 @@ export function ExperimentEditor({ onRunCreated }: { onRunCreated: (run: RunSumm
             onChange={(event) => { const name = event.target.value; setDraft({ ...draft, name }); setDirty(true); }} />
         </Form.Item>
         {draft.config.schema_version === 3 && (
-          <Form.Item label="决策模式" htmlFor="v3-simulation-mode" help={fieldError('simulation_mode')}>
+          <div className="editor-fields">
+            <Form.Item label="决策模式" htmlFor="v3-simulation-mode" help={fieldError('simulation_mode')}>
+              <Select
+                id="v3-simulation-mode"
+                data-testid="v3-simulation-mode"
+                value={draft.config.simulation_mode}
+                disabled={locked}
+                virtual={false}
+                options={[
+                  { value: 'hybrid', label: '混合模型模式（hybrid · 支持对话/记忆/自主决策）' },
+                  { value: 'rule', label: '纯规则模式（rule · 零模型调用）' },
+                ]}
+                onChange={(simulation_mode: 'rule' | 'hybrid') => {
+                  if (draft.config.schema_version !== 3) return;
+                  setDraft({ ...draft, config: { ...draft.config, simulation_mode } });
+                  setDirty(true);
+                }}
+              />
+            </Form.Item>
+            <Form.Item label="模型请求预算上限（次）" htmlFor="v3-budget-max-requests" help={fieldError('budget', 'max_model_requests')}>
+              <Input
+                id="v3-budget-max-requests"
+                data-testid="v3-budget-max-requests"
+                type="number"
+                min={0}
+                max={100000}
+                value={draft.config.budget.max_model_requests}
+                disabled={locked}
+                onChange={(event) => {
+                  if (draft.config.schema_version !== 3) return;
+                  const parsed = Math.max(0, Math.min(100000, Number(event.target.value) || 0));
+                  setDraft({
+                    ...draft,
+                    config: {
+                      ...draft.config,
+                      budget: { ...draft.config.budget, max_model_requests: parsed },
+                    },
+                  });
+                  setDirty(true);
+                }}
+              />
+            </Form.Item>
+          </div>
+        )}
+        {draft.agents.length > 10 && (
+          <Form.Item label={`快速跳转角色（共 ${draft.agents.length} 名）`} htmlFor="editor-agent-jump">
             <Select
-              id="v3-simulation-mode"
-              data-testid="v3-simulation-mode"
-              value={draft.config.simulation_mode}
+              id="editor-agent-jump"
+              data-testid="editor-agent-jump"
+              showSearch
+              optionFilterProp="label"
+              value={agentIndex}
               disabled={locked}
               virtual={false}
-              options={[
-                { value: 'hybrid', label: '混合模型模式（hybrid · 支持对话/记忆/自主决策）' },
-                { value: 'rule', label: '纯规则模式（rule · 零模型调用）' },
-              ]}
-              onChange={(simulation_mode: 'rule' | 'hybrid') => {
-                if (draft.config.schema_version !== 3) return;
-                setDraft({ ...draft, config: { ...draft.config, simulation_mode } });
-                setDirty(true);
-              }}
+              onChange={(index: number) => setAgentIndex(index)}
+              options={draft.agents.map((item, index) => ({
+                value: index,
+                label: `${item.name}（${item.tier === 'background' ? '背景' : '核心'} · ${item.agent_id}）`,
+              }))}
             />
           </Form.Item>
         )}
         <Tabs activeKey={String(agentIndex)} onChange={(key) => setAgentIndex(Number(key))}
-          items={draft.agents.map((item, index) => ({ key: String(index), label: <span data-testid={`edit-agent-${item.name}`}>{item.name}</span> }))} />
+          items={draft.agents.map((item, index) => ({
+            key: String(index),
+            label: (
+              <span data-testid={`edit-agent-${item.name}`}>
+                {item.name}
+                {isV3 && item.tier === 'core' ? ' ★' : ''}
+              </span>
+            ),
+          }))} />
         <div className="editor-fields">
           <Form.Item label="简介" htmlFor="agent-biography" help={agentError('biography')}>
             <Input.TextArea id="agent-biography" value={agent.biography} disabled={locked} autoSize={{ minRows: 2 }}

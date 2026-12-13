@@ -11,7 +11,11 @@ import {
 } from './asset-registry.ts';
 import type { TiledMapData } from './asset-registry.ts';
 import { estimateBubbleBox, resolveBubbleLayout } from './bubble-layout.ts';
-import { extractSpeechBubbles } from './bubble-state.ts';
+import {
+  extractSpeechBubbles,
+  indexDialogueEvents,
+  MAX_CONCURRENT_BUBBLES,
+} from './bubble-state.ts';
 import type { CampusMotionEngine } from './motion-engine.ts';
 import {
   COMPACT_ZOOM_THRESHOLD,
@@ -41,6 +45,7 @@ export interface OverlayContentSnapshot {
     activityDescription: string | null;
     selected: boolean;
     spriteKey: string;
+    tier: 'core' | 'background';
   }>;
   bubbles: SpeechBubbleModel[];
   labels: MapLabelModel[];
@@ -57,6 +62,7 @@ export interface SceneBridge {
   previewActivityOverrides: Map<string, string>;
   followSelectedAgent: boolean;
   showLabels: boolean;
+  showAllNameplates: boolean;
   pendingCommand: CameraCommand | null;
   motionEngine: CampusMotionEngine;
   onSelectAgent: (agentId: string) => void;
@@ -155,6 +161,8 @@ export function createCampusPhaserScene(
     private lastZoomPercent = -1;
     private labelsCache: MapLabelModel[] = [];
     private lastLabelRunSignature = '';
+    private lastEventsRef: DomainEvent[] | null = null;
+    private indexedDialogueEvents: DomainEvent[] = [];
     private isDragging = false;
     private didDrag = false;
     private dragStartX = 0;
@@ -620,11 +628,20 @@ export function createCampusPhaserScene(
         }
       }
 
+      if (bridge.events !== this.lastEventsRef) {
+        this.lastEventsRef = bridge.events;
+        this.indexedDialogueEvents = indexDialogueEvents(bridge.events, 80);
+      }
+
       const bubbles = extractSpeechBubbles(
-        bridge.events,
+        this.indexedDialogueEvents,
         bridge.run.agents,
         step.displayTimeMs,
-        { previewEvents: bridge.previewEvents },
+        {
+          previewEvents: bridge.previewEvents,
+          selectedAgentId: bridge.selectedAgentId,
+          maxBubbles: MAX_CONCURRENT_BUBBLES,
+        },
       );
 
       // Refresh label definitions only when run locations / map change.
@@ -647,6 +664,7 @@ export function createCampusPhaserScene(
             activityDescription: p.activityDescription,
             selected: p.selected,
             spriteKey: p.spriteKey,
+            tier: p.tier,
           })),
           bubbles,
           labels: this.labelsCache,
@@ -683,13 +701,18 @@ export function createCampusPhaserScene(
         };
       });
 
-      const poseScreenMap = new Map<string, { x: number; y: number; visible: boolean }>();
+      const poseScreenMap = new Map<string, { x: number; y: number; visible: boolean; nameplateVisible: boolean }>();
       const visibleNameplateInputs = [];
       for (const pose of step.poses) {
         const pt = this.worldToScreen(pose.x, pose.y);
         const visible = pt.x >= -80 && pt.x <= vw + 80 && pt.y >= -80 && pt.y <= vh + 80;
-        poseScreenMap.set(pose.agentId, { x: pt.x, y: pt.y, visible });
-        if (visible) {
+        const nameplateVisible = !compactZoom
+          || bridge.showAllNameplates
+          || pose.selected
+          || pose.tier === 'core'
+          || Boolean(pose.chattingWith);
+        poseScreenMap.set(pose.agentId, { x: pt.x, y: pt.y, visible, nameplateVisible });
+        if (visible && nameplateVisible) {
           const box = estimateNameplateBox(pose.name, compactZoom);
           visibleNameplateInputs.push({
             agentId: pose.agentId,
@@ -700,6 +723,7 @@ export function createCampusPhaserScene(
             selected: pose.selected,
             compact: compactZoom,
             hasOverheadBadge: Boolean(pose.emoji || pose.activityDescription),
+            priority: pose.chattingWith ? 2 : pose.tier === 'core' ? 1 : 0,
           });
         }
       }
@@ -727,6 +751,7 @@ export function createCampusPhaserScene(
           nameplateOffsetX: placed?.offsetX ?? 0,
           nameplateOffsetY: placed?.offsetY ?? 0,
           nameplateShifted: placed?.shifted ?? false,
+          nameplateVisible: pt.nameplateVisible,
           visible: pt.visible,
         };
       });

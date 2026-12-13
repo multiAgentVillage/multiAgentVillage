@@ -6,7 +6,9 @@ from pydantic import Field, ValidationInfo, field_validator
 from typing import Annotated
 
 from app.application.simulation_facade import SimulationFacade
-from app.application.workbench import AgentDetail, EventPage, RunSummary, RunView, WorkbenchQueries
+from app.application.workbench import (
+    AgentDetail, EventPage, RunMetricsView, RunSummary, RunView, WorkbenchQueries,
+)
 from app.domain.commands import CommandEnvelope, CommandKind, CommandReceipt
 from app.domain.contract_types import ContractModel, FrozenJsonObject, Identifier, PositiveInt
 
@@ -75,6 +77,11 @@ async def list_runs(reads: Annotated[WorkbenchQueries, Depends(queries)]) -> Run
 @router.get("/runs/{run_id}/state", response_model=RunView)
 async def state(run_id: RunID, reads: Annotated[WorkbenchQueries, Depends(queries)]) -> RunView:
     return await reads.state(run_id)
+
+
+@router.get("/runs/{run_id}/metrics", response_model=RunMetricsView)
+async def metrics(run_id: RunID, reads: Annotated[WorkbenchQueries, Depends(queries)]) -> RunMetricsView:
+    return await reads.metrics(run_id)
 
 
 @router.post("/runs/{run_id}/commands", response_model=CommandReceipt, status_code=202)

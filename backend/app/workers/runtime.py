@@ -9,7 +9,11 @@ from app.workers.outbox import run as outbox_loop
 
 
 async def scheduler_loop(resources: Resources, stop: asyncio.Event) -> None:
-    scheduler = Scheduler(PostgresSchedulerSource(resources.sessions), build_processor(resources))
+    scheduler = Scheduler(
+        PostgresSchedulerSource(resources.sessions),
+        build_processor(resources),
+        command_batch_size=resources.settings.scheduler_command_batch_size,
+    )
     await scheduler.run(stop)
 
 

@@ -128,3 +128,43 @@ test('formatCompactActivityBadge truncates cleanly and preserves raw XSS tags as
   const xss = formatCompactActivityBadge('<b>hi</b>');
   assert.equal(xss, '<b>hi</b>');
 });
+
+test('resolveNameplateLayout separates 25 densely packed agents with zero overlap and respects priority', () => {
+  const viewport = { width: 920, height: 560 };
+  const compact = true;
+  const inputs: NameplateLayoutInput[] = Array.from({ length: 25 }, (_, i) => {
+    const isCore = i < 8;
+    const isSelected = i === 12;
+    const isTalking = i === 3;
+    return {
+      agentId: `agent-${String(i + 1).padStart(2, '0')}`,
+      anchorX: 300 + (i % 5) * 42,
+      anchorY: 200 + Math.floor(i / 5) * 28,
+      ...estimateNameplateBox(`成员${i + 1}`, compact),
+      selected: isSelected,
+      compact,
+      hasOverheadBadge: isCore,
+      priority: isTalking ? 2 : isCore ? 1 : 0,
+    };
+  });
+
+  const placements = resolveNameplateLayout(inputs, viewport);
+  assert.equal(placements.length, 25);
+
+  // Selected agent claims ideal slot first, followed by highest priority (talking > core > background)
+  assert.equal(placements[0].agentId, 'agent-13');
+  assert.equal(placements[1].agentId, 'agent-04');
+
+  for (let i = 0; i < placements.length; i += 1) {
+    const a = placements[i].rect;
+    assert.ok(a.x >= 0 && a.x + a.width <= viewport.width);
+    assert.ok(a.y >= 0 && a.y + a.height <= viewport.height);
+    for (let j = i + 1; j < placements.length; j += 1) {
+      assert.equal(
+        overlaps(a, placements[j].rect),
+        false,
+        `25-agent nameplates ${placements[i].agentId} and ${placements[j].agentId} must not overlap`,
+      );
+    }
+  }
+});

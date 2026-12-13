@@ -23,6 +23,7 @@ from app.infrastructure.postgres.models import (
 )
 from app.infrastructure.postgres.observations import ensure_event_memories
 from app.infrastructure.postgres.repositories import PostgresTransactionalCommandWriter, event_from_record
+from app.infrastructure.postgres.rule_context import is_broadcast_notice
 
 logger = logging.getLogger(__name__)
 CONVERSATION_INTERRUPT_REASONS = ("conversation_partner_left", "conversation_timeout")
@@ -201,6 +202,20 @@ class PostgresRuleJobStore:
             valid = [aid for aid in recipients if isinstance(aid, str) and aid]
             if not valid:
                 return []
+            profiles = {
+                item["agent_id"]: item
+                for item in run.config_snapshot.get("agents", [])
+                if isinstance(item, dict) and isinstance(item.get("agent_id"), str)
+            }
+            if is_broadcast_notice(event.payload, tuple(profiles)):
+                # Broadcast notices persist memories for all agents, but only wake core agents
+                # to avoid spawning redundant background jobs or LLM budget avalanches.
+                valid = [
+                    aid for aid in valid
+                    if profiles.get(aid, {}).get("tier", "core") != "background"
+                ]
+                if not valid:
+                    return []
             return list((await session.scalars(
                 base.where(AgentState.agent_id.in_(valid)).order_by(AgentState.agent_id)
             )).all())
