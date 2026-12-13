@@ -2,16 +2,17 @@
 
 基于 [总体架构计划书 2.1](docs/project-plan-v2.md) 与 [v3 冻结技术契约](docs/v3-contracts.md) 构建的多智能体校园仿真 Monorepo 工程。前端采用 React 19、TypeScript、Vite、Phaser 3、Ant Design、TanStack Query 与 Zustand；后端采用 FastAPI、Pydantic v2、SQLAlchemy 2.0 asyncio、asyncpg、Alembic、redis-py asyncio 及 OpenAI 兼容 LLM / Embedding 网关。
 
-**当前进度**：在完成前期 **W1 工程底座与纵向闭环**、**W2 规则工作台闭环**的基础上，已按 v3 路线图依次完成 **Stage 0 → Stage 3.5**（已合入 `main`，六服务容器化部署与 DeepSeek 实盘联调通过），下一阶段为 **Stage 4（25 人并发优化与稳态压测）**。
+**当前进度**：在完成前期 **W1 工程底座与纵向闭环**、**W2 规则工作台闭环**的基础上，已按 v3 路线图完成全部 **Stage 0 → Stage 4**（25 人并发优化、`/metrics` 观测与 11 分钟 DeepSeek 稳态压测均已独立验收并合入 `main`；历史 Stage 3.5 基线保留于分支 `v3-stage3.5`）。下一代 **v4 演进规划（Stage 5 → Stage 10）** 见 [GitHub Roadmap #8](https://github.com/multiAgentVillage/multiAgentVillage/issues/8)。
 
 ## 核心文档导航
 
 - **路线图与分阶段验收记录**：[docs/current-roadmap.md](docs/current-roadmap.md)
-- **v3 冻结技术契约（地图、动作/事件、感知记忆、Prompt、动态日程与并发）**：[docs/v3-contracts.md](docs/v3-contracts.md)
+- **v4 未来施工规划（Stage 5 → Stage 10）**：[GitHub Roadmap #8](https://github.com/multiAgentVillage/multiAgentVillage/issues/8)
+- **v3 冻结技术契约（地图、动作/事件、感知记忆、Prompt、动态日程与 25 人并发）**：[docs/v3-contracts.md](docs/v3-contracts.md)
 - **项目级开发与协作红线**：[AGENTS.md](AGENTS.md)
 - **DeepSeek 混合仿真体验指南**：[docs/deepseek-quickstart.md](docs/deepseek-quickstart.md)
 - **第三方与原创素材合规台账**：[docs/THIRD_PARTY_ASSETS.md](docs/THIRD_PARTY_ASSETS.md)
-- **基础架构与汇报材料**：[计划书 2.1](docs/project-plan-v2.md) · [UML 设计图](docs/uml-v2/README.md) · [汇报材料](deliverables/README.md)
+- **架构建模与汇报材料**：[UML-v3 建模图集（PDF）](docs/uml-v3/agent小镇-UML建模图集-v3.pdf) · [计划书 2.1](docs/project-plan-v2.md) · [UML-v2 立项基线](docs/uml-v2/README.md) · [汇报材料](deliverables/README.md)
 - **历史阶段归档（W1/W2 存证，不再约束新开发）**：[docs/archive/README.md](docs/archive/README.md)
 
 ---
@@ -27,9 +28,9 @@
 | **W1 基础底座与纵向闭环**（原第一～三阶段） | ✅ 已完成 | Monorepo 工程与六服务 Docker Compose 拓扑（`frontend`、`api`、`runtime`、`cognition`、`postgres`、`redis`）；Alembic 基线与 14 张 PostgreSQL 核心业务表（`0001_baseline` → `0002_core_schema`）；「发布活动通知」全链路（`SimulationFacade → CommandInbox → CommandProcessor → World → events + outbox → Redis Streams` 双消费组）、角色观察记忆落库、WebSocket 推送、按 `seq` 补拉事件时间线及前后端健康检查 |
 | **W2 规则运行与工作台闭环**（`schema_version=2`） | ✅ 已完成 | 增量迁移 `0003_w2_runtime` 与实验/运行幂等创建；完整生命周期状态机（`DRAFT → READY → RUNNING ↔ PAUSED → FINISHED / FAILED`）及重启安全恢复至 `PAUSED`；`Scheduler` 仿真时钟推进与动作到期结算、路线 `segments` 插值与中途改道、`RuleDecisionStrategy` 静态日程触发、消费组独立 PG 补偿机制，以及前端实验模板编辑器与规则工作台 |
 
-### 2. v3 演进阶段（Stage 0 → Stage 3.5 已完成，Stage 4 规划中）
+### 2. v3 演进阶段（Stage 0 → Stage 4 全部已完成）
 
-在上述 W1/W2 基线之上，项目按 [当前开发路线图](docs/current-roadmap.md) 依次完成了 5 个 v3 阶段，实现“大格子地图 + 像素游戏引擎 + 真实大模型认知与动态日程”的完整涌现闭环：
+在上述 W1/W2 基线之上，项目按 [当前开发路线图](docs/current-roadmap.md) 完成了全部 6 个 v3 里程碑，实现“大格子地图 + 像素游戏引擎 + 真实大模型认知、动态日程与 25 人并发稳态运行”的完整涌现闭环：
 
 | 阶段 | 状态 | 核心交付物 |
 | --- | --- | --- |
@@ -38,9 +39,20 @@
 | **Stage 2** | ✅ 已完成 | Phaser 3 地图引擎（独立异步拆包）、原创像素地图与四向行走精灵、相机缩放/拖拽/跟随与宽屏展开、纯文本防 XSS 对话气泡与活动徽章、低缩放防遮挡紧凑名牌、暂停/刷新零跳变冻结与朝向还原 |
 | **Stage 3** | ✅ 已完成 | OpenAI 兼容 Chat LLM 与可插拔 Embedding 混合语义检索（超时/关闭自动降级 `topic_overlap`）、防穿墙局部视野感知与相遇冷却、统一强 JSON 决策与记忆重要度个性重评、并发决策任务池（60s 租约 + 孤儿回收）、按请求原子预算预留与规则兜底、`demo8_hybrid`（6 核心 + 2 背景）预设、迁移 `0005_memory_embeddings` |
 | **Stage 3.5** | ✅ 已完成 | 零新增迁移实现核心角色运行期动态日程（两阶段批量规划 + 实时增改删 + `min_remaining=2` 预算保护）、非 `TALK` 动作中途到点唤醒、3 条对话结束路径双端平等唤醒与双向冷却、前端工作台角色「后续日程」只读面板 |
-| **Stage 4** | ⏳ 规划中 | 仓储脏写优化、25 人分层角色包（6–8 核心 + 17–19 背景）、前端 25 人管理/镜头跟随、10–15 分钟稳态压测与限流校准 |
+| **Stage 4** | ✅ 已完成 | 零新增迁移实现 25 人规模化与稳态优化：`CampusWorld` 显式脏标 + 增量脏写与 `DISTINCT ON` 聚合、`is_broadcast` 全体广播防预算雪崩、Worker 与 LLM 并发信号量解耦、`town25`（8 核心 + 17 背景、25 套独立像素精灵）预设、只读 `GET /runs/{run_id}/metrics` 与前端观测卡、25 人搜索/筛选/跟随与 1000 条滑动事件窗口、`scripts/soak_test_25.py` 11 分钟 DeepSeek 实盘压测全绿 |
 
-> **向后兼容**：完整保留 `schema_version=1`（历史演示）与 `schema_version=2`（W2 规则运行）的读取与运行兼容；历史快照与只读时间轴回放（`ReplayService`）预留在 Stage 4 之后扩展。
+### 3. 下一阶段规划（v4 演进路线：Stage 5 → Stage 10）
+
+团队讨论确定的后续施工日志与任务拆解已统一挂在 GitHub Issues（详见置顶总览 [Roadmap #8](https://github.com/multiAgentVillage/multiAgentVillage/issues/8)）：
+
+- [#2](https://github.com/multiAgentVillage/multiAgentVillage/issues/2) **Stage 5**：过往仿真存档管理与零 LLM 全过程回放
+- [#3](https://github.com/multiAgentVillage/multiAgentVillage/issues/3) **Stage 6**：清华园风格地图、可爱像素角色与前端遮挡治理
+- [#4](https://github.com/multiAgentVillage/multiAgentVillage/issues/4) **Stage 7**：24 小时现实时间映射、昼夜天色变化与人类真实作息
+- [#5](https://github.com/multiAgentVillage/multiAgentVillage/issues/5) **Stage 8**：世界物体系统与用户高自由度动态投放
+- [#6](https://github.com/multiAgentVillage/multiAgentVillage/issues/6) **Stage 9**：玩家角色第一人称扮演与人机深度互动
+- [#7](https://github.com/multiAgentVillage/multiAgentVillage/issues/7) **Stage 10**：强推理记忆升级与“寻找凶手 / 栽赃”互动剧本
+
+> **向后兼容**：完整保留 `schema_version=1`（历史演示）与 `schema_version=2`（W2 规则运行）的读取与运行兼容。
 
 ---
 
@@ -75,8 +87,8 @@
 │   ├── tests/                   # 前端核心逻辑单元测试
 │   ├── package.json
 │   └── Dockerfile
-├── docs/                        # 路线图、v3 契约、DeepSeek 指南、计划书、UML 与历史归档
-├── scripts/                     # 远端 DeepSeek 联调辅助脚本（凭据放本地 .env.deepseek.local）
+├── docs/                        # 路线图、v3 契约、DeepSeek 指南、计划书、UML-v2/v3 与历史归档
+├── scripts/                     # DeepSeek 联调脚本与 25 人稳态压测脚本（soak_test_25.py）
 ├── AGENTS.md                    # 项目级架构红线与开发规范
 ├── .env.example
 └── docker-compose.yml
@@ -125,13 +137,14 @@ docker compose logs --tail=100 api runtime cognition
 打开 [校园工作台](http://localhost:5173)：
 
 1. **选择实验模板**：
-   - 点击 **「打开 v3 智能体混合预设」**：加载 `demo8_hybrid`（`60×40` 校园格子地图，`6 core + 2 background` 分层角色，内置信息差与活动线索，开启 `LLM_ENABLED=true` 时可体验真实并发对话、记忆重要度重评与自主日程规划）。
+   - 点击 **「打开 25 人校园小镇预设（town25）」**：加载 `town25`（`60×40` 校园格子地图，`8 core + 17 background` 分层角色、25 套独立像素外观，默认覆盖全部 26 个交互点，适合 25 人并发演示与长稳运行）。
+   - 点击 **「打开 v3 智能体混合预设（8人）」**：加载 `demo8_hybrid`（`6 core + 2 background`，内置信息差与活动线索，开启 `LLM_ENABLED=true` 时可快速体验并发对话、记忆重要度重评与自主日程规划）。
    - 或点击 **「打开 v3 格子地图模板」** / **「打开 W2 校园模板」**，在「决策模式」中切换 `hybrid`（混合模型）或 `rule`（纯规则、零模型消耗）。
 2. **创建并启动运行**：点击 **「保存实验」→「创建运行」**，在运行页点击 **「校验配置」→「启动运行」**。
 3. **观察仿真与交互**：
-   - **地图交互**：支持滚轮缩放、鼠标拖拽、点击角色切换视角跟随与宽屏展开；可观察四向像素行走、对话气泡、头顶活动徽章与低缩放防遮挡名牌。
-   - **角色详情与动态日程**：点击任意角色，在右侧查看当前目标、上一次决策、**「后续日程」**（随模型自主规划与实时调整刷新）及 **「观察记忆」**（含 `重要度 X/10`）。
-   - **控制与通知**：点击 **「暂停」/「继续」**（暂停后刷新页面坐标与朝向保持零跳变冻结）、**「停止」**，或在运行中发送全体/定向通知观察角色记忆更新与响应。
+   - **地图与 25 人管理**：支持滚轮缩放、鼠标拖拽、宽屏展开与低缩放名牌控制；右侧「校园角色」支持姓名/地点搜索、核心/背景/状态筛选与定高滚动，点击角色可联动切换镜头跟随。
+   - **角色详情、观测与动态日程**：点击任意角色可查看当前目标、上一次决策、**「后续日程」**及**「观察记忆」**（含 `重要度 X/10`）；工作台可展开**「运行观测」**卡片实时查看模型延迟 P95、Token、规则回退与 Redis `pending/lag`。
+   - **控制与通知**：点击 **「暂停」/「继续」**（暂停后刷新页面坐标与朝向保持零跳变冻结）、**「停止」**，或在运行中发送全体广播（背景角色记记忆且 0 模型消耗）或定向多选通知观察角色响应。
 4. **旧运行兼容演示**：如需写入历史 `schema_version=1` 演示运行，可执行 `docker compose exec -T api python -m app.seed` 创建或复用 `demo-campus-run`。
 
 ### 默认访问地址
@@ -139,7 +152,7 @@ docker compose logs --tail=100 api runtime cognition
 | 入口 | 地址 | 说明 |
 | --- | --- | --- |
 | 前端工作台 | http://localhost:5173 | 实验配置、Phaser 3 地图、日程/记忆面板与事件时间线 |
-| API 文档 | http://localhost:8000/docs | FastAPI OpenAPI 文档（含 `/maps`、`/templates/campus-v3` 等） |
+| API 文档 | http://localhost:8000/docs | FastAPI OpenAPI 文档（含 `/maps`、`/templates/campus-v3`、`/runs/{run_id}/metrics` 等） |
 | API 存活检查 | http://localhost:8000/health/live | 进程存活探针 |
 | API 就绪检查 | http://localhost:8000/health/ready | 实际检测 PostgreSQL 与 Redis，失败返回 `503` |
 | 前端代理检查 | http://localhost:5173/api/health/ready | 验证 浏览器 → Nginx → API 代理链路 |
@@ -162,7 +175,7 @@ docker compose logs --tail=100 api runtime cognition
 - `api` 是后端镜像的唯一构建与迁移入口，`runtime` 和 `cognition` 复用相同的 `BACKEND_IMAGE`。
 - **增量迁移链（当前 head：`0005_memory_embeddings`）**：
   - `0001_baseline` → `0002_core_schema`（14 张核心表）→ `0003_w2_runtime`（W2 事件约束与幂等字段）→ `0004_v3_interaction`（v3 世界动作与交互约束）→ `0005_memory_embeddings`（`memories.embedding` JSONB 与 `embedding_model`）。
-  - Stage 3.5 复用 `agent_states.plan["dynamic_schedule"]` 实现**零迁移扩展**。已发布的 `0001`–`0005` 迁移禁止修改，后续表结构演进须新增 `0006_*` 并通过 `alembic check` 核验。
+  - Stage 3.5 与 Stage 4 均实现**零迁移扩展**（head 维持 `0005_memory_embeddings`）。已发布的 `0001`–`0005` 迁移禁止修改，后续表结构演进须新增 `0006_*` 并通过 `alembic check` 核验。
 
 ---
 
@@ -174,8 +187,8 @@ docker compose logs --tail=100 api runtime cognition
 | --- | --- | --- |
 | 基础与端口 | `COMPOSE_PROJECT_NAME`、`BACKEND_IMAGE`、`APP_ENV`、`BIND_ADDRESS`、`FRONTEND_PORT`、`API_PORT`、`POSTGRES_PUBLISHED_PORT`、`REDIS_PUBLISHED_PORT` | 项目名、共享镜像标签、宿主机监听地址与端口映射 |
 | 数据与队列 | `POSTGRES_HOST/PORT/USER/PASSWORD/DB`、`DATABASE_URL`、`REDIS_URL` | PostgreSQL 与 Redis 连接；`DATABASE_URL` 留空时由 `POSTGRES_*` 自动拼装 |
-| Worker 调优 | `WORKER_POLL_INTERVAL_SECONDS`、`EVENT_STREAM`、`CONSUMER_RETRY_IDLE_MS`、`CONSUMER_RECONCILE_INTERVAL_SECONDS` | Outbox/流轮询间隔、事件 Stream 名、pending 回收空闲阈值与 PG 补偿周期 |
-| LLM 网关（仅后端） | `LLM_ENABLED`、`LLM_PROVIDER`、`LLM_BASE_URL`、`LLM_API_KEY`、`LLM_MODEL`、`LLM_TIMEOUT_SECONDS`、`LLM_MAX_RETRIES`、`LLM_MAX_CONCURRENCY`、`DECISION_JOB_LEASE_SECONDS` | OpenAI 兼容 Chat LLM 接入、在途并发上限（默认 `6`）与决策任务长租约（默认 `60s`） |
+| Worker 与吞吐调优 | `WORKER_POLL_INTERVAL_SECONDS`、`EVENT_STREAM`、`CONSUMER_RETRY_IDLE_MS`、`CONSUMER_RECONCILE_INTERVAL_SECONDS`、`DB_POOL_SIZE`、`DB_MAX_OVERFLOW`、`SCHEDULER_COMMAND_BATCH_SIZE`、`OUTBOX_BATCH_SIZE`、`STREAM_CONSUME_BATCH_SIZE` | 轮询间隔、事件 Stream、pending 回收与 PG 补偿周期，以及 25 人并发所需的连接池与批处理吞吐参数 |
+| LLM 网关（仅后端） | `LLM_ENABLED`、`LLM_PROVIDER`、`LLM_BASE_URL`、`LLM_API_KEY`、`LLM_MODEL`、`LLM_TIMEOUT_SECONDS`、`LLM_MAX_RETRIES`、`LLM_MAX_CONCURRENCY`、`DECISION_WORKER_CONCURRENCY`、`DECISION_JOB_LEASE_SECONDS` | OpenAI 兼容 Chat LLM 接入、LLM 并发信号量（默认 `8`）、解耦的 Worker 在途并发池与决策任务长租约（默认 `60s`） |
 | Embedding（可选） | `EMBEDDING_ENABLED`、`EMBEDDING_BASE_URL`、`EMBEDDING_API_KEY`、`EMBEDDING_MODEL`、`EMBEDDING_TIMEOUT_SECONDS`、`EMBEDDING_BATCH_MAX_TEXTS` | 可插拔向量语义检索（默认关闭，关闭或超时时自动无感降级为 `topic_overlap`） |
 | 前端开发代理 | `VITE_PROXY_TARGET` | 仅本机 `npm run dev` 使用（默认 `http://127.0.0.1:8000`）；生产环境由 Nginx 代理 `/api` 与 `/ws` |
 
@@ -245,4 +258,4 @@ docker compose down
 
 `docker compose down` 会保留 PostgreSQL 与 Redis 命名卷；仅在需要彻底清空本地数据时使用 `docker compose down --volumes`。
 
-各阶段的完整验收数据（Stage 1 – Stage 3.5 双层自动化与联调记录）请查看 [docs/current-roadmap.md](docs/current-roadmap.md)；早期 W1/W2 历史验证证据已归档于 [docs/archive/README.md](docs/archive/README.md)。
+各阶段的完整验收数据（Stage 1 – Stage 4 双层自动化、11 分钟 25 人压测与联调记录）请查看 [docs/current-roadmap.md](docs/current-roadmap.md)；早期 W1/W2 历史验证证据已归档于 [docs/archive/README.md](docs/archive/README.md)；后续 Stage 5 – Stage 10 规划请追踪 [GitHub Roadmap #8](https://github.com/multiAgentVillage/multiAgentVillage/issues/8)。
