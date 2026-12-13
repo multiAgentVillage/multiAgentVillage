@@ -1,0 +1,140 @@
+@startuml
+skinparam dpi 180
+skinparam defaultFontName "Microsoft YaHei"
+skinparam defaultFontSize 13
+skinparam backgroundColor #FFFFFF
+skinparam shadowing false
+skinparam roundcorner 10
+
+skinparam titleFontSize 18
+skinparam titleFontColor #1B365D
+skinparam ArrowColor #2B4C7E
+skinparam ArrowThickness 1.4
+skinparam ArrowFontSize 11
+skinparam ArrowFontColor #243B53
+
+skinparam activity {
+  BackgroundColor #EEF5FB
+  BorderColor #2B4C7E
+  BorderThickness 1.3
+  FontColor #102A43
+  DiamondBackgroundColor #FFF8E1
+  DiamondBorderColor #C98A00
+  DiamondFontColor #3E2723
+  DiamondFontSize 12
+  StartColor #1B365D
+  EndColor #1B365D
+}
+
+skinparam swimlane {
+  TitleBackgroundColor #DCE9F5
+  TitleFontColor #1B365D
+  TitleFontSize 14
+  TitleFontStyle bold
+  BorderColor #829AB1
+  BorderThickness 1.3
+}
+
+title 图 3：智能体事件触发 → 两阶段动态日程与混合决策 → 权威校验执行活动图
+
+|#F7FAFD|Cognition 认知引擎|
+start
+:<b>1. 平等事件唤醒与任务领取</b>
+• 通知 / 视野相遇 / 非 TALK 日程到点（ScheduleDue）
+• 对话结束 3 路径（正常完成 · 对方离开 · 25s 超时）
+• 同事务幂等写基线记忆，入队并领取 DecisionJob（60s 租约）;
+
+:<b>2. 上下文构建与混合语义检索</b>
+• 读一致状态与动态日程（plan["dynamic_schedule"]）
+• Top-K 检索（0.8·cosine + 0.2·topic_overlap，
+  未开启或超时自动降级纯词法匹配）;
+
+if (允许走模型？\n[hybrid core 或 background 收搭话/通知]) then (否 [rule / 常规 background])
+  :执行 RuleDecisionStrategy
+  （零模型调用，
+  按日程生成规则提案）;
+else (是 [model_allowed])
+  if (core 待办归零且空闲？\n[非 MOVE、非对话]) then (否 [有待办/忙])
+    :沿用现有日程
+    直接进入主决策;
+  else (是 [归零且空闲])
+    |#FDF9F3|预算与 LLM 网关|
+    :短事务预留规划预算
+    （min_remaining ≥ 2，立即释锁再调 LLM）;
+    if (剩余预算 ≥ 2？) then (是)
+      :<b>Stage 1 批量日程规划</b>
+      调用 LLM（campus-v3-plan-1）
+      单次无重试，结算 model_calls;
+      |#F7FAFD|Cognition 认知引擎|
+      :JSON 合法则合并 2~4 条日程
+      暂存 schedule_updates("plan")；
+      超时/非法则静默跳过;
+    else (否 [<2])
+      |#FDF9F3|预算与 LLM 网关|
+      :跳过批量规划
+      保护主决策预算;
+    endif
+  endif
+
+  |#FDF9F3|预算与 LLM 网关|
+  :<b>Stage 2 统一主决策预算预留</b>
+  短事务预留并写入 model_calls(running)
+  （min_remaining ≥ 1，立即释锁）;
+  if (预算预留成功？) then (是)
+    :调用 LLM（campus-v3-unified-2）
+    置顶固定后续日程（最多重试 1 次）
+    短事务结算预算、Token 与耗时;
+  else (否 [耗尽/非运行])
+    :返回预算不足标记
+    （零上游请求）;
+  endif
+
+  |#F7FAFD|Cognition 认知引擎|
+  if (主决策成功\n且核心 JSON 合法？) then (是)
+    :归一化四类动作与 schedule_updates
+    短事务回写 memories.importance
+    （个性化评分 1..10）;
+  else (否 [耗尽/超时/非法])
+    :失败/非法记 model_calls 异常（耗尽不写）
+    并回退 RuleDecisionStrategy
+    （保留 Stage 1 日程更新）;
+  endif
+endif
+
+|#F7FAFD|Cognition 认知引擎|
+:<b>3. 提交行动提案</b>
+封装 ActionProposal 写入 commands（ProposeAction）
+并标记 DecisionJob 为 completed;
+
+|#F4FAF6|Runtime 权威世界|
+:<b>4. 权威加锁校验</b>
+CommandProcessor 开启 UnitOfWork
+加 runs 行排他锁（FOR UPDATE）读取最新状态;
+
+if (Run 处于 PAUSED？) then (是)
+  :标记为 DEFER 暂存
+  （不改写世界，控制优先，
+  待 ResumeRun 重验）;
+  stop
+else (否)
+  if (RUNNING 且版本/资源/锁合法？\n[epoch · plan_version · 双层对话锁]) then (否 [过期/冲突])
+    :拒绝提案：写 ActionRejected
+    记录拒绝码并更新
+    commands(rejected) + outbox;
+    stop
+  else (是 [合法])
+    :<b>5. CampusWorld 原子执行</b>
+    • 落库 dynamic_schedule（≤8条）
+      并结算到点日程
+    • A* 正交寻路压缩 segments、
+      双层对话锁与停留活动 / notes
+    • 递增 agent.plan_version;
+    :<b>6. 事实落库与异步广播</b>
+    同事务写 events（有序 seq）与 outbox
+    由 OutboxDispatcher 经 Redis Streams
+    广播前端与认知消费组;
+    stop
+  endif
+endif
+
+@enduml
