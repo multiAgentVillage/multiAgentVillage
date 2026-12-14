@@ -43,6 +43,9 @@ class Settings(BaseSettings):
     outbox_batch_size: int = Field(default=100, ge=1, le=500)
     stream_consume_batch_size: int = Field(default=100, ge=1, le=500)
 
+    # --- Stage 5 replay snapshot cadence (0 disables automatic snapshots) ---
+    snapshot_event_interval: int = Field(default=500, ge=0, le=100000)
+
     # --- Stage 3 optional Embedding settings (auto-fallback to topic_overlap when disabled) ---
     embedding_enabled: bool = False
     embedding_base_url: str = ""
@@ -60,6 +63,11 @@ class Settings(BaseSettings):
     @classmethod
     def empty_decision_worker_concurrency(cls, value: object) -> object:
         return None if isinstance(value, str) and not value.strip() else value
+
+    @field_validator("snapshot_event_interval", mode="before")
+    @classmethod
+    def empty_snapshot_event_interval(cls, value: object) -> object:
+        return 500 if isinstance(value, str) and not value.strip() else value
 
     @field_validator("database_url")
     @classmethod

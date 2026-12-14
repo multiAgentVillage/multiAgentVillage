@@ -580,3 +580,67 @@ h2 { color: #173e45; font-size: 20px; font-weight: 650; line-height: 1.5; margin
   .editor-fields { grid-template-columns: minmax(0, 1fr); }
   .schedule-row { column-gap: 6px; }
 }
+
+/* --- Stage 5: Historical Archive Drawer & Zero-LLM Replay Player --- */
+.run-selector { width: 460px; max-width: 100%; }
+.run-selector-row { display: flex; align-items: center; gap: 10px; }
+.overview-actions { display: flex; flex-direction: column; align-items: flex-end; gap: 8px; }
+.connection-dot.is-replay { background: #7b4fa2; box-shadow: 0 0 0 3px #7b4fa21a; }
+
+.replay-player-bar {
+  margin-top: 18px;
+  padding: 14px 16px;
+  border-radius: 10px;
+  background: #f5f3fa;
+  border: 1px solid #dfd6ee;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.replay-banner { margin-bottom: 4px; }
+.replay-controls-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px 14px;
+}
+.replay-shortcut-hint { font-size: 11px; }
+.replay-scrubber-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.replay-slider-wrap { flex: 1; min-width: 140px; padding-inline: 4px; }
+.replay-time-label,
+.replay-seq-label {
+  font-variant-numeric: tabular-nums;
+  font-size: 12px;
+  white-space: nowrap;
+}
+.replay-jump-btn {
+  border: 1px solid #cbbce3;
+  background: #fff;
+  color: #5a3880;
+  border-radius: 4px;
+  padding: 1px 7px;
+  font-size: 10px;
+  cursor: pointer;
+  transition: background 150ms, border-color 150ms;
+}
+.replay-jump-btn:hover { background: #f3ecfc; border-color: #7b4fa2; }
+.event-timeline li.is-replay-active .event-marker {
+  border-color: #7b4fa2;
+  background: #7b4fa2;
+  box-shadow: 0 0 0 3px #7b4fa226;
+}
+
+.archive-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  align-items: center;
+}
+.archive-run-title { display: flex; flex-direction: column; gap: 2px; }
+.archive-run-name-row { display: flex; align-items: center; gap: 6px; }
+.archive-num { font-variant-numeric: tabular-nums; white-space: nowrap; font-size: 12px; }

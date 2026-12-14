@@ -96,3 +96,20 @@ export interface CameraCommand {
   id: number;
   kind: CameraCommandKind;
 }
+
+export interface ReplayFrameSample {
+  run: import('../../../api/simulation.ts').RunState;
+  events: import('../../../api/simulation.ts').DomainEvent[];
+  timeMs: number;
+  seq: number;
+}
+
+export interface ReplayDrive {
+  playing: boolean;
+  speed: number;
+  durationMs: number;
+  targetTimeMs: number;
+  seekVersion: number;
+  projectAt: (timeMs: number) => ReplayFrameSample | null;
+  onTick: (timeMs: number, seq: number, ended: boolean) => void;
+}

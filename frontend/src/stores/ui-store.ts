@@ -1,9 +1,14 @@
 import { create } from 'zustand';
 
+export type WorkbenchMode = 'live' | 'replay';
+
 interface UiState {
   selectedRunId: string | undefined;
   selectedAgentId: string | undefined;
-  selectRun: (runId: string) => void;
+  workbenchMode: WorkbenchMode;
+  selectRun: (runId: string | undefined) => void;
+  openRun: (runId: string, mode?: WorkbenchMode) => void;
+  setWorkbenchMode: (mode: WorkbenchMode) => void;
   selectAgent: (agentId: string) => void;
   focusRequestSeq: number;
   focusAndFollowAgent: (agentId: string) => void;
@@ -27,11 +32,20 @@ interface UiState {
 export const useUiStore = create<UiState>((set) => ({
   selectedRunId: undefined,
   selectedAgentId: undefined,
+  workbenchMode: 'live',
   selectRun: (selectedRunId) => set({
     selectedRunId,
     selectedAgentId: undefined,
     followSelectedAgent: false,
+    workbenchMode: 'live',
   }),
+  openRun: (selectedRunId, mode = 'live') => set((state) => ({
+    selectedRunId,
+    selectedAgentId: state.selectedRunId === selectedRunId ? state.selectedAgentId : undefined,
+    followSelectedAgent: state.selectedRunId === selectedRunId ? state.followSelectedAgent : false,
+    workbenchMode: mode,
+  })),
+  setWorkbenchMode: (workbenchMode) => set({ workbenchMode }),
   selectAgent: (selectedAgentId) => set({ selectedAgentId }),
   focusRequestSeq: 0,
   focusAndFollowAgent: (selectedAgentId) => set((state) => ({

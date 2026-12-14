@@ -19,6 +19,12 @@ from app.domain.memento import WorldMemento
 from app.domain.movement import (
     action_position, grid_route, redirect_grid_route, redirect_route, shortest_route,
 )
+from app.domain.replay_projector import (
+    DEFAULT_REPLAY_PROJECTOR,
+    ReplayWorldState,
+    deserialize_world_entities,
+    serialize_world_entities,
+)
 from app.domain.run_states import CampusRunState, Disposition, RunStatus, state_for_status
 from app.domain.world import (
     ActivityRuntime, AgentRuntime, ExecutionContext, LocationRuntime, ValidationResult,
@@ -204,6 +210,7 @@ class CampusWorld:
     dirty_agent_ids: set[str] = field(default_factory=set, init=False, repr=False)
     dirty_location_ids: set[str] = field(default_factory=set, init=False, repr=False)
     dirty_activity_ids: set[str] = field(default_factory=set, init=False, repr=False)
+    _read_only: bool = field(default=False, init=False, repr=False)
 
     def mark_agent_dirty(self, agent_id: str) -> None:
         self.dirty_agent_ids.add(agent_id)
@@ -795,6 +802,8 @@ class CampusWorld:
         return ValidationResult(allowed=True)
 
     def _require(self, command: WorldCommand) -> None:
+        if self._read_only:
+            raise CommandRejected("read_only_world")
         self.result_reason = None
         validation = self.validate(command)
         if not validation.allowed:
@@ -1006,6 +1015,8 @@ class CampusWorld:
         return drafts
 
     def advance_time(self, elapsed_ms: int) -> bool:
+        if self._read_only:
+            raise CommandRejected("read_only_world")
         if type(elapsed_ms) is not int or elapsed_ms < 0:
             raise ValueError("elapsed_ms must be a nonnegative integer")
         if not self.state.can_advance() or elapsed_ms == 0:
@@ -1246,11 +1257,13 @@ class CampusWorld:
         if previous_action is None or replacing_stationary:
             agent.plan_version += 1
 
-        if proposal.location_note is not None and agent.location_id in self.locations:
-            self.locations[agent.location_id].append_note(
+        note_entry: dict | None = None
+        note_location_id = agent.location_id
+        if proposal.location_note is not None and note_location_id in self.locations:
+            note_entry = self.locations[note_location_id].append_note(
                 agent.agent_id, proposal.location_note, self.sim_time_ms
             )
-            self.mark_location_dirty(agent.location_id)
+            self.mark_location_dirty(note_location_id)
 
         if proposal.source == "model":
             self._settle_due_model_schedules(agent)
@@ -1262,10 +1275,15 @@ class CampusWorld:
             "last_proposal_command_id": command.command_id,
             "last_decision": decision,
         })
-        events = [self._draft(EventType.DECISION_RECORDED, {
+        decision_payload: dict = {
             "agent_id": agent.agent_id, **decision, "schedule_id": schedule_id,
             "next_evaluation_at_sim_time_ms": due,
-        }, command.command_id)]
+        }
+        if note_entry is not None:
+            decision_payload["location_note"] = note_entry["text"]
+            decision_payload["location_note_id"] = note_entry["note_id"]
+            decision_payload["location_note_location_id"] = note_location_id
+        events = [self._draft(EventType.DECISION_RECORDED, decision_payload, command.command_id)]
 
         if replacing_stationary:
             interrupted = self._interrupt_stationary_action(agent, "action_replaced", command.command_id)
@@ -1286,7 +1304,7 @@ class CampusWorld:
             }
             agent.action_started_at_ms = self.sim_time_ms
             agent.action_ends_at_ms = self.sim_time_ms + proposal.duration_ms
-            events.append(self._draft(EventType.ACTION_STARTED, {
+            wait_started_payload: dict = {
                 "agent_id": agent.agent_id,
                 "action_id": agent.action_id,
                 "type": "WAIT",
@@ -1296,7 +1314,11 @@ class CampusWorld:
                 "arena_id": arena_id,
                 "started_at_ms": agent.action_started_at_ms,
                 "ends_at_ms": agent.action_ends_at_ms,
-            }, command.command_id))
+            }
+            if note_entry is not None:
+                wait_started_payload["location_note"] = note_entry["text"]
+                wait_started_payload["location_note_id"] = note_entry["note_id"]
+            events.append(self._draft(EventType.ACTION_STARTED, wait_started_payload, command.command_id))
         return tuple(events)
 
     def _execute_talk(self, agent: AgentRuntime, command: ProposeActionCommand) -> tuple[EventDraft, ...]:
@@ -1442,9 +1464,10 @@ class CampusWorld:
         agent.plan_version += 1
         agent.activity_id = activity.activity_id
 
+        note_entry: dict | None = None
         note_location_id = agent.location_id or activity.location_id
         if proposal.location_note is not None and note_location_id in self.locations:
-            self.locations[note_location_id].append_note(
+            note_entry = self.locations[note_location_id].append_note(
                 agent.agent_id, proposal.location_note, self.sim_time_ms
             )
             self.mark_location_dirty(note_location_id)
@@ -1487,13 +1510,18 @@ class CampusWorld:
         agent.action_started_at_ms = self.sim_time_ms
         agent.action_ends_at_ms = self.sim_time_ms + duration_ms
 
-        events = [self._draft(EventType.DECISION_RECORDED, {
+        decision_payload: dict = {
             "agent_id": agent.agent_id, **decision, "schedule_id": None,
             "next_evaluation_at_sim_time_ms": due,
-        }, command.command_id)]
+        }
+        if note_entry is not None:
+            decision_payload["location_note"] = note_entry["text"]
+            decision_payload["location_note_id"] = note_entry["note_id"]
+            decision_payload["location_note_location_id"] = note_location_id
+        events = [self._draft(EventType.DECISION_RECORDED, decision_payload, command.command_id)]
         if interrupted is not None:
             events.append(interrupted)
-        events.append(self._draft(EventType.ACTION_STARTED, {
+        join_started_payload: dict = {
             "agent_id": agent.agent_id,
             "action_id": action_id,
             "type": "JOIN_ACTIVITY",
@@ -1504,7 +1532,11 @@ class CampusWorld:
             "emoji": emoji,
             "started_at_ms": agent.action_started_at_ms,
             "ends_at_ms": agent.action_ends_at_ms,
-        }, command.command_id))
+        }
+        if note_entry is not None:
+            join_started_payload["location_note"] = note_entry["text"]
+            join_started_payload["location_note_id"] = note_entry["note_id"]
+        events.append(self._draft(EventType.ACTION_STARTED, join_started_payload, command.command_id))
         return tuple(events)
 
     @staticmethod
@@ -1598,14 +1630,66 @@ class CampusWorld:
         return (self._draft(EventType.ACTION_COMPLETED, completed_payload, command.command_id),)
 
     def create_memento(self) -> WorldMemento:
-        raise NotImplementedError("History snapshots are outside W2")
+        return serialize_world_entities(
+            run_id=self.run_id,
+            status=self.status,
+            sim_time_ms=self.sim_time_ms,
+            run_epoch=self.run_epoch,
+            last_seq=self.last_seq,
+            recovery_reason=self.recovery_reason,
+            has_started=self.has_started,
+            agents=self.agents,
+            locations=self.locations,
+            activities=self.activities,
+        )
 
     @classmethod
-    def from_memento(cls, memento: WorldMemento, *, read_only: bool) -> "CampusWorld":
-        raise NotImplementedError("History restoration is outside W2")
+    def from_memento(
+        cls,
+        memento: WorldMemento,
+        *,
+        read_only: bool,
+        config_snapshot: dict | None = None,
+    ) -> "CampusWorld":
+        decoded = deserialize_world_entities(memento)
+        world = cls(
+            run_id=decoded["run_id"],
+            status=decoded["status"],
+            sim_time_ms=decoded["sim_time_ms"],
+            run_epoch=decoded["run_epoch"],
+            last_seq=decoded["last_seq"],
+            agent_ids=tuple(sorted(decoded["agents"])),
+            config_snapshot=dict(config_snapshot or {}),
+            agents=decoded["agents"],
+            locations=decoded["locations"],
+            recovery_reason=decoded["recovery_reason"],
+            has_started=decoded["has_started"],
+            activities=decoded["activities"],
+        )
+        world._read_only = bool(read_only)
+        return world
 
     def apply_event(self, event: DomainEvent) -> None:
-        raise NotImplementedError("History replay is outside W2")
+        projected = ReplayWorldState(
+            run_id=self.run_id,
+            status=self.status,
+            sim_time_ms=self.sim_time_ms,
+            run_epoch=self.run_epoch,
+            last_seq=self.last_seq,
+            config_snapshot=self.config_snapshot,
+            recovery_reason=self.recovery_reason,
+            has_started=self.has_started,
+            agents=self.agents,
+            locations=self.locations,
+            activities=self.activities,
+        )
+        DEFAULT_REPLAY_PROJECTOR.apply(projected, event)
+        self.status = projected.status
+        self.sim_time_ms = projected.sim_time_ms
+        self.run_epoch = projected.run_epoch
+        self.last_seq = projected.last_seq
+        self.recovery_reason = projected.recovery_reason
+        self.has_started = projected.has_started
 
     def close_location(self, command: CloseLocationCommand) -> tuple[EventDraft, ...]:
         raise NotImplementedError("Location closure is outside W2")

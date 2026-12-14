@@ -51,18 +51,27 @@ def create_app(settings: Settings | None = None, *, start_consumers: bool = True
     app.include_router(experiments_router)
     app.include_router(workbench_router)
 
+    from app.application.replay_service import ReplayAgentNotFound
     from app.domain.configuration import ConfigurationError
     from app.domain.maps import MapNotFoundError
     from app.infrastructure.postgres.experiments import ExperimentNotFound
-    from app.infrastructure.postgres.repositories import RequestConflict, RunNotFound
+    from app.infrastructure.postgres.repositories import (
+        RequestConflict, RunNotFound, RunRunningDeleteForbidden,
+    )
     from app.infrastructure.postgres.workbench import ResourceNotFound
 
     @app.exception_handler(RequestConflict)
     async def conflict(request, exc):
         return JSONResponse(status_code=409, content={"detail": "同一请求标识已对应不同内容，请使用新的请求标识"})
 
+    @app.exception_handler(RunRunningDeleteForbidden)
+    async def delete_running_forbidden(request, exc):
+        detail = str(exc) or "运行中的仿真禁止删除，请先暂停或停止后再删除"
+        return JSONResponse(status_code=409, content={"detail": detail})
+
     @app.exception_handler(RunNotFound)
     @app.exception_handler(ResourceNotFound)
+    @app.exception_handler(ReplayAgentNotFound)
     @app.exception_handler(ExperimentNotFound)
     @app.exception_handler(MapNotFoundError)
     async def missing(request, exc):

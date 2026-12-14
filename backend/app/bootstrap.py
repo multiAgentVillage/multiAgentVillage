@@ -87,3 +87,13 @@ def build_queries(resources: Resources):
 def build_processor(resources: Resources):
     from app.infrastructure.postgres.factories import build_processor as build
     return build(resources)
+
+
+def build_replay_service(resources: Resources):
+    from app.infrastructure.postgres.factories import build_replay_service as build
+    return build(resources)
+
+
+def build_archive_service(resources: Resources):
+    from app.infrastructure.postgres.factories import build_archive_service as build
+    return build(resources)

@@ -6,9 +6,10 @@
 
 - **当前唯一开发真源**：
   - 路线图与分阶段验收标准：`docs/current-roadmap.md`
-  - v3 冻结技术契约（格子地图、世界动作、感知记忆、Prompt 与 25 人并发）：`docs/v3-contracts.md`
+  - v3 冻结技术契约（格子地图、世界动作、感知记忆、Prompt 与 25 人并发，已完成冻结）：`docs/v3-contracts.md`
+  - v4 演进技术契约（全局不变量与 Stage 5–10 滚动冻结契约）：`docs/v4-contracts.md`
   - 第三方素材登记：`docs/THIRD_PARTY_ASSETS.md`
-  - 基础架构与 UML 参考：`docs/project-plan-v2.md` 与 `docs/uml-v2/`
+  - 基础架构与 UML 参考：`docs/project-plan-v2.md`、`docs/uml-v3/`（当前 v3 核心图集）与 `docs/uml-v2/`（立项基线）
 - **忽略历史归档约束**：`docs/archive/` 仅保存 W1、W2 及旧版 ABC 分工的历史记录与验收证据。**禁止遵循 `docs/archive/` 中的已废止限制**（如旧 ABC 文件隔离禁令、固定 5 地点/8 角色上限、禁止调用模型、禁止引入游戏引擎）。
 
 ## 2. 不可破坏的架构红线
@@ -24,7 +25,7 @@
 
 ## 3. 协作与验收门禁
 
-- **阶段顺序**：严格遵循 `docs/current-roadmap.md` 定义的 `Stage 0 → Stage 1 (4A+2) → Stage 2 (4B) → Stage 3 (1+5A+3) → Stage 3.5 (动态日程规划 + 平等唤醒) → Stage 4 (5B)`，每阶段通过对应 DoD 再进入下一阶段。
+- **阶段顺序**：严格遵循 `docs/current-roadmap.md` 定义的 `Stage 0 → Stage 1 (4A+2) → Stage 2 (4B) → Stage 3 (1+5A+3) → Stage 3.5 (动态日程规划 + 平等唤醒) → Stage 4 (5B) → Stage 5 (存档与零 LLM 回放) → Stage 6 (清华园地图/角色与前端治理) → Stage 7 (24h 时间/昼夜与作息) → Stage 8 (世界物体) → Stage 9 (玩家化身) → Stage 10 (多轮反思上下文与悬疑剧场)`，每阶段通过对应 DoD 再进入下一阶段；进入每个 v4 阶段施工前，须先通过 `/grill-me` → `/plan` 冻结 `docs/v4-contracts.md` 对应章节。
 - **多 Agent 并行约定**：使用 `/teamwork`（Swarm）或 `run_workflow` 并行修改代码时，每个 Worker 必须明确文件归属边界，不得擅自修改未授权的共享契约文件。
 - **必跑验证命令**：
   - 后端：`.\.venv\Scripts\python.exe -m pytest backend/tests -q`（如启用真实 PG/Redis 测试须指向库名含 `test` 的独立测试库，明确区分通过与跳过项）。

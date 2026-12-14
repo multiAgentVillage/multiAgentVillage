@@ -51,6 +51,7 @@ class MemoryUow:
                                         execution_context=self.context)
         self.events = SimpleNamespace(append_with_seq=self.append)
         self.outbox = SimpleNamespace(add=self.publish)
+        self.snapshots = None
         return self
 
     async def __aexit__(self, *_):

@@ -10,7 +10,7 @@ from app.api.experiments import experiments, runs
 from app.api.workbench import facade, queries
 from app.application.experiments import CreateExperimentResult, ExperimentService, ExperimentView
 from app.application.runs import CreateRunResult, CreationRunSummary, RunCreationService
-from app.application.workbench import EventPage, RunSummary, RunView
+from app.application.workbench import EventPage, RunList, RunSummary, RunView
 from app.domain.commands import CommandReceipt
 from app.domain.configuration import validate_config
 from app.domain.events import DomainEvent
@@ -18,14 +18,30 @@ from app.infrastructure.postgres.repositories import RequestConflict, RunNotFoun
 
 
 class Queries:
-    async def list_runs(self):
-        return (RunSummary(run_id="run-1", experiment_id="experiment-1", name="演示",
-                           status="RUNNING", sim_time_ms=0, last_seq=2),)
+    async def list_runs(
+        self,
+        *,
+        status=None,
+        simulation_mode=None,
+        map_id=None,
+        q=None,
+        limit=50,
+        offset=0,
+    ):
+        item = RunSummary(
+            run_id="run-1",
+            experiment_id="experiment-1",
+            name="演示",
+            status="RUNNING",
+            sim_time_ms=0,
+            last_seq=2,
+        )
+        return RunList(items=(item,), total=1)
 
     async def state(self, run_id):
         if run_id == "missing":
             raise RunNotFound(run_id)
-        return RunView(**(await self.list_runs())[0].model_dump(), locations=(), agents=())
+        return RunView(**(await self.list_runs()).items[0].model_dump(), locations=(), agents=())
 
     async def events(self, run_id, after_seq, limit):
         items = tuple(DomainEvent(
@@ -145,8 +161,22 @@ async def test_template_and_actual_application_result_types_at_transport_boundar
     for record_id, expected in (("run-1", 201), ("retry", 200)):
         reply = await client.post("/runs", json={"run_id": record_id, "experiment_id": "exp-1"})
         assert reply.status_code == expected
-        assert reply.json() == {"run_id": record_id, "experiment_id": "exp-1", "name": "测试",
-                                 "status": "DRAFT", "sim_time_ms": 0, "last_seq": 0}
+        assert reply.json() == {
+            "run_id": record_id,
+            "experiment_id": "exp-1",
+            "name": "测试",
+            "status": "DRAFT",
+            "sim_time_ms": 0,
+            "last_seq": 0,
+            "schema_version": 1,
+            "map_id": None,
+            "simulation_mode": "rule",
+            "agent_count": 0,
+            "model_requests_used": 0,
+            "max_model_requests": 0,
+            "created_at": None,
+            "updated_at": None,
+        }
 
 
 async def test_configuration_error_preserves_schedule_field_path(client):

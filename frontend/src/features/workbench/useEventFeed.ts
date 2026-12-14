@@ -35,7 +35,7 @@ export type ConnectionState = 'connecting' | 'connected' | 'reconnecting' | 'off
 const WS_COALESCE_MS = 300;
 
 /** WebSocket messages only wake REST catch-up; no event or seq is trusted here. */
-export function useRunUpdates(runId: string) {
+export function useRunUpdates(runId: string, enabled = true) {
   const client = useQueryClient();
   const [connection, setConnection] = useState<ConnectionState>('connecting');
   const refreshWorld = useCallback(() => client.fetchQuery({
@@ -47,6 +47,10 @@ export function useRunUpdates(runId: string) {
   }, [client, refreshWorld, runId]);
 
   useEffect(() => {
+    if (!enabled) {
+      setConnection('connecting');
+      return;
+    }
     let disposed = false;
     let socket: WebSocket | undefined;
     let retry: ReturnType<typeof setTimeout> | undefined;
@@ -128,7 +132,7 @@ export function useRunUpdates(runId: string) {
         socket.close();
       }
     };
-  }, [catchUp, client, refreshWorld, runId]);
+  }, [catchUp, client, enabled, refreshWorld, runId]);
 
   return connection;
 }

@@ -1,4 +1,4 @@
-"""Read DTOs and query port for the workbench."""
+"""Read DTOs and query port for the workbench and zero-LLM replay."""
 from datetime import datetime, timezone
 from typing import Literal, Protocol
 
@@ -7,7 +7,13 @@ from pydantic import Field
 from app.application.decision_service import DecisionStatus, RuleStatus
 from app.domain.commands import CommandReceipt
 from app.domain.configuration import ActivityConfig, PositionConfig, RouteConfig
-from app.domain.contract_types import ContractModel, Identifier, NonNegativeInt, UtcTimestamp
+from app.domain.contract_types import (
+    ContractModel,
+    Identifier,
+    NonNegativeInt,
+    PositiveInt,
+    UtcTimestamp,
+)
 from app.domain.events import DomainEvent
 from app.domain.rule_context import CurrentMoveAction
 from app.domain.run_states import RunStatus
@@ -20,6 +26,24 @@ class RunSummary(ContractModel):
     status: RunStatus
     sim_time_ms: NonNegativeInt
     last_seq: NonNegativeInt
+    schema_version: PositiveInt = 1
+    map_id: str | None = None
+    simulation_mode: Literal["rule", "hybrid"] = "rule"
+    agent_count: NonNegativeInt = 0
+    model_requests_used: NonNegativeInt = 0
+    max_model_requests: NonNegativeInt = 0
+    created_at: UtcTimestamp | None = None
+    updated_at: UtcTimestamp | None = None
+
+
+class RunList(ContractModel):
+    items: tuple[RunSummary, ...]
+    total: NonNegativeInt = 0
+
+
+class DeleteRunResult(ContractModel):
+    deleted: Literal[True] = True
+    run_id: Identifier
 
 
 class LocationNoteView(ContractModel):
@@ -139,8 +163,6 @@ class RunView(RunSummary):
     routes: tuple[RouteConfig, ...] = ()
     activities: tuple[ActivityConfig, ...] = ()
     rule_status: RuleStatus = Field(default_factory=RuleStatus)
-    map_id: str | None = None
-    simulation_mode: Literal["rule", "hybrid"] = "rule"
     budget: RunBudgetView | None = None
 
 
@@ -173,8 +195,46 @@ class EventPage(ContractModel):
     has_more: bool
 
 
+class SnapshotCursorView(ContractModel):
+    seq: NonNegativeInt
+    sim_time_ms: NonNegativeInt
+
+
+class ReplayMetaView(ContractModel):
+    run_id: Identifier
+    experiment_id: Identifier
+    name: str
+    status: RunStatus
+    schema_version: PositiveInt = 1
+    map_id: str | None = None
+    simulation_mode: Literal["rule", "hybrid"] = "rule"
+    duration_ms: NonNegativeInt
+    total_seq: NonNegativeInt
+    event_count: NonNegativeInt
+    is_live_running: bool = False
+    snapshot_cursors: tuple[SnapshotCursorView, ...] = ()
+    initial_state: RunView
+
+
+class ReplayStateView(ContractModel):
+    run_id: Identifier
+    seq: NonNegativeInt
+    sim_time_ms: NonNegativeInt
+    snapshot_seq_used: NonNegativeInt | None = None
+    state: RunView
+
+
 class WorkbenchQueries(Protocol):
-    async def list_runs(self) -> tuple[RunSummary, ...]: ...
+    async def list_runs(
+        self,
+        *,
+        status: RunStatus | None = None,
+        simulation_mode: Literal["rule", "hybrid"] | None = None,
+        map_id: str | None = None,
+        q: str | None = None,
+        limit: int = 50,
+        offset: int = 0,
+    ) -> RunList: ...
     async def state(self, run_id: str) -> RunView: ...
     async def events(self, run_id: str, after_seq: int, limit: int) -> EventPage: ...
     async def receipt(self, run_id: str, command_id: str) -> CommandReceipt: ...

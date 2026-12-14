@@ -1,4 +1,4 @@
-import type { AgentSummary, RunState } from '../../../api/simulation.ts';
+import type { AgentSummary, DomainEvent, RunState } from '../../../api/simulation.ts';
 import {
   advanceDisplayClock,
   displayTurnPose,
@@ -13,7 +13,7 @@ import {
   unfinishedArrival,
 } from '../map-motion.ts';
 import type { DisplayClock, DisplayMove, DisplayTurn } from '../map-motion.ts';
-import type { FacingDirection, ResolvedAgentPose, SpritePhase } from './types.ts';
+import type { FacingDirection, ReplayDrive, ResolvedAgentPose, SpritePhase } from './types.ts';
 
 type AgentMotion = { current?: DisplayMove; arriving?: DisplayMove; turn?: DisplayTurn };
 
@@ -29,6 +29,9 @@ export interface MotionStepResult {
   frozen: boolean;
   hasMovement: boolean;
   poses: ResolvedAgentPose[];
+  animTimeScale: number;
+  activeRun?: RunState;
+  activeEvents?: DomainEvent[];
 }
 
 function hasMovement(frame: MotionFrame): boolean {
@@ -84,9 +87,12 @@ function computeSpritePhase(
 }
 
 const CLOCK_RESYNC_JUMP_MS = 5_000;
+const REPLAY_MAX_FRAME_DT_MS = 100;
+const REPLAY_TICK_REPORT_INTERVAL_MS = 100;
 
 /**
  * Framework-agnostic authoritative motion & freeze controller.
+ * Supports both live 1x polling smoothing and deterministic zero-LLM replay.
  * Driven at 60fps by Phaser's update loop (zero React 60fps re-renders).
  */
 export class CampusMotionEngine {
@@ -96,6 +102,11 @@ export class CampusMotionEngine {
   private frame: MotionFrame | null = null;
   private clock: DisplayClock | null = null;
   private lastDirections = new Map<string, FacingDirection>();
+  private replayTimeMs = 0;
+  private replayLastNowMs: number | null = null;
+  private replayLastSeekVersion = -1;
+  private replayLastReportedNowMs = 0;
+  private replayRunId: string | null = null;
 
   syncSnapshot(run: RunState, connected: boolean, nowMs: number, selectedAgentId?: string): void {
     const runChanged = this.run?.run_id !== run.run_id;
@@ -157,11 +168,16 @@ export class CampusMotionEngine {
     nowMs: number,
     emojiOverrides?: ReadonlyMap<string, string>,
     activityOverrides?: ReadonlyMap<string, string>,
+    replayDrive?: ReplayDrive,
   ): MotionStepResult {
+    if (replayDrive) {
+      return this.stepReplay(nowMs, replayDrive);
+    }
+
     const run = this.run;
     const frame = this.frame;
     if (!run || !frame) {
-      return { displayTimeMs: 0, frozen: true, hasMovement: false, poses: [] };
+      return { displayTimeMs: 0, frozen: true, hasMovement: false, poses: [], animTimeScale: 1 };
     }
 
     const frozen = run.status !== 'RUNNING' || !this.connected;
@@ -244,6 +260,111 @@ export class CampusMotionEngine {
       frozen,
       hasMovement: hasMovement(activeFrame),
       poses,
+      animTimeScale: 1,
+    };
+  }
+
+  private stepReplay(nowMs: number, drive: ReplayDrive): MotionStepResult {
+    const runId = this.run?.run_id ?? null;
+    if (runId !== this.replayRunId) {
+      this.replayRunId = runId;
+      this.lastDirections.clear();
+      this.replayLastSeekVersion = -1;
+      this.replayLastNowMs = null;
+      this.replayLastReportedNowMs = 0;
+    }
+
+    if (drive.seekVersion !== this.replayLastSeekVersion) {
+      this.replayLastSeekVersion = drive.seekVersion;
+      this.replayTimeMs = Math.max(0, Math.min(drive.targetTimeMs, drive.durationMs));
+      this.replayLastNowMs = nowMs;
+    } else if (drive.playing) {
+      if (this.replayLastNowMs !== null && nowMs > this.replayLastNowMs) {
+        const dt = Math.min(REPLAY_MAX_FRAME_DT_MS, nowMs - this.replayLastNowMs);
+        this.replayTimeMs = Math.min(drive.durationMs, this.replayTimeMs + dt * drive.speed);
+      }
+      this.replayLastNowMs = nowMs;
+    } else {
+      this.replayLastNowMs = null;
+    }
+
+    const sample = drive.projectAt(this.replayTimeMs);
+    if (!sample) {
+      return { displayTimeMs: this.replayTimeMs, frozen: true, hasMovement: false, poses: [], animTimeScale: 1 };
+    }
+
+    const activeRun = sample.run;
+    const timeMs = sample.timeMs;
+    const ended = drive.playing && timeMs >= drive.durationMs;
+    if (ended || (drive.playing && nowMs - this.replayLastReportedNowMs >= REPLAY_TICK_REPORT_INTERVAL_MS)) {
+      this.replayLastReportedNowMs = nowMs;
+      drive.onTick(timeMs, sample.seq, ended);
+    }
+
+    const frozen = !drive.playing || ended;
+    const locationsById = new Map(activeRun.locations.map((loc) => [loc.location_id, loc.position]));
+    const unresolvedPoses: ResolvedAgentPose[] = [];
+    const positionByAgentId = new Map<string, { x: number; y: number }>();
+    let anyMoving = false;
+
+    for (const agent of activeRun.agents) {
+      const action = agent.action;
+      const moving = Boolean(action && timeMs >= action.started_at_ms && timeMs < action.ends_at_ms);
+      if (moving) anyMoving = true;
+      const fallbackDir = this.lastDirections.get(agent.agent_id) ?? 'down';
+      const trackedPose = action ? movePose(action, timeMs, fallbackDir) : undefined;
+      const fallbackPos = agent.position ?? (agent.location_id ? locationsById.get(agent.location_id) : undefined);
+      const x = trackedPose?.x ?? fallbackPos?.x;
+      const y = trackedPose?.y ?? fallbackPos?.y;
+      if (x === undefined || y === undefined) continue;
+
+      const direction = trackedPose?.direction ?? fallbackDir;
+      if (trackedPose) {
+        this.lastDirections.set(agent.agent_id, direction);
+      }
+
+      const phase: SpritePhase = activeRun.status === 'FINISHED' && !agent.location_id && !moving
+        ? 'stopped'
+        : moving
+          ? (frozen ? 'paused' : 'moving')
+          : 'idle';
+
+      positionByAgentId.set(agent.agent_id, { x, y });
+      unresolvedPoses.push({
+        agentId: agent.agent_id,
+        name: agent.name,
+        spriteKey: agent.sprite_key ?? 'default',
+        x,
+        y,
+        direction,
+        phase,
+        moving,
+        actionId: action?.action_id ?? null,
+        emoji: agent.emoji ?? null,
+        activityDescription: agent.activity_description ?? null,
+        chattingWith: agent.chatting_with ?? null,
+        tier: agent.tier ?? 'core',
+        selected: agent.agent_id === this.selectedAgentId,
+      });
+    }
+
+    const poses = unresolvedPoses.map((pose) => {
+      if (pose.moving || !pose.chattingWith) return pose;
+      const partner = positionByAgentId.get(pose.chattingWith);
+      if (!partner) return pose;
+      const facing = resolveDirection(partner.x - pose.x, partner.y - pose.y, pose.direction);
+      this.lastDirections.set(pose.agentId, facing);
+      return { ...pose, direction: facing };
+    });
+
+    return {
+      displayTimeMs: timeMs,
+      frozen,
+      hasMovement: anyMoving,
+      poses,
+      animTimeScale: Math.max(0.5, Math.min(3, drive.speed)),
+      activeRun,
+      activeEvents: sample.events,
     };
   }
 }

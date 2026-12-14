@@ -111,6 +111,7 @@ async def test_command_processor_advance_time_commits_observed_events_and_outbox
             self.worlds = SimpleNamespace(load=self._load, save=self._save)
             self.events = SimpleNamespace(append_with_seq=self._append)
             self.outbox = SimpleNamespace(add=self._outbox)
+            self.snapshots = None
             self._ev: list[DomainEvent] = []
             self._ob: list[DomainEvent] = []
             return self

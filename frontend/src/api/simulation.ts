@@ -11,6 +11,62 @@ export interface RunSummary {
   sim_time_ms: number;
   last_seq: number;
   experiment_id: string;
+  schema_version?: number;
+  map_id?: string | null;
+  simulation_mode?: 'rule' | 'hybrid';
+  agent_count?: number;
+  model_requests_used?: number;
+  max_model_requests?: number;
+  created_at?: string | null;
+  updated_at?: string | null;
+}
+
+export interface RunListFilters {
+  status?: RunStatus;
+  simulation_mode?: 'rule' | 'hybrid';
+  map_id?: string;
+  q?: string;
+  limit?: number;
+  offset?: number;
+}
+
+export interface RunListResponse {
+  items: RunSummary[];
+  total: number;
+}
+
+export interface DeleteRunResult {
+  deleted: true;
+  run_id: string;
+}
+
+export interface SnapshotCursor {
+  seq: number;
+  sim_time_ms: number;
+}
+
+export interface ReplayMeta {
+  run_id: string;
+  experiment_id: string;
+  name: string;
+  status: RunStatus;
+  schema_version: number;
+  map_id: string | null;
+  simulation_mode: 'rule' | 'hybrid';
+  duration_ms: number;
+  total_seq: number;
+  event_count: number;
+  is_live_running: boolean;
+  snapshot_cursors: SnapshotCursor[];
+  initial_state: RunState;
+}
+
+export interface ReplayStateResponse {
+  run_id: string;
+  seq: number;
+  sim_time_ms: number;
+  snapshot_seq_used: number | null;
+  state: RunState;
 }
 
 export interface Position {
@@ -253,14 +309,88 @@ export async function jsonRequest<T>(path: string, init: RequestInit = {}): Prom
 
 const runPath = (runId: string) => `/runs/${encodeURIComponent(runId)}`;
 
-export const listRuns = (signal?: AbortSignal) =>
-  jsonRequest<{ items: RunSummary[] }>('/runs', { signal });
+export function listRuns(signal?: AbortSignal): Promise<RunListResponse>;
+export function listRuns(filters: RunListFilters, signal?: AbortSignal): Promise<RunListResponse>;
+export function listRuns(
+  filtersOrSignal?: RunListFilters | AbortSignal,
+  maybeSignal?: AbortSignal,
+): Promise<RunListResponse> {
+  let filters: RunListFilters | undefined;
+  let signal: AbortSignal | undefined = maybeSignal;
+  if (filtersOrSignal instanceof AbortSignal) {
+    signal = filtersOrSignal;
+  } else {
+    filters = filtersOrSignal;
+  }
+  const params = new URLSearchParams();
+  if (filters?.status) params.set('status', filters.status);
+  if (filters?.simulation_mode) params.set('simulation_mode', filters.simulation_mode);
+  if (filters?.map_id) params.set('map_id', filters.map_id);
+  if (filters?.q?.trim()) params.set('q', filters.q.trim());
+  if (typeof filters?.limit === 'number') params.set('limit', String(filters.limit));
+  if (typeof filters?.offset === 'number') params.set('offset', String(filters.offset));
+  const query = params.toString();
+  return jsonRequest<RunListResponse>(query ? `/runs?${query}` : '/runs', { signal });
+}
+
+export const deleteRun = (runId: string) =>
+  jsonRequest<DeleteRunResult>(runPath(runId), { method: 'DELETE' });
 export const getRunState = (runId: string, signal?: AbortSignal) =>
   jsonRequest<RunState>(`${runPath(runId)}/state`, { signal });
 export const getRunMetrics = (runId: string, signal?: AbortSignal) =>
   jsonRequest<RunMetrics>(`${runPath(runId)}/metrics`, { signal });
 export const listEvents = (runId: string, afterSeq: number, signal?: AbortSignal) =>
   jsonRequest<EventPage>(`${runPath(runId)}/events?after_seq=${afterSeq}&limit=100`, { signal });
+export const getReplayMeta = (runId: string, signal?: AbortSignal) =>
+  jsonRequest<ReplayMeta>(`${runPath(runId)}/replay/meta`, { signal });
+export function getReplayState(
+  runId: string,
+  params: { seq?: number; sim_time_ms?: number },
+  signal?: AbortSignal,
+): Promise<ReplayStateResponse> {
+  const query = new URLSearchParams();
+  if (typeof params.seq === 'number') query.set('seq', String(Math.max(0, Math.floor(params.seq))));
+  if (typeof params.sim_time_ms === 'number') {
+    query.set('sim_time_ms', String(Math.max(0, Math.floor(params.sim_time_ms))));
+  }
+  const qs = query.toString();
+  return jsonRequest<ReplayStateResponse>(
+    qs ? `${runPath(runId)}/replay/state?${qs}` : `${runPath(runId)}/replay/state`,
+    { signal },
+  );
+}
+export function listReplayEvents(
+  runId: string,
+  afterSeq: number,
+  limit = 1000,
+  toSeq?: number,
+  signal?: AbortSignal,
+): Promise<EventPage> {
+  const query = new URLSearchParams({
+    after_seq: String(Math.max(0, Math.floor(afterSeq))),
+    limit: String(Math.max(1, Math.min(1000, Math.floor(limit)))),
+  });
+  if (typeof toSeq === 'number') {
+    query.set('to_seq', String(Math.max(0, Math.floor(toSeq))));
+  }
+  return jsonRequest<EventPage>(`${runPath(runId)}/replay/events?${query.toString()}`, { signal });
+}
+export function getReplayAgent(
+  runId: string,
+  agentId: string,
+  atSeq: number,
+  simTimeMs?: number,
+  signal?: AbortSignal,
+): Promise<AgentDetail> {
+  const query = new URLSearchParams({ at_seq: String(Math.max(0, Math.floor(atSeq))) });
+  if (typeof simTimeMs === 'number') {
+    query.set('sim_time_ms', String(Math.max(0, Math.floor(simTimeMs))));
+  }
+  return jsonRequest<AgentDetail>(
+    `${runPath(runId)}/replay/agents/${encodeURIComponent(agentId)}?${query.toString()}`,
+    { signal },
+  );
+}
 export const submitCommand = (runId: string, request: NoticeRequest | ControlRequest) =>
   jsonRequest<CommandReceipt>(`${runPath(runId)}/commands`, {
     method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(request),

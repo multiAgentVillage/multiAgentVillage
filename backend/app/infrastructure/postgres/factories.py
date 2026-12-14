@@ -7,11 +7,30 @@ from app.infrastructure.postgres.repositories import (
 
 
 def build_processor(resources):
-    return CommandProcessor(lambda: PostgresUnitOfWork(resources.sessions), RuntimeCommandCodec())
+    return CommandProcessor(
+        lambda: PostgresUnitOfWork(resources.sessions),
+        RuntimeCommandCodec(),
+        snapshot_interval=resources.settings.snapshot_event_interval,
+    )
 
 
 def build_facade(resources):
-    return SimulationFacade(PostgresCommandInbox(resources.sessions), PostgresReadService(resources.sessions))
+    return SimulationFacade(
+        PostgresCommandInbox(resources.sessions),
+        PostgresReadService(resources.sessions),
+        replay=build_replay_service(resources),
+    )
+
+
+def build_replay_service(resources):
+    from app.application.replay_service import ReplayService
+    from app.infrastructure.postgres.replay import PostgresReplayStore
+    return ReplayService.from_source(PostgresReplayStore(resources.sessions))
+
+
+def build_archive_service(resources):
+    from app.infrastructure.postgres.archive import build_run_archive_service
+    return build_run_archive_service(resources.sessions)
 
 
 def build_experiment_service(resources):

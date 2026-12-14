@@ -1,19 +1,31 @@
-"""HTTP/WS transport only: Facade writes, read service queries, no ORM here."""
+"""HTTP/WS transport only: Facade writes, read/replay services query, no ORM here."""
+from typing import Annotated, Literal
 from uuid import uuid4
 
 from fastapi import APIRouter, Depends, Header, Path, Query, Request, WebSocket, WebSocketDisconnect
 from pydantic import Field, ValidationInfo, field_validator
-from typing import Annotated
 
+from app.application.replay_service import ReplayService
 from app.application.simulation_facade import SimulationFacade
 from app.application.workbench import (
-    AgentDetail, EventPage, RunMetricsView, RunSummary, RunView, WorkbenchQueries,
+    AgentDetail,
+    DeleteRunResult,
+    EventPage,
+    ReplayMetaView,
+    ReplayStateView,
+    RunList,
+    RunMetricsView,
+    RunView,
+    WorkbenchQueries,
 )
 from app.domain.commands import CommandEnvelope, CommandKind, CommandReceipt
 from app.domain.contract_types import ContractModel, FrozenJsonObject, Identifier, PositiveInt
+from app.domain.run_states import RunStatus
+from app.ports.repositories import RunArchiveStore
 
 router = APIRouter(tags=["workbench"])
 RunID = Annotated[str, Path(min_length=1, max_length=128)]
+AgentID = Annotated[str, Path(min_length=1, max_length=128)]
 PUBLIC_COMMANDS = frozenset({
     CommandKind.VALIDATE_CONFIG, CommandKind.START, CommandKind.PAUSE,
     CommandKind.RESUME, CommandKind.STOP, CommandKind.PUBLISH_NOTICE,
@@ -55,10 +67,6 @@ class CommandSubmission(ContractModel):
         return value
 
 
-class RunList(ContractModel):
-    items: tuple[RunSummary, ...]
-
-
 def facade(request: Request) -> SimulationFacade:
     from app.bootstrap import build_facade
     return build_facade(request.app.state.resources)
@@ -69,9 +77,47 @@ def queries(request: Request) -> WorkbenchQueries:
     return build_queries(request.app.state.resources)
 
 
+def replay_service(request: Request) -> ReplayService:
+    from app.bootstrap import build_replay_service
+    return build_replay_service(request.app.state.resources)
+
+
+def archive_service(request: Request) -> RunArchiveStore:
+    from app.bootstrap import build_archive_service
+    return build_archive_service(request.app.state.resources)
+
+
 @router.get("/runs", response_model=RunList)
-async def list_runs(reads: Annotated[WorkbenchQueries, Depends(queries)]) -> RunList:
-    return RunList(items=await reads.list_runs())
+async def list_runs(
+    reads: Annotated[WorkbenchQueries, Depends(queries)],
+    status: Annotated[RunStatus | None, Query()] = None,
+    simulation_mode: Annotated[Literal["rule", "hybrid"] | None, Query()] = None,
+    map_id: Annotated[str | None, Query(max_length=128)] = None,
+    q: Annotated[str | None, Query(max_length=200)] = None,
+    limit: Annotated[int, Query(ge=1, le=200)] = 50,
+    offset: Annotated[int, Query(ge=0)] = 0,
+) -> RunList:
+    return await reads.list_runs(
+        status=status,
+        simulation_mode=simulation_mode,
+        map_id=map_id,
+        q=q,
+        limit=limit,
+        offset=offset,
+    )
+
+
+@router.delete("/runs/{run_id}", response_model=DeleteRunResult)
+async def delete_run(
+    run_id: RunID,
+    request: Request,
+    archive: Annotated[RunArchiveStore, Depends(archive_service)],
+) -> DeleteRunResult:
+    deleted_id = await archive.delete_run(run_id)
+    connections = getattr(request.app.state, "connections", None)
+    if connections is not None:
+        await connections.close_run(deleted_id)
+    return DeleteRunResult(deleted=True, run_id=deleted_id)
 
 
 @router.get("/runs/{run_id}/state", response_model=RunView)
@@ -112,9 +158,49 @@ async def events(run_id: RunID, reads: Annotated[WorkbenchQueries, Depends(queri
 
 
 @router.get("/runs/{run_id}/agents/{agent_id}", response_model=AgentDetail)
-async def agent(run_id: RunID, agent_id: Annotated[str, Path(min_length=1, max_length=128)],
+async def agent(run_id: RunID, agent_id: AgentID,
                 reads: Annotated[WorkbenchQueries, Depends(queries)]) -> AgentDetail:
     return await reads.agent(run_id, agent_id)
+
+
+@router.get("/runs/{run_id}/replay/meta", response_model=ReplayMetaView)
+async def replay_meta(
+    run_id: RunID,
+    replay: Annotated[ReplayService, Depends(replay_service)],
+) -> ReplayMetaView:
+    return await replay.bootstrap(run_id)
+
+
+@router.get("/runs/{run_id}/replay/state", response_model=ReplayStateView)
+async def replay_state(
+    run_id: RunID,
+    replay: Annotated[ReplayService, Depends(replay_service)],
+    seq: Annotated[int | None, Query(ge=0)] = None,
+    sim_time_ms: Annotated[int | None, Query(ge=0)] = None,
+) -> ReplayStateView:
+    return await replay.view_at(run_id, seq=seq, sim_time_ms=sim_time_ms)
+
+
+@router.get("/runs/{run_id}/replay/events", response_model=EventPage)
+async def replay_events(
+    run_id: RunID,
+    replay: Annotated[ReplayService, Depends(replay_service)],
+    after_seq: Annotated[int, Query(ge=0)] = 0,
+    limit: Annotated[int, Query(ge=1, le=1000)] = 1000,
+    to_seq: Annotated[int | None, Query(ge=0)] = None,
+) -> EventPage:
+    return await replay.events_page(run_id, after_seq=after_seq, limit=limit, to_seq=to_seq)
+
+
+@router.get("/runs/{run_id}/replay/agents/{agent_id}", response_model=AgentDetail)
+async def replay_agent(
+    run_id: RunID,
+    agent_id: AgentID,
+    replay: Annotated[ReplayService, Depends(replay_service)],
+    at_seq: Annotated[int, Query(ge=0)] = 0,
+    sim_time_ms: Annotated[int | None, Query(ge=0)] = None,
+) -> AgentDetail:
+    return await replay.agent_at(run_id, agent_id, at_seq=at_seq, sim_time_ms=sim_time_ms)
 
 
 @router.websocket("/runs/{run_id}/updates")

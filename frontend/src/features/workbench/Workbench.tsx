@@ -1,12 +1,15 @@
 import { useQuery } from '@tanstack/react-query';
-import { Alert, Button, Card, Col, Empty, Input, Row, Select, Space, Spin, Switch, Tag, Typography } from 'antd';
+import { Alert, Button, Card, Col, Empty, Input, Row, Segmented, Select, Space, Spin, Switch, Tag, Tooltip, Typography } from 'antd';
 import { useMemo, useState } from 'react';
 import { getAgent, getRunMetrics, getRunState } from '../../api/simulation';
 import type { AgentSummary, DomainEvent, RunMetrics, RunState, RunStatus } from '../../api/simulation';
 import { useUiStore } from '../../stores/ui-store';
+import type { WorkbenchMode } from '../../stores/ui-store';
 import { CampusMap } from './CampusMap';
 import { confirmationEventsFromFeed } from './event-state';
 import { NoticeComposer } from './NoticeComposer';
+import { ReplayPlayerBar } from './replay/ReplayPlayerBar';
+import { useReplayController } from './replay/useReplayController';
 import { RunControls } from './RunControls';
 import { useEventFeed, useRunUpdates } from './useEventFeed';
 import type { ConnectionState } from './useEventFeed';
@@ -148,31 +151,39 @@ function eventInvolvesAgent(event: DomainEvent, agentId: string): boolean {
 
 function EventTimeline({
   events,
+  allEvents,
   run,
   selectedAgentId,
   selectedAgentName,
   totalSeq,
+  onSelectEvent,
+  activeSeq,
 }: {
   events: DomainEvent[];
+  allEvents?: DomainEvent[];
   run: RunState;
   selectedAgentId?: string;
   selectedAgentName?: string;
   totalSeq: number;
+  onSelectEvent?: (event: DomainEvent) => void;
+  activeSeq?: number;
 }) {
   const [filter, setFilter] = useState<TimelineFilter>('all');
   const [onlySelected, setOnlySelected] = useState(false);
+  const [showFutureEvents, setShowFutureEvents] = useState(false);
   const [visibleLimit, setVisibleLimit] = useState(TIMELINE_PAGE_SIZE);
+  const sourceEvents = showFutureEvents && allEvents ? allEvents : events;
 
   const filtered = useMemo(() => {
     const out: DomainEvent[] = [];
-    for (let i = events.length - 1; i >= 0; i -= 1) {
-      const ev = events[i];
+    for (let i = sourceEvents.length - 1; i >= 0; i -= 1) {
+      const ev = sourceEvents[i];
       if (!matchesTimelineFilter(ev, filter)) continue;
       if (onlySelected && selectedAgentId && !eventInvolvesAgent(ev, selectedAgentId)) continue;
       out.push(ev);
     }
     return out;
-  }, [events, filter, onlySelected, selectedAgentId]);
+  }, [sourceEvents, filter, onlySelected, selectedAgentId]);
 
   const displayed = filtered.slice(0, visibleLimit);
   const hiddenCount = Math.max(0, filtered.length - displayed.length);
@@ -203,9 +214,20 @@ function EventTimeline({
               <span>仅看 {selectedAgentName ?? selectedAgentId}</span>
             </label>
           )}
+          {onSelectEvent && allEvents && allEvents.length > 0 && (
+            <label className="timeline-only-selected">
+              <Switch
+                size="small"
+                data-testid="replay-show-all-events-switch"
+                checked={showFutureEvents}
+                onChange={(checked) => { setShowFutureEvents(checked); setVisibleLimit(TIMELINE_PAGE_SIZE); }}
+              />
+              <span>展示全程事件（便于跳点）</span>
+            </label>
+          )}
         </Space>
         <Typography.Text type="secondary" className="timeline-count">
-          窗口 {events.length} / 总计 {totalSeq} 条 · 命中 {filtered.length} 条
+          窗口 {sourceEvents.length} / 总计 {totalSeq} 条 · 命中 {filtered.length} 条
         </Typography.Text>
       </div>
       {!displayed.length ? (
@@ -214,13 +236,32 @@ function EventTimeline({
         <div className="timeline-scroll-box">
           <ol className="event-timeline" data-testid="event-timeline">
             {displayed.map((event) => (
-              <li key={event.event_id} data-testid={`event-${event.event_id}`} data-command-id={event.causation_id}
-                data-event-type={event.type} data-seq={event.seq} data-sim-time-ms={event.sim_time_ms}>
+              <li
+                key={event.event_id}
+                className={onSelectEvent && activeSeq === event.seq ? 'is-replay-active' : undefined}
+                data-testid={`event-${event.event_id}`}
+                data-command-id={event.causation_id}
+                data-event-type={event.type}
+                data-seq={event.seq}
+                data-sim-time-ms={event.sim_time_ms}
+              >
                 <div className="event-marker" />
                 <div className="event-body">
                   <div className="event-heading">
                     <strong>{eventHeading(event.type)}</strong>
-                    <span>#{event.seq} · {simTime(event.sim_time_ms)}</span>
+                    <Space size={8}>
+                      <span>#{event.seq} · {simTime(event.sim_time_ms)}</span>
+                      {onSelectEvent && (
+                        <button
+                          type="button"
+                          className="replay-jump-btn"
+                          data-testid={`replay-jump-seq-${event.seq}`}
+                          onClick={() => onSelectEvent(event)}
+                        >
+                          跳至此刻
+                        </button>
+                      )}
+                    </Space>
                   </div>
                   {eventDescription(event, run) && <p className="notice-text">{eventDescription(event, run)}</p>}
                   <Typography.Text type="secondary" className="event-cause">来源 {event.causation_id}</Typography.Text>
@@ -319,22 +360,29 @@ function RunMetricsCard({ metrics, loading }: { metrics?: RunMetrics; loading: b
 }
 
 export function Workbench({ runId }: { runId: string }) {
-  const connection = useRunUpdates(runId);
-  const connected = connection === 'connected';
+  const workbenchMode = useUiStore((value) => value.workbenchMode);
+  const setWorkbenchMode = useUiStore((value) => value.setWorkbenchMode);
+  const isReplay = workbenchMode === 'replay';
+
+  const connection = useRunUpdates(runId, !isReplay);
+  const connected = !isReplay && connection === 'connected';
   const state = useQuery({
     queryKey: ['run', runId], queryFn: ({ signal }) => getRunState(runId, signal),
-    refetchInterval: connected ? 500 : false, refetchOnWindowFocus: connected, refetchOnReconnect: false,
+    enabled: !isReplay,
+    refetchInterval: !isReplay && connected ? 500 : false,
+    refetchOnWindowFocus: !isReplay && connected,
+    refetchOnReconnect: false,
     staleTime: 0,
   });
   const metrics = useQuery({
     queryKey: ['run-metrics', runId],
     queryFn: ({ signal }) => getRunMetrics(runId, signal),
-    enabled: connected,
-    refetchInterval: connected ? 2_500 : false,
+    enabled: !isReplay && connected,
+    refetchInterval: !isReplay && connected ? 2_500 : false,
     refetchOnWindowFocus: false,
     staleTime: 1_000,
   });
-  const events = useEventFeed(runId, connected);
+  const events = useEventFeed(runId, !isReplay && connected);
   const selectedAgentId = useUiStore((value) => value.selectedAgentId);
   const selectAgent = useUiStore((value) => value.selectAgent);
   const focusAndFollowAgent = useUiStore((value) => value.focusAndFollowAgent);
@@ -346,16 +394,25 @@ export function Workbench({ runId }: { runId: string }) {
   const [statusFilter, setStatusFilter] = useState<AgentStatusFilter>('all');
   const [showAllLocations, setShowAllLocations] = useState(false);
 
-  const selected = state.data?.agents.find((agent) => agent.agent_id === selectedAgentId)
-    ?? state.data?.agents.find((agent) => agent.name === '陈宇') ?? state.data?.agents[0];
-  const memories = useQuery({
+  const replay = useReplayController(runId, isReplay, selectedAgentId);
+  const activeRun = isReplay ? replay.run : state.data;
+
+  const selected = activeRun?.agents.find((agent) => agent.agent_id === selectedAgentId)
+    ?? activeRun?.agents.find((agent) => agent.name === '陈宇') ?? activeRun?.agents[0];
+  const liveAgentDetail = useQuery({
     queryKey: ['agent', runId, selected?.agent_id],
     queryFn: ({ signal }) => getAgent(runId, selected!.agent_id, signal),
-    enabled: Boolean(selected && connected), refetchInterval: 2_000, refetchOnWindowFocus: true,
+    enabled: Boolean(!isReplay && selected && connected),
+    refetchInterval: !isReplay ? 2_000 : false,
+    refetchOnWindowFocus: !isReplay,
   });
+  const replayAgentDetail = replay.selectedAgentDetail;
+  const displayedAgentDetail = isReplay ? replayAgentDetail : liveAgentDetail.data;
+  const agentDetailPending = isReplay ? replay.selectedAgentLoading : liveAgentDetail.isPending;
+  const agentDetailError = !isReplay && liveAgentDetail.isError ? liveAgentDetail.error : null;
 
   const filteredAgents = useMemo(() => {
-    const runData = state.data;
+    const runData = activeRun;
     if (!runData) return [];
     const q = agentQuery.trim().toLowerCase();
     return runData.agents.filter((agent) => {
@@ -368,17 +425,40 @@ export function Workbench({ runId }: { runId: string }) {
         || agent.agent_id.toLowerCase().includes(q)
         || loc.includes(q);
     });
-  }, [agentQuery, state.data, statusFilter, tierFilter]);
+  }, [activeRun, agentQuery, statusFilter, tierFilter]);
 
-  if (state.isPending) return <Card><Spin description="正在读取当前运行…" /></Card>;
-  if (!state.data) return (
-    <Alert type="error" showIcon title="无法读取运行" description={state.error?.message}
-      action={<Button onClick={() => void state.refetch()}>重新获取</Button>} />
-  );
-  const run = state.data;
-  const active = connected && !state.isError;
-  const eventItems = events.data?.items ?? [];
-  const confirmationEvents = confirmationEventsFromFeed(events.data);
+  if (isReplay) {
+    if (replay.metaLoading && !activeRun) {
+      return <Card><Spin description="正在载入零 LLM 历史回放元信息…" /></Card>;
+    }
+    if (replay.metaError || !activeRun) {
+      return (
+        <Alert
+          type="error"
+          showIcon
+          title="无法载入回放数据"
+          description={replay.metaError?.message ?? '未找到对应运行记录'}
+          action={
+            <Space>
+              <Button onClick={replay.refetchMeta}>重试</Button>
+              <Button onClick={() => setWorkbenchMode('live')}>返回实时模式</Button>
+            </Space>
+          }
+        />
+      );
+    }
+  } else {
+    if (state.isPending) return <Card><Spin description="正在读取当前运行…" /></Card>;
+    if (!state.data) return (
+      <Alert type="error" showIcon title="无法读取运行" description={state.error?.message}
+        action={<Button onClick={() => void state.refetch()}>重新获取</Button>} />
+    );
+  }
+
+  const run = activeRun!;
+  const active = isReplay ? true : (connected && !state.isError);
+  const eventItems = isReplay ? replay.visibleEvents : (events.data?.items ?? []);
+  const confirmationEvents = isReplay ? [] : confirmationEventsFromFeed(events.data);
   const selectedGoal = selected?.current_goal;
   const coreCount = run.agents.filter((a) => (a.tier ?? 'core') === 'core').length;
   const bgCount = run.agents.length - coreCount;
@@ -386,24 +466,50 @@ export function Workbench({ runId }: { runId: string }) {
   const displayedLocations = showAllLocations || run.locations.length <= 8
     ? run.locations
     : notableLocations;
+  const replaySwitchDisabled = !isReplay && run.last_seq === 0 && (run.status === 'DRAFT' || run.status === 'READY');
+  const displaySimTimeMs = isReplay ? replay.currentTimeMs : run.sim_time_ms;
+  const displayTotalSeq = isReplay ? replay.totalSeq : (events.data?.lastSeq ?? 0);
 
   return (
     <Space orientation="vertical" size={24} style={{ width: '100%' }}>
       <Card className="run-overview" styles={{ body: { paddingBlock: 20 } }}>
         <div className="overview-top">
           <div>
-            <Typography.Text className="eyebrow">当前运行</Typography.Text>
+            <Typography.Text className="eyebrow">{isReplay ? '历史回放（零 LLM 只读）' : '当前运行'}</Typography.Text>
             <h2>{run.name}</h2>
             <Typography.Text type="secondary" className="trace-id" data-testid="current-run-id">{run.run_id}</Typography.Text>
           </div>
-          <div className="connection-state" role="status" data-testid="stream-status" data-connection={connection}>
-            <span className={`connection-dot ${connection === 'connected' ? 'is-connected' : ''}`} />
-            {connectionNames[connection]}
+          <div className="overview-actions">
+            <Tooltip title={replaySwitchDisabled ? '启动并产生事件后即可进入零 LLM 回放' : ''}>
+              <Segmented<WorkbenchMode>
+                data-testid="workbench-mode-switch"
+                value={workbenchMode}
+                onChange={(mode) => {
+                  if (mode === 'replay' && replaySwitchDisabled) return;
+                  setWorkbenchMode(mode);
+                }}
+                options={[
+                  { value: 'live', label: '实时监控' },
+                  { value: 'replay', label: '零 LLM 回放', disabled: replaySwitchDisabled },
+                ]}
+              />
+            </Tooltip>
+            {isReplay ? (
+              <div className="connection-state" role="status" data-testid="stream-status" data-connection="replay">
+                <span className="connection-dot is-replay" />
+                只读回放 · 零网络推送
+              </div>
+            ) : (
+              <div className="connection-state" role="status" data-testid="stream-status" data-connection={connection}>
+                <span className={`connection-dot ${connection === 'connected' ? 'is-connected' : ''}`} />
+                {connectionNames[connection]}
+              </div>
+            )}
           </div>
         </div>
         <div className="run-stats">
-          <div><span>运行状态</span><strong data-testid="run-status" data-status={run.status}>{statusNames[run.status]}</strong></div>
-          <div><span>仿真时间</span><strong data-testid="sim-time" data-sim-time-ms={run.sim_time_ms}>{simTime(run.sim_time_ms)}</strong></div>
+          <div><span>{isReplay ? '回放态运行状态' : '运行状态'}</span><strong data-testid="run-status" data-status={run.status}>{statusNames[run.status]}</strong></div>
+          <div><span>{isReplay ? '回放时钟' : '仿真时间'}</span><strong data-testid="sim-time" data-sim-time-ms={Math.floor(displaySimTimeMs)}>{simTime(displaySimTimeMs)}</strong></div>
           <div>
             <span>参与角色</span>
             <strong>
@@ -411,45 +517,76 @@ export function Workbench({ runId }: { runId: string }) {
               <small>{bgCount > 0 ? `名（${coreCount}核/${bgCount}背）` : '名'}</small>
             </strong>
           </div>
-          <div><span>已同步事件</span><strong data-testid="event-cursor">{events.data?.lastSeq ?? 0}<small>条</small></strong></div>
+          <div>
+            <span>{isReplay ? '回放事件游标' : '已同步事件'}</span>
+            <strong data-testid="event-cursor">
+              {isReplay ? replay.currentSeq : (events.data?.lastSeq ?? 0)}
+              <small>{isReplay ? `/${replay.totalSeq}条` : '条'}</small>
+            </strong>
+          </div>
           {run.budget && (
             <div>
-              <span>{run.simulation_mode === 'hybrid' ? '模型预算（混合）' : '模型预算（规则）'}</span>
+              <span>{isReplay ? '历史模型消耗（回放 0 调用）' : (run.simulation_mode === 'hybrid' ? '模型预算（混合）' : '模型预算（规则）')}</span>
               <strong data-testid="run-budget">
                 {run.budget.used}
                 <small>
                   /{run.budget.max}
-                  {run.budget.reserved > 0 ? ` · 在途${run.budget.reserved}` : ''}
+                  {!isReplay && run.budget.reserved > 0 ? ` · 在途${run.budget.reserved}` : ''}
                 </small>
               </strong>
             </div>
           )}
         </div>
-        {run.recovery_reason && <Alert className="editor-feedback" type="info" showIcon title="服务重启后，运行已暂停。继续前会校验配置。" />}
-        {run.rule_status?.status === 'degraded' && <Alert className="editor-feedback" type="warning" showIcon
+        {!isReplay && run.recovery_reason && <Alert className="editor-feedback" type="info" showIcon title="服务重启后，运行已暂停。继续前会校验配置。" />}
+        {!isReplay && run.rule_status?.status === 'degraded' && <Alert className="editor-feedback" type="warning" showIcon
           title={`规则评估有 ${run.rule_status.failed_jobs} 个失败或被拒任务`} description={run.rule_status.message} />}
-        <RunControls runId={runId} status={run.status} events={confirmationEvents} connected={active} />
+        {isReplay ? (
+          <ReplayPlayerBar controller={replay} />
+        ) : (
+          <RunControls runId={runId} status={run.status} events={confirmationEvents} connected={active} />
+        )}
       </Card>
-      <RunMetricsCard metrics={metrics.data} loading={metrics.isPending} />
-      {state.isError && <Alert type="warning" showIcon title="运行状态暂时无法刷新，当前展示上次读取的结果。" description={state.error.message} />}
+      {!isReplay && <RunMetricsCard metrics={metrics.data} loading={metrics.isPending} />}
+      {!isReplay && state.isError && <Alert type="warning" showIcon title="运行状态暂时无法刷新，当前展示上次读取的结果。" description={state.error.message} />}
       <Row gutter={[24, 24]}>
         <Col xs={24} lg={mapExpanded ? 24 : 15}>
           <Space orientation="vertical" size={24} style={{ width: '100%' }}>
-            <CampusMap run={run} events={eventItems} connected={active} selected={selected?.agent_id} onSelect={selectAgent} />
+            <CampusMap
+              run={run}
+              events={eventItems}
+              connected={active}
+              selected={selected?.agent_id}
+              onSelect={selectAgent}
+              replayDrive={isReplay ? replay.replayDrive : undefined}
+            />
             {!mapExpanded && (
               <>
-                <NoticeComposer runId={runId} status={run.status} events={confirmationEvents} connected={active} agents={run.agents} />
-                <Card title="事件时间线" extra={<Button size="small" disabled={!connected} loading={events.isFetching}
-                  onClick={() => void events.refetch()}>补拉事件</Button>}>
-                  <Typography.Paragraph type="secondary" className="section-intro">展示已生效的事实。断线后按事件序号补齐，最新事件在上方。</Typography.Paragraph>
-                  {events.isError && <Alert type="warning" showIcon title="事件同步暂时失败，将自动重试。" description={events.error.message} />}
-                  {events.isPending && connected ? <Spin description="正在补拉事件…" /> : (
+                {!isReplay && (
+                  <NoticeComposer runId={runId} status={run.status} events={confirmationEvents} connected={active} agents={run.agents} />
+                )}
+                <Card
+                  title={isReplay ? '回放事件时间线（点击可跳转）' : '事件时间线'}
+                  extra={!isReplay && (
+                    <Button size="small" disabled={!connected} loading={events.isFetching}
+                      onClick={() => void events.refetch()}>补拉事件</Button>
+                  )}
+                >
+                  <Typography.Paragraph type="secondary" className="section-intro">
+                    {isReplay
+                      ? '仅展示截至当前回放游标已发生的事实（防剧透）。点击任意事件右侧「跳至此刻」可定位画布。'
+                      : '展示已生效的事实。断线后按事件序号补齐，最新事件在上方。'}
+                  </Typography.Paragraph>
+                  {!isReplay && events.isError && <Alert type="warning" showIcon title="事件同步暂时失败，将自动重试。" description={events.error.message} />}
+                  {!isReplay && events.isPending && connected ? <Spin description="正在补拉事件…" /> : (
                     <EventTimeline
                       events={eventItems}
+                      allEvents={isReplay ? replay.allLoadedEvents : undefined}
                       run={run}
                       selectedAgentId={selected?.agent_id}
                       selectedAgentName={selected?.name}
-                      totalSeq={events.data?.lastSeq ?? 0}
+                      totalSeq={displayTotalSeq}
+                      onSelectEvent={isReplay ? replay.seekToEvent : undefined}
+                      activeSeq={isReplay ? replay.currentSeq : undefined}
                     />
                   )}
                 </Card>
@@ -589,26 +726,40 @@ export function Workbench({ runId }: { runId: string }) {
                 <div><dt>当前目标</dt><dd>{locationLabel(run, selectedGoal)}</dd></div>
                 {selected.activity_description && <div><dt>当前活动</dt><dd>{selected.emoji ? `${selected.emoji} ` : ''}{selected.activity_description}</dd></div>}
                 {selected.chatting_with && <div><dt>对话对象</dt><dd>{agentNameById(run, selected.chatting_with)}</dd></div>}
-                <div><dt>规则评估</dt><dd>{selected.decision_status ? decisionNames[selected.decision_status.status] : '—'}</dd></div>
-                {selected.decision_status?.error_code && <div><dt>失败原因</dt><dd>{selected.decision_status.error_code}</dd></div>}
+                {!isReplay && <div><dt>规则评估</dt><dd>{selected.decision_status ? decisionNames[selected.decision_status.status] : '—'}</dd></div>}
+                {!isReplay && selected.decision_status?.error_code && <div><dt>失败原因</dt><dd>{selected.decision_status.error_code}</dd></div>}
                 <div><dt>上一次生效的决策</dt><dd>{selected.last_decision?.summary ?? '—'}</dd></div>
                 {selected.last_decision?.message && <div><dt>最近发言</dt><dd>{selected.last_decision.message}</dd></div>}
               </dl>
             </Card>}
             {mapExpanded && (
               <>
-                <NoticeComposer runId={runId} status={run.status} events={confirmationEvents} connected={active} agents={run.agents} />
-                <Card title="事件时间线" extra={<Button size="small" disabled={!connected} loading={events.isFetching}
-                  onClick={() => void events.refetch()}>补拉事件</Button>}>
-                  <Typography.Paragraph type="secondary" className="section-intro">展示已生效的事实。断线后按事件序号补齐，最新事件在上方。</Typography.Paragraph>
-                  {events.isError && <Alert type="warning" showIcon title="事件同步暂时失败，将自动重试。" description={events.error.message} />}
-                  {events.isPending && connected ? <Spin description="正在补拉事件…" /> : (
+                {!isReplay && (
+                  <NoticeComposer runId={runId} status={run.status} events={confirmationEvents} connected={active} agents={run.agents} />
+                )}
+                <Card
+                  title={isReplay ? '回放事件时间线（点击可跳转）' : '事件时间线'}
+                  extra={!isReplay && (
+                    <Button size="small" disabled={!connected} loading={events.isFetching}
+                      onClick={() => void events.refetch()}>补拉事件</Button>
+                  )}
+                >
+                  <Typography.Paragraph type="secondary" className="section-intro">
+                    {isReplay
+                      ? '仅展示截至当前回放游标已发生的事实（防剧透）。点击任意事件右侧「跳至此刻」可定位画布。'
+                      : '展示已生效的事实。断线后按事件序号补齐，最新事件在上方。'}
+                  </Typography.Paragraph>
+                  {!isReplay && events.isError && <Alert type="warning" showIcon title="事件同步暂时失败，将自动重试。" description={events.error.message} />}
+                  {!isReplay && events.isPending && connected ? <Spin description="正在补拉事件…" /> : (
                     <EventTimeline
                       events={eventItems}
+                      allEvents={isReplay ? replay.allLoadedEvents : undefined}
                       run={run}
                       selectedAgentId={selected?.agent_id}
                       selectedAgentName={selected?.name}
-                      totalSeq={events.data?.lastSeq ?? 0}
+                      totalSeq={displayTotalSeq}
+                      onSelectEvent={isReplay ? replay.seekToEvent : undefined}
+                      activeSeq={isReplay ? replay.currentSeq : undefined}
                     />
                   )}
                 </Card>
@@ -619,11 +770,11 @@ export function Workbench({ runId }: { runId: string }) {
                 <strong>{item.name}</strong><span>{locationLabel(run, item.location_id)} · {simTime(item.starts_at_ms)}–{simTime(item.ends_at_ms)}</span>
               </div>)}
             </Card>}
-            {selected && <Card title={`${selected.name}的后续日程`} extra={<Tag>{memories.data?.schedule?.length ?? 0}条</Tag>}>
-              {memories.isPending ? <Spin description="正在读取日程…" />
-                : !memories.data?.schedule?.length ? <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="暂无待办后续日程。" />
+            {selected && <Card title={isReplay ? `${selected.name}的参考日程` : `${selected.name}的后续日程`} extra={<Tag>{displayedAgentDetail?.schedule?.length ?? 0}条</Tag>}>
+              {agentDetailPending ? <Spin description="正在读取日程…" />
+                : !displayedAgentDetail?.schedule?.length ? <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="暂无待办后续日程。" />
                   : <ul className="memory-list" data-testid="agent-schedule-list">
-                    {memories.data.schedule.map((item) => <li key={item.schedule_id}>
+                    {displayedAgentDetail.schedule.map((item) => <li key={item.schedule_id}>
                       <p>
                         <strong>{simTime(item.at_sim_time_ms)}</strong>
                         {' · '}
@@ -635,13 +786,20 @@ export function Workbench({ runId }: { runId: string }) {
                     </li>)}
                   </ul>}
             </Card>}
-            <Card title={selected ? `${selected.name}的观察记忆` : '观察记忆'} extra={<Tag>{memories.data?.memories.length ?? 0}条</Tag>}>
-              <Typography.Paragraph type="secondary" className="section-intro">选择角色，查看其从通知与交流中获得的信息。</Typography.Paragraph>
-              {memories.isError && <Alert type="warning" showIcon title="记忆暂时无法刷新，将自动重试。" description={memories.error.message} />}
-              {memories.isPending && selected ? <Spin description="正在读取记忆…" />
-                : !memories.data?.memories.length ? <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="暂时没有观察记忆。通知生效后请稍候。" />
+            <Card
+              title={selected ? (isReplay ? `${selected.name}的历史记忆（截至 #${replay.currentSeq}）` : `${selected.name}的观察记忆`) : '观察记忆'}
+              extra={<Tag>{displayedAgentDetail?.memories.length ?? 0}条</Tag>}
+            >
+              <Typography.Paragraph type="secondary" className="section-intro">
+                {isReplay
+                  ? '仅展示截至当前回放事件序号已形成的记忆（零 LLM、无未来剧透）。'
+                  : '选择角色，查看其从通知与交流中获得的信息。'}
+              </Typography.Paragraph>
+              {agentDetailError && <Alert type="warning" showIcon title="记忆暂时无法刷新，将自动重试。" description={agentDetailError.message} />}
+              {agentDetailPending && selected ? <Spin description="正在读取记忆…" />
+                : !displayedAgentDetail?.memories.length ? <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={isReplay ? '截至该时刻暂无观察记忆。' : '暂时没有观察记忆。通知生效后请稍候。'} />
                   : <ul className="memory-list" data-testid="memory-list">
-                    {memories.data.memories.map((memory) => <li key={memory.memory_id}>
+                    {displayedAgentDetail.memories.map((memory) => <li key={memory.memory_id}>
                       <p>{memory.content}</p>
                       <span>
                         {simTime(memory.sim_time_ms)}

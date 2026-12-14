@@ -5,9 +5,10 @@ from enum import StrEnum
 from app.domain.contract_types import ContractModel, Identifier
 from app.domain.commands import CommandReceipt, CommandStatus, CommandKind
 from app.domain.errors import CommandDecodeError, CommandRejected
+from app.domain.events import DomainEvent, EventType
 from app.domain.run_states import Disposition
 from app.ports.repositories import CommandCodec, UnitOfWork
-from app.domain.world import ExecutionContext
+from app.domain.world import ExecutionContext, World
 from uuid import uuid4
 
 
@@ -26,14 +27,37 @@ class ProcessResult(ContractModel):
 
 
 class CommandProcessor:
-    def __init__(self, uow_factory: Callable[[], UnitOfWork], codec: CommandCodec) -> None:
+    def __init__(
+        self,
+        uow_factory: Callable[[], UnitOfWork],
+        codec: CommandCodec,
+        *,
+        snapshot_interval: int = 500,
+    ) -> None:
         self.uow_factory = uow_factory
         self.codec = codec
+        self.snapshot_interval = max(0, int(snapshot_interval))
+
+    async def _maybe_save_snapshot(
+        self,
+        uow: UnitOfWork,
+        world: World,
+        prev_seq: int,
+        events: tuple[DomainEvent, ...],
+    ) -> None:
+        if uow.snapshots is None or self.snapshot_interval <= 0 or not events:
+            return
+        new_seq = events[-1].seq
+        crossed_interval = (prev_seq // self.snapshot_interval) < (new_seq // self.snapshot_interval)
+        stopped = any(event.type is EventType.RUN_STOPPED for event in events)
+        if crossed_interval or stopped:
+            await uow.snapshots.save(world.create_memento())
 
     async def process_next(self, run_id: str) -> ProcessResult:
         async with self.uow_factory() as uow:
             # The owning run lock serializes command selection and seq allocation.
             world = await uow.worlds.load(run_id, for_update=True)
+            prev_seq = world.last_seq
             envelope = await uow.commands.next_eligible(run_id, control_first=True)
             if envelope is None:
                 return ProcessResult(status=ProcessStatus.IDLE)
@@ -58,6 +82,7 @@ class CommandProcessor:
                     command_id=envelope.command_id, status=CommandStatus.REJECTED,
                     result_event_ids=event_ids, reason=str(error),
                 ))
+                await self._maybe_save_snapshot(uow, world, prev_seq, events)
                 await uow.commit()
                 return ProcessResult(status=ProcessStatus.REJECTED, command_id=envelope.command_id, event_ids=event_ids)
             await uow.worlds.save(world)
@@ -68,6 +93,7 @@ class CommandProcessor:
                 command_id=envelope.command_id, status=CommandStatus.APPLIED, result_event_ids=event_ids,
                 reason=world.result_reason,
             ))
+            await self._maybe_save_snapshot(uow, world, prev_seq, events)
             await uow.commit()
             return ProcessResult(
                 status=ProcessStatus.APPLIED, command_id=envelope.command_id, event_ids=event_ids,
@@ -80,6 +106,7 @@ class CommandProcessor:
             raise ValueError("elapsed_ms must be a nonnegative integer")
         async with self.uow_factory() as uow:
             world = await uow.worlds.load(run_id, for_update=True)
+            prev_seq = world.last_seq
             tick_id = f"tick-{uuid4().hex}"
             world.set_execution_context(ExecutionContext(tick_id, tick_id))
             if not world.advance_time(elapsed_ms):
@@ -89,6 +116,7 @@ class CommandProcessor:
             if drafts:
                 events = await uow.events.append_with_seq(run_id, drafts)
                 await uow.outbox.add(events)
+                await self._maybe_save_snapshot(uow, world, prev_seq, events)
             await uow.commit()
             return True
 

@@ -1,4 +1,5 @@
 """PostgreSQL adapter: a cognition receipt and its memories share a transaction (zero external I/O)."""
+import logging
 from uuid import NAMESPACE_URL, uuid5
 
 from sqlalchemy import select
@@ -7,6 +8,8 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.domain.events import DomainEvent, EventType
 from app.infrastructure.postgres.models import AgentState, ConsumerReceipt, EventRecord, Memory, Run
+
+logger = logging.getLogger(__name__)
 
 
 async def ensure_event_memories(
@@ -156,7 +159,16 @@ class PostgresObservationStore:
     async def record(self, event: DomainEvent, agent_ids: tuple[str, ...]) -> bool:
         async with self.sessions.begin() as session:
             record = await session.get(EventRecord, event.event_id)
-            if record is None or DomainEvent.model_validate(record, from_attributes=True) != event:
+            if record is None:
+                if await session.get(Run, event.run_id) is None:
+                    logger.info(
+                        "Skipping observation for deleted run_id=%s event_id=%s",
+                        event.run_id,
+                        event.event_id,
+                    )
+                    return False
+                raise ValueError("observation must match a committed authoritative event")
+            if DomainEvent.model_validate(record, from_attributes=True) != event:
                 raise ValueError("observation must match a committed authoritative event")
             claimed = await session.scalar(
                 insert(ConsumerReceipt).values(

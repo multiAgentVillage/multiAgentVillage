@@ -1,5 +1,6 @@
 """Best-effort WebSocket hints; PostgreSQL event queries remain authoritative."""
 import asyncio
+import logging
 from typing import Protocol
 
 from fastapi import WebSocket
@@ -7,7 +8,9 @@ from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.domain.events import DomainEvent
-from app.infrastructure.postgres.models import ConsumerReceipt, EventRecord
+from app.infrastructure.postgres.models import ConsumerReceipt, EventRecord, Run
+
+logger = logging.getLogger(__name__)
 
 
 class Broadcaster(Protocol):
@@ -29,6 +32,19 @@ class ConnectionManager:
             clients.pop(websocket, None)
             if not clients:
                 self._clients.pop(run_id, None)
+
+    async def close_run(self, run_id: str, *, reason: str = "run deleted") -> None:
+        clients = self._clients.pop(run_id, None)
+        if not clients:
+            return
+
+        async def _close(ws: WebSocket) -> None:
+            try:
+                await asyncio.wait_for(ws.close(code=1008, reason=reason), timeout=0.5)
+            except Exception:
+                pass
+
+        await asyncio.gather(*(_close(ws) for ws in tuple(clients)))
 
     async def broadcast(self, event: DomainEvent) -> None:
         hint = {
@@ -66,7 +82,16 @@ class RealtimeObserver:
     async def on_event(self, event: DomainEvent) -> None:
         async with self.sessions.begin() as session:
             record = await session.get(EventRecord, event.event_id)
-            if record is None or DomainEvent.model_validate(record, from_attributes=True) != event:
+            if record is None:
+                if await session.get(Run, event.run_id) is None:
+                    logger.info(
+                        "Skipping display notification for deleted run_id=%s event_id=%s",
+                        event.run_id,
+                        event.event_id,
+                    )
+                    return
+                raise ValueError("display notification must match a committed event")
+            if DomainEvent.model_validate(record, from_attributes=True) != event:
                 raise ValueError("display notification must match a committed event")
             claimed = await session.scalar(insert(ConsumerReceipt).values(
                 consumer_name="display", event_id=event.event_id, run_id=event.run_id,

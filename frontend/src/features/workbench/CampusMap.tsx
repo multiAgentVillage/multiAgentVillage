@@ -11,7 +11,7 @@ import { MapOverlayLayer } from './map/MapOverlayLayer';
 import type { MapOverlayHandle } from './map/MapOverlayLayer';
 import { MapToolbar } from './map/MapToolbar';
 import { PhaserCampusStage } from './map/PhaserCampusStage';
-import type { CameraCommand, CameraCommandKind, ProjectedOverlayFrame } from './map/types';
+import type { CameraCommand, CameraCommandKind, ProjectedOverlayFrame, ReplayDrive } from './map/types';
 
 const emptyEvents: DomainEvent[] = [];
 const emptyStringMap = new Map<string, string>();
@@ -23,9 +23,10 @@ type MapProps = {
   connected: boolean;
   selected?: string;
   onSelect: (id: string) => void;
+  replayDrive?: ReplayDrive;
 };
 
-export function CampusMap({ run, events = emptyEvents, connected, selected, onSelect }: MapProps) {
+export function CampusMap({ run, events = emptyEvents, connected, selected, onSelect, replayDrive }: MapProps) {
   const mapId = run.map_id ?? null;
   const mapQuery = useQuery({
     queryKey: ['map', mapId],
@@ -127,16 +128,21 @@ export function CampusMap({ run, events = emptyEvents, connected, selected, onSe
   const selectedAgentName = run.agents.find((agent) => agent.agent_id === selected)?.name;
   const hasBackgroundAgents = run.agents.some((agent) => agent.tier === 'background');
   const hasCoordinates = Boolean(mapId) || run.locations.some((location) => location.position);
-  const frozen = run.status !== 'RUNNING' || !connected;
+  const frozen = replayDrive ? !replayDrive.playing : (run.status !== 'RUNNING' || !connected);
 
   const extraBadges = (
     <Space size={6} wrap>
+      {replayDrive && <Tag color="purple">零 LLM 回放</Tag>}
       {mapId ? (
         <Tag color="cyan">Phaser 3 · {mapId}</Tag>
       ) : (
         <Tag>Phaser 3 · 兼容视图</Tag>
       )}
-      {frozen && <Tag color={connected ? 'gold' : 'red'}>{connected ? '画面已冻结' : '离线冻结'}</Tag>}
+      {frozen && (
+        <Tag color={replayDrive ? 'gold' : (connected ? 'gold' : 'red')}>
+          {replayDrive ? '回放已暂停' : (connected ? '画面已冻结' : '离线冻结')}
+        </Tag>
+      )}
     </Space>
   );
 
@@ -165,8 +171,8 @@ export function CampusMap({ run, events = emptyEvents, connected, selected, onSe
             showAllNameplates={showAllNameplates}
             hasBackgroundAgents={hasBackgroundAgents}
             expanded={expanded}
-            previewAvailable={previewAvailable}
-            previewEnabled={previewEnabled}
+            previewAvailable={!replayDrive && previewAvailable}
+            previewEnabled={!replayDrive && previewEnabled}
             onCameraCommand={dispatchCameraCommand}
             onToggleFollow={handleToggleFollow}
             onToggleLabels={toggleShowLabels}
@@ -196,6 +202,7 @@ export function CampusMap({ run, events = emptyEvents, connected, selected, onSe
               showLabels={showLabels}
               showAllNameplates={showAllNameplates}
               cameraCommand={cameraCommand}
+              replayDrive={replayDrive}
               onSelectAgent={onSelect}
               onUserPanBreakFollow={handleUserPanBreakFollow}
               onFrameProjected={handleFrameProjected}

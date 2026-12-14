@@ -31,6 +31,7 @@ from app.domain.world import ActivityRuntime, AgentRuntime, ExecutionContext, Lo
 from app.infrastructure.postgres.models import (
     Activity, AgentState, CommandRecord, EventRecord, LocationState, OutboxRecord, Run,
 )
+from app.infrastructure.postgres.snapshots import PostgresSnapshotStore
 
 
 class RequestConflict(ValueError):
@@ -39,6 +40,10 @@ class RequestConflict(ValueError):
 
 class RunNotFound(LookupError):
     """The requested run does not exist."""
+
+
+class RunRunningDeleteForbidden(ValueError):
+    """Deleting a RUNNING simulation is forbidden; pause or stop it first."""
 
 
 def event_from_record(record: EventRecord) -> DomainEvent:
@@ -437,6 +442,7 @@ class PostgresUnitOfWork:
         self.commands = PostgresCommandRepository(self.session)
         self.events = PostgresEventStore(self.session, self.worlds)
         self.outbox = PostgresOutboxStore(self.session)
+        self.snapshots = PostgresSnapshotStore(self.session)
         return self
 
     async def __aexit__(self, exc_type: type[BaseException] | None,

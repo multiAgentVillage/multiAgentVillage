@@ -1,21 +1,23 @@
 """Bounded PostgreSQL read queries; never use editable profiles for run history."""
 from datetime import datetime, timezone
 import logging
+from typing import Literal
 
 from redis.asyncio import Redis
 from redis.exceptions import ResponseError
-from sqlalchemy import case, func, select
+from sqlalchemy import case, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.application.decision_service import DecisionStatus, RuleStatus
 from app.application.workbench import (
     AgentDetail, AgentScheduleView, AgentView, DecisionMetricsView, DecisionSummaries,
     EventPage, LocationNoteView, LocationView, MemoryView, ModelCallMetricsView,
-    RunBudgetView, RunMetricsView, RunSummary, RunView, StreamGroupMetricsView,
+    RunBudgetView, RunList, RunMetricsView, RunSummary, RunView, StreamGroupMetricsView,
 )
 from app.domain.campus_world import normalize_schedule_item
 from app.domain.commands import CommandReceipt
 from app.domain.movement import action_position
+from app.domain.run_states import RunStatus
 from app.infrastructure.postgres.models import (
     AgentState, CommandRecord, DecisionJob, EventRecord, LocationState, Memory,
     ModelCall, OutboxRecord, Run,
@@ -30,9 +32,30 @@ class ResourceNotFound(LookupError):
 
 
 def summary(run: Run) -> RunSummary:
+    config = run.config_snapshot if isinstance(run.config_snapshot, dict) else {}
+    raw_version = config.get("schema_version")
+    schema_version = raw_version if isinstance(raw_version, int) and raw_version > 0 else 1
+    simulation_mode = config.get("simulation_mode", "rule")
+    if simulation_mode not in ("rule", "hybrid"):
+        simulation_mode = "rule"
+    agents = config.get("agents")
+    agent_count = len(agents) if isinstance(agents, list) else 0
+    map_id = config.get("map_id") if schema_version == 3 and isinstance(config.get("map_id"), str) else None
     return RunSummary(
-        run_id=run.run_id, experiment_id=run.experiment_id, name=run.config_snapshot.get("name", run.run_id),
-        status=run.status, sim_time_ms=run.sim_time_ms, last_seq=run.last_seq,
+        run_id=run.run_id,
+        experiment_id=run.experiment_id,
+        name=str(config.get("name", run.run_id)),
+        status=run.status,
+        sim_time_ms=run.sim_time_ms,
+        last_seq=run.last_seq,
+        schema_version=schema_version,
+        map_id=map_id,
+        simulation_mode=simulation_mode,
+        agent_count=agent_count,
+        model_requests_used=run.model_requests_used,
+        max_model_requests=run.max_model_requests,
+        created_at=run.created_at,
+        updated_at=run.updated_at,
     )
 
 
@@ -183,10 +206,49 @@ class PostgresWorkbenchQueries:
             raise RunNotFound(run_id)
         return run
 
-    async def list_runs(self) -> tuple[RunSummary, ...]:
+    async def list_runs(
+        self,
+        *,
+        status: RunStatus | None = None,
+        simulation_mode: Literal["rule", "hybrid"] | None = None,
+        map_id: str | None = None,
+        q: str | None = None,
+        limit: int = 50,
+        offset: int = 0,
+    ) -> RunList:
+        filters = []
+        if status is not None:
+            status_value = status.value if isinstance(status, RunStatus) else str(status)
+            filters.append(Run.status == status_value)
+        if simulation_mode is not None:
+            mode_expr = func.coalesce(Run.config_snapshot["simulation_mode"].astext, "rule")
+            filters.append(mode_expr == simulation_mode)
+        if map_id is not None and map_id.strip():
+            filters.append(Run.config_snapshot["map_id"].astext == map_id.strip())
+        if q is not None and q.strip():
+            pattern = f"%{q.strip()}%"
+            filters.append(
+                or_(
+                    Run.run_id.ilike(pattern),
+                    Run.config_snapshot["name"].astext.ilike(pattern),
+                )
+            )
+
         async with self.sessions() as session:
-            runs = (await session.scalars(select(Run).order_by(Run.created_at.desc(), Run.run_id).limit(100))).all()
-            return tuple(summary(run) for run in runs)
+            total_stmt = select(func.count(Run.run_id))
+            list_stmt = select(Run)
+            if filters:
+                total_stmt = total_stmt.where(*filters)
+                list_stmt = list_stmt.where(*filters)
+            total = int(await session.scalar(total_stmt) or 0)
+            runs = (
+                await session.scalars(
+                    list_stmt.order_by(Run.created_at.desc(), Run.run_id.asc())
+                    .offset(offset)
+                    .limit(limit)
+                )
+            ).all()
+            return RunList(items=tuple(summary(run) for run in runs), total=total)
 
     async def state(self, run_id: str) -> RunView:
         async with self.sessions() as session, session.begin():
@@ -221,8 +283,6 @@ class PostgresWorkbenchQueries:
                 run_epoch=run.run_epoch, sampled_at=sample_time, recovery_reason=run.recovery_reason,
                 routes=config.get("routes", []) if rule_enabled else (),
                 activities=config.get("activities", []) if rule_enabled else (),
-                map_id=config.get("map_id") if schema_version == 3 else None,
-                simulation_mode=simulation_mode,
                 budget=budget,
                 locations=tuple(_location_view(row, location_configs) for row in locations),
                 agents=tuple(agent_view(

@@ -1,14 +1,22 @@
 FROM python:3.12-slim-bookworm
 
+ARG PIP_INDEX_URL=""
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
-    PIP_DISABLE_PIP_VERSION_CHECK=1
+    PIP_DISABLE_PIP_VERSION_CHECK=1 \
+    PYTHONPATH=/app
 WORKDIR /app
 
+# Install third-party dependencies in a dedicated layer keyed only by pyproject.toml,
+# so editing app/ or tests/ never re-downloads Python packages.
 COPY pyproject.toml ./
+RUN mkdir -p app && touch app/__init__.py \
+    && if [ -n "$PIP_INDEX_URL" ]; then export PIP_INDEX_URL; fi \
+    && python -m pip install --no-cache-dir ".[dev]" \
+    && python -m pip uninstall -y campus-emergence-backend \
+    && rm -rf app *.egg-info build
+
 COPY app ./app
-# Phase-one development image: all three entry points use this same image.
-RUN python -m pip install --no-cache-dir ".[dev]"
 COPY alembic.ini ./
 COPY alembic ./alembic
 COPY tests ./tests

@@ -14,9 +14,29 @@ from app.infrastructure.postgres.repositories import RequestConflict
 
 
 def creation_summary(record: Run) -> CreationRunSummary:
-    return CreationRunSummary(run_id=record.run_id, experiment_id=record.experiment_id,
-                              name=record.config_snapshot.get("name", record.run_id), status=record.status,
-                              sim_time_ms=record.sim_time_ms, last_seq=record.last_seq)
+    config = record.config_snapshot if isinstance(record.config_snapshot, dict) else {}
+    raw_version = config.get("schema_version")
+    schema_version = raw_version if isinstance(raw_version, int) and raw_version > 0 else 1
+    sim_mode = config.get("simulation_mode", "rule")
+    if sim_mode not in ("rule", "hybrid"):
+        sim_mode = "rule"
+    agents = config.get("agents")
+    return CreationRunSummary(
+        run_id=record.run_id,
+        experiment_id=record.experiment_id,
+        name=str(config.get("name", record.run_id)),
+        status=record.status,
+        sim_time_ms=record.sim_time_ms,
+        last_seq=record.last_seq,
+        schema_version=schema_version,
+        map_id=config.get("map_id") if schema_version == 3 and isinstance(config.get("map_id"), str) else None,
+        simulation_mode=sim_mode,
+        agent_count=len(agents) if isinstance(agents, list) else 0,
+        model_requests_used=record.model_requests_used,
+        max_model_requests=record.max_model_requests,
+        created_at=record.created_at,
+        updated_at=record.updated_at,
+    )
 
 
 class PostgresRunCreationStore:

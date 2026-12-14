@@ -1,0 +1,146 @@
+import { Alert, Button, Segmented, Slider, Space, Tag, Typography } from 'antd';
+import { simTime } from '../Workbench';
+import { REPLAY_SPEEDS } from './useReplayController';
+import type { ReplayControllerState, ReplaySpeed } from './useReplayController';
+
+export function ReplayPlayerBar({ controller }: { controller: ReplayControllerState }) {
+  const {
+    meta,
+    isPlaying,
+    speed,
+    currentTimeMs,
+    currentSeq,
+    durationMs,
+    totalSeq,
+    loadedEventsCount,
+    fullyLoaded,
+    loadError,
+    remoteOnlyMode,
+    isSeekingRemote,
+    togglePlay,
+    setSpeed,
+    seekToTime,
+    stepBy,
+    restart,
+  } = controller;
+
+  const sliderMax = Math.max(1, durationMs);
+  const canPlay = Boolean(meta) && !remoteOnlyMode && durationMs > 0;
+
+  return (
+    <div className="replay-player-bar" data-testid="replay-player-bar">
+      {meta?.is_live_running && (
+        <Alert
+          type="info"
+          showIcon
+          className="replay-banner"
+          data-testid="replay-running-notice"
+          title={`当前运行仍在后台推进；本回放仅展示截至进入时刻已提交的历史（至 ${simTime(durationMs)} / #${totalSeq}），可随时切回实时监控。`}
+        />
+      )}
+      {remoteOnlyMode && (
+        <Alert
+          type="info"
+          showIcon
+          className="replay-banner"
+          title={`本次运行事件量超过前端内存预算（#${totalSeq} 条），已切换为后端权威按需寻址模式：请拖动进度条或点击事件时间线跳转任意时刻。`}
+        />
+      )}
+      {loadError && (
+        <Alert
+          type="warning"
+          showIcon
+          className="replay-banner"
+          title="历史事件拉取遇到异常"
+          description={loadError}
+        />
+      )}
+
+      <div className="replay-controls-row">
+        <Space size={8} wrap>
+          <Button
+            type="primary"
+            data-testid="replay-toggle-play"
+            disabled={!canPlay}
+            onClick={togglePlay}
+          >
+            {isPlaying ? '暂停' : '播放'}
+          </Button>
+          <Button
+            data-testid="replay-restart"
+            disabled={!meta}
+            onClick={restart}
+          >
+            重头播放
+          </Button>
+          <Button
+            size="small"
+            data-testid="replay-step-back"
+            disabled={!meta || durationMs === 0}
+            onClick={() => stepBy(-5_000)}
+          >
+            -5s
+          </Button>
+          <Button
+            size="small"
+            data-testid="replay-step-forward"
+            disabled={!meta || durationMs === 0}
+            onClick={() => stepBy(5_000)}
+          >
+            +5s
+          </Button>
+          <Segmented<ReplaySpeed>
+            size="small"
+            data-testid="replay-speed-selector"
+            value={speed}
+            disabled={!canPlay}
+            onChange={(value) => setSpeed(value)}
+            options={REPLAY_SPEEDS.map((value) => ({ value, label: `${value}x` }))}
+          />
+        </Space>
+
+        <Space size={6} wrap>
+          <Tag color="purple" data-testid="replay-zero-llm-badge">零 LLM 只读回放</Tag>
+          {remoteOnlyMode ? (
+            <Tag color="blue">{isSeekingRemote ? '后端寻址中…' : '按需后端寻址'}</Tag>
+          ) : fullyLoaded ? (
+            <Tag color="green" data-testid="replay-load-status">已就绪 · {loadedEventsCount} 条事件</Tag>
+          ) : (
+            <Tag color="processing" data-testid="replay-load-status">
+              加载事件 {loadedEventsCount}/{totalSeq}
+            </Tag>
+          )}
+          <Typography.Text type="secondary" className="replay-shortcut-hint">
+            空格键播放/暂停
+          </Typography.Text>
+        </Space>
+      </div>
+
+      <div className="replay-scrubber-row">
+        <Typography.Text strong className="replay-time-label" data-testid="replay-current-time">
+          {simTime(currentTimeMs)}
+        </Typography.Text>
+        <div className="replay-slider-wrap" data-testid="replay-scrubber">
+          <Slider
+            min={0}
+            max={sliderMax}
+            value={Math.min(currentTimeMs, sliderMax)}
+            disabled={!meta || durationMs === 0}
+            tooltip={{ formatter: (val) => (typeof val === 'number' ? simTime(val) : '00:00') }}
+            onChange={(value) => {
+              if (typeof value === 'number') {
+                seekToTime(value);
+              }
+            }}
+          />
+        </div>
+        <Typography.Text type="secondary" className="replay-time-label" data-testid="replay-duration">
+          {simTime(durationMs)}
+        </Typography.Text>
+        <Typography.Text type="secondary" className="replay-seq-label" data-testid="replay-seq-readout">
+          #{currentSeq} / #{totalSeq}
+        </Typography.Text>
+      </div>
+    </div>
+  );
+}

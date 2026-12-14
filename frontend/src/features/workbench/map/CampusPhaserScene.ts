@@ -33,6 +33,7 @@ import type {
   ProjectedBubbleOverlay,
   ProjectedLabelOverlay,
   ProjectedOverlayFrame,
+  ReplayDrive,
   ResolvedAgentPose,
   SpeechBubbleModel,
 } from './types.ts';
@@ -64,6 +65,7 @@ export interface SceneBridge {
   showLabels: boolean;
   showAllNameplates: boolean;
   pendingCommand: CameraCommand | null;
+  replayDrive?: ReplayDrive;
   motionEngine: CampusMotionEngine;
   onSelectAgent: (agentId: string) => void;
   onUserPanBreakFollow: () => void;
@@ -311,9 +313,9 @@ export function createCampusPhaserScene(
       this.redrawLegacyWorld();
     }
 
-    private redrawLegacyWorld(): void {
+    private redrawLegacyWorld(runOverride?: RunState): void {
       if (!this.legacyGraphics || bridge.mapInfo) return;
-      const run = bridge.run;
+      const run = runOverride ?? bridge.run;
       const sig = `${run.run_id}:${run.routes.length}:${run.locations.map((l) => `${l.location_id}:${l.is_open}`).join(',')}`;
       if (sig === this.legacyRouteSignature) return;
       this.legacyRouteSignature = sig;
@@ -530,7 +532,7 @@ export function createCampusPhaserScene(
       }
     }
 
-    private syncSprites(poses: ResolvedAgentPose[], frozen: boolean): void {
+    private syncSprites(poses: ResolvedAgentPose[], frozen: boolean, animTimeScale: number): void {
       const activeIds = new Set<string>();
       const ring = this.selectionRing;
       ring?.clear();
@@ -562,6 +564,7 @@ export function createCampusPhaserScene(
         sprite.setDepth(100 + pose.y);
 
         const animKey = `${spec.key}:walk-${pose.direction}`;
+        sprite.anims.timeScale = animTimeScale;
         if (!frozen && pose.phase === 'moving' && this.anims.exists(animKey)) {
           if (sprite.anims.currentAnim?.key !== animKey) {
             sprite.anims.play(animKey, true);
@@ -603,16 +606,20 @@ export function createCampusPhaserScene(
     }
 
     private syncFrame(nowMs: number): void {
-      if (!bridge.mapInfo) {
-        this.redrawLegacyWorld();
-      }
-
       const step = bridge.motionEngine.step(
         nowMs,
         bridge.previewEmojiOverrides,
         bridge.previewActivityOverrides,
+        bridge.replayDrive,
       );
-      this.syncSprites(step.poses, step.frozen);
+      const activeRun = step.activeRun ?? bridge.run;
+      const activeEvents = step.activeEvents ?? bridge.events;
+
+      if (!bridge.mapInfo) {
+        this.redrawLegacyWorld(activeRun);
+      }
+
+      this.syncSprites(step.poses, step.frozen, step.animTimeScale);
       this.processCameraCommand(step.poses);
 
       // Smooth camera follow on selected agent (unless user is dragging)
@@ -628,27 +635,27 @@ export function createCampusPhaserScene(
         }
       }
 
-      if (bridge.events !== this.lastEventsRef) {
-        this.lastEventsRef = bridge.events;
-        this.indexedDialogueEvents = indexDialogueEvents(bridge.events, 80);
+      if (activeEvents !== this.lastEventsRef) {
+        this.lastEventsRef = activeEvents;
+        this.indexedDialogueEvents = indexDialogueEvents(activeEvents, 80);
       }
 
       const bubbles = extractSpeechBubbles(
         this.indexedDialogueEvents,
-        bridge.run.agents,
+        activeRun.agents,
         step.displayTimeMs,
         {
-          previewEvents: bridge.previewEvents,
+          previewEvents: bridge.replayDrive ? [] : bridge.previewEvents,
           selectedAgentId: bridge.selectedAgentId,
           maxBubbles: MAX_CONCURRENT_BUBBLES,
         },
       );
 
       // Refresh label definitions only when run locations / map change.
-      const labelSig = `${bridge.run.run_id}:${bridge.mapInfo?.map_id ?? 'legacy'}:${bridge.run.locations.map((l) => `${l.location_id}:${l.is_open}:${l.notes?.length ?? 0}`).join(',')}`;
+      const labelSig = `${activeRun.run_id}:${bridge.mapInfo?.map_id ?? 'legacy'}:${activeRun.locations.map((l) => `${l.location_id}:${l.is_open}:${l.notes?.length ?? 0}`).join(',')}`;
       if (labelSig !== this.lastLabelRunSignature) {
         this.lastLabelRunSignature = labelSig;
-        this.labelsCache = buildMapLabels(bridge.run, bridge.mapInfo);
+        this.labelsCache = buildMapLabels(activeRun, bridge.mapInfo);
       }
 
       // Notify React overlay structure ONLY when discrete content changes (never on 60fps x/y updates).

@@ -124,6 +124,13 @@ class PostgresRuleJobStore:
         async with self.sessions.begin() as session:
             run = await _share_run(session, event.run_id)
             record = await session.get(EventRecord, event.event_id)
+            if run is None and record is None:
+                logger.info(
+                    "Skipping rule job observation for deleted run_id=%s event_id=%s",
+                    event.run_id,
+                    event.event_id,
+                )
+                return False
             if run is None or record is None or event_from_record(record) != event:
                 raise ValueError("rule observation must match a committed event")
             receipt = await session.scalar(insert(ConsumerReceipt).values(

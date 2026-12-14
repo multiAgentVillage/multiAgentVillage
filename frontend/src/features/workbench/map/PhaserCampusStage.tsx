@@ -5,7 +5,7 @@ import type { DomainEvent, RunState } from '../../../api/simulation';
 import { createCampusPhaserScene } from './CampusPhaserScene';
 import type { OverlayContentSnapshot, SceneBridge } from './CampusPhaserScene';
 import { CampusMotionEngine } from './motion-engine';
-import type { CameraCommand, ProjectedOverlayFrame } from './types';
+import type { CameraCommand, ProjectedOverlayFrame, ReplayDrive } from './types';
 
 interface PhaserCampusStageProps {
   run: RunState;
@@ -20,6 +20,7 @@ interface PhaserCampusStageProps {
   showLabels: boolean;
   showAllNameplates: boolean;
   cameraCommand: CameraCommand | null;
+  replayDrive?: ReplayDrive;
   onSelectAgent: (agentId: string) => void;
   onUserPanBreakFollow: () => void;
   onFrameProjected: (frame: ProjectedOverlayFrame) => void;
@@ -44,6 +45,7 @@ export function PhaserCampusStage({
   showLabels,
   showAllNameplates,
   cameraCommand,
+  replayDrive,
   onSelectAgent,
   onUserPanBreakFollow,
   onFrameProjected,
@@ -74,6 +76,7 @@ export function PhaserCampusStage({
       showLabels,
       showAllNameplates,
       pendingCommand: cameraCommand,
+      replayDrive,
       motionEngine: motionEngineRef.current,
       onSelectAgent,
       onUserPanBreakFollow,
@@ -99,6 +102,7 @@ export function PhaserCampusStage({
   bridge.showLabels = showLabels;
   bridge.showAllNameplates = showAllNameplates;
   bridge.pendingCommand = cameraCommand;
+  bridge.replayDrive = replayDrive;
   bridge.onSelectAgent = onSelectAgent;
   bridge.onUserPanBreakFollow = onUserPanBreakFollow;
   bridge.onFrameProjected = onFrameProjected;
