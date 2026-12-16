@@ -32,7 +32,11 @@ def build_processor(resources: Resources):
 def build_replay_service(resources: Resources):
     from app.replay.replay_service import ReplayService
     from app.replay.replay_store import PostgresReplayStore
-    return ReplayService.from_source(PostgresReplayStore(resources.sessions))
+    from app.simulation.snapshots_store import PostgresSnapshotStore
+    return ReplayService.from_source(PostgresReplayStore(
+        resources.sessions,
+        snapshot_store_factory=lambda s: PostgresSnapshotStore(s),
+    ))
 
 
 def build_archive_service(resources: Resources):

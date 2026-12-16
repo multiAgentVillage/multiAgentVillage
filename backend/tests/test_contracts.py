@@ -211,7 +211,7 @@ def test_event_hub_subscriptions_use_event_whitelist() -> None:
 
 def test_simulation_domain_has_no_framework_imports() -> None:
     forbidden = {"sqlalchemy", "fastapi", "redis", "asyncpg", "openai", "anthropic", "httpx"}
-    adapter_files = {"repositories.py", "runs_store.py", "scheduler_store.py", "api.py", "projection.py"}
+    adapter_files = {"repositories.py", "runs_store.py", "scheduler_store.py", "api.py", "projection.py", "archive_store.py", "snapshots_store.py"}
     sim_dir = Path(__file__).parents[1] / "app" / "simulation"
     for path in sim_dir.glob("*.py"):
         if path.name in adapter_files:

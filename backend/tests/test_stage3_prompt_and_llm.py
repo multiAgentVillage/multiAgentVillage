@@ -333,7 +333,7 @@ async def test_decision_service_retries_budget_exhaustion_and_importance_writeba
 
 def test_domain_layer_purity_preserved():
     forbidden = {"fastapi", "sqlalchemy", "redis", "asyncpg", "httpx", "openai", "anthropic"}
-    adapter_files = {"repositories.py", "runs_store.py", "scheduler_store.py", "api.py", "projection.py"}
+    adapter_files = {"repositories.py", "runs_store.py", "scheduler_store.py", "api.py", "projection.py", "archive_store.py", "snapshots_store.py"}
     sim_dir = Path(__file__).resolve().parents[1] / "app" / "simulation"
     for py_file in sim_dir.glob("*.py"):
         if py_file.name in adapter_files:

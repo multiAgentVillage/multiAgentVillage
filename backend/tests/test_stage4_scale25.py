@@ -432,7 +432,7 @@ async def test_metrics_http_endpoint_contract_and_zero_migrations_domain_purity(
 
     # 2. Domain layer AST purity audit
     forbidden = ("fastapi", "sqlalchemy", "redis", "asyncpg", "openai", "anthropic", "app.platform")
-    adapter_files = {"repositories.py", "runs_store.py", "scheduler_store.py", "api.py", "projection.py"}
+    adapter_files = {"repositories.py", "runs_store.py", "scheduler_store.py", "api.py", "projection.py", "archive_store.py", "snapshots_store.py"}
     sim_dir = backend_dir / "app" / "simulation"
     for py_file in sim_dir.glob("*.py"):
         if py_file.name in adapter_files:

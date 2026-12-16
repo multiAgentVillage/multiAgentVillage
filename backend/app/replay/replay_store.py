@@ -4,6 +4,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Any
+from collections.abc import Callable
 
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
@@ -14,7 +15,7 @@ from app.simulation.memento import WorldMemento
 from app.kernel.models import EventRecord, Memory, Run
 from app.simulation.errors import RunNotFound
 from app.simulation.projection import event_from_record
-from app.simulation.snapshots_store import PostgresSnapshotStore
+from app.simulation.ports import SnapshotStore
 
 
 @dataclass(frozen=True)
@@ -38,8 +39,14 @@ class ReplayRunHeader:
 class PostgresReplayStore:
     """Strictly read-only SQL queries backing zero-LLM replay."""
 
-    def __init__(self, sessions: async_sessionmaker[AsyncSession]) -> None:
+    def __init__(
+        self,
+        sessions: async_sessionmaker[AsyncSession],
+        *,
+        snapshot_store_factory: Callable[[AsyncSession], SnapshotStore],
+    ) -> None:
         self.sessions = sessions
+        self.snapshot_store_factory = snapshot_store_factory
 
     async def load_run_header(self, run_id: str) -> ReplayRunHeader:
         async with self.sessions() as session:
@@ -139,11 +146,11 @@ class PostgresReplayStore:
 
     async def load_nearest_snapshot(self, run_id: str, seq: int) -> WorldMemento | None:
         async with self.sessions() as session:
-            return await PostgresSnapshotStore(session).load_nearest(run_id, seq)
+            return await self.snapshot_store_factory(session).load_nearest(run_id, seq)
 
     async def list_snapshot_cursors(self, run_id: str) -> tuple[tuple[int, int], ...]:
         async with self.sessions() as session:
-            return await PostgresSnapshotStore(session).list_cursors(run_id)
+            return await self.snapshot_store_factory(session).list_cursors(run_id)
 
     async def memories_until_seq(
         self,
