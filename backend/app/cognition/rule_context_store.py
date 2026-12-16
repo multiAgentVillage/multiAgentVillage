@@ -1,4 +1,5 @@
 """One coherent, actor-scoped decision context reader + non-world-locked memory updates. 规范位置：app.cognition.rule_context_store。"""
+import logging
 from collections.abc import Mapping, Sequence
 from math import hypot
 
@@ -18,8 +19,38 @@ from app.kernel.models import (
 )
 from app.simulation.errors import RunNotFound
 
+logger = logging.getLogger(__name__)
+
 MAX_CANDIDATE_MEMORIES = 200
 MAX_CONVERSATION_HISTORY_TURNS = 8
+SEMANTIC_CANDIDATE_LIMIT = 100
+
+
+def _to_candidate(mem: Memory, seq: int) -> CandidateMemory:
+    """Build a retrieval candidate from a Memory row plus its event seq.
+
+    The JSONB ``embedding`` column remains the retrieval-vector source so the
+    pure-Python fallback stays intact; the pgvector ``embedding_vector`` column
+    is only used for SQL-side semantic pre-filtering.
+    """
+    raw_vec = mem.embedding if isinstance(mem.embedding, list) else None
+    parsed_vec = (
+        tuple(float(v) for v in raw_vec)
+        if raw_vec and all(isinstance(v, (int, float)) and not isinstance(v, bool) for v in raw_vec)
+        else None
+    )
+    raw_topics = mem.topics if isinstance(mem.topics, list) else ()
+    return CandidateMemory(
+        memory_id=mem.memory_id,
+        source_event_id=mem.source_event_id,
+        sim_time_ms=mem.sim_time_ms,
+        seq=int(seq),
+        content=mem.content,
+        importance=int(mem.importance),
+        topics=tuple(str(t) for t in raw_topics if isinstance(t, str)),
+        embedding=parsed_vec,
+        embedding_model=mem.embedding_model,
+    )
 
 
 class RuleActorNotFound(LookupError):
@@ -211,7 +242,7 @@ class PostgresMemoryStore:
                         Memory.agent_id == agent_id,
                         Memory.memory_id == memory_id,
                     )
-                    .values(embedding=vector, embedding_model=model_name)
+                    .values(embedding=vector, embedding_vector=vector, embedding_model=model_name)
                 )
                 updated += int(res.rowcount or 0)
         return updated
@@ -253,6 +284,52 @@ class PostgresRuleContextReader:
         self.sessions = sessions
         self.llm_enabled = llm_enabled
         self.memory_retriever = memory_retriever or MemoryRetriever()
+
+    async def _semantic_memories(
+        self,
+        *,
+        run_id: str,
+        agent_id: str,
+        sim_time_ms: int,
+        last_seq: int,
+        query_vec: tuple[float, ...],
+        active_model: str,
+    ) -> list[CandidateMemory]:
+        """Return semantically-similar memories via pgvector cosine distance.
+
+        Runs outside the world transaction; any failure (missing extension,
+        dimension mismatch, etc.) degrades to the recency-window fallback.
+        """
+        if not query_vec or not active_model:
+            return []
+        distance = Memory.embedding_vector.cosine_distance(list(query_vec))
+        stmt = (
+            select(Memory, EventRecord.seq)
+            .join(
+                EventRecord,
+                (EventRecord.run_id == Memory.run_id) & (EventRecord.event_id == Memory.source_event_id),
+            )
+            .where(
+                Memory.run_id == run_id,
+                Memory.agent_id == agent_id,
+                Memory.sim_time_ms <= sim_time_ms,
+                EventRecord.seq <= last_seq,
+                Memory.embedding_vector.is_not(None),
+                Memory.embedding_model == active_model,
+            )
+            .order_by(distance.asc(), Memory.memory_id)
+            .limit(SEMANTIC_CANDIDATE_LIMIT)
+        )
+        try:
+            async with self.sessions() as session:
+                rows = (await session.execute(stmt)).all()
+        except Exception:
+            logger.warning(
+                "Semantic memory pre-filter failed run_id=%s agent_id=%s, falling back to recency window",
+                run_id, agent_id,
+            )
+            return []
+        return [_to_candidate(mem, int(seq)) for mem, seq in rows]
 
     async def load(
         self,
@@ -320,26 +397,7 @@ class PostgresRuleContextReader:
                 .limit(MAX_CANDIDATE_MEMORIES)
             )).all()
 
-            candidates: list[CandidateMemory] = []
-            for mem, seq in mem_rows:
-                raw_vec = mem.embedding if isinstance(mem.embedding, list) else None
-                parsed_vec = (
-                    tuple(float(v) for v in raw_vec)
-                    if raw_vec and all(isinstance(v, (int, float)) and not isinstance(v, bool) for v in raw_vec)
-                    else None
-                )
-                raw_topics = mem.topics if isinstance(mem.topics, list) else ()
-                candidates.append(CandidateMemory(
-                    memory_id=mem.memory_id,
-                    source_event_id=mem.source_event_id,
-                    sim_time_ms=mem.sim_time_ms,
-                    seq=int(seq),
-                    content=mem.content,
-                    importance=int(mem.importance),
-                    topics=tuple(str(t) for t in raw_topics if isinstance(t, str)),
-                    embedding=parsed_vec,
-                    embedding_model=mem.embedding_model,
-                ))
+            candidates: list[CandidateMemory] = [_to_candidate(mem, seq) for mem, seq in mem_rows]
 
             schema_version = config.get("schema_version")
             simulation_mode = config.get("simulation_mode", "rule")
@@ -576,6 +634,29 @@ class PostgresRuleContextReader:
             goals=snapshot_goals,
             interests=snapshot_interests,
         )
+
+        # Semantic pre-filter: embed the query once (outside any DB lock) and use
+        # pgvector cosine distance to surface relevant memories beyond the recent
+        # MAX_CANDIDATE_MEMORIES window, merged ahead of the recency fallback set.
+        query_vec: tuple[float, ...] | None = None
+        if model_allowed:
+            query_vec = await self.memory_retriever.embed_query(query_text)
+            if query_vec is not None:
+                semantic = await self._semantic_memories(
+                    run_id=run_id,
+                    agent_id=agent_id,
+                    sim_time_ms=snapshot_sim_time_ms,
+                    last_seq=snapshot_last_seq,
+                    query_vec=query_vec,
+                    active_model=self.memory_retriever.embedding_model.strip(),
+                )
+                if semantic:
+                    seen = {item.memory_id for item in semantic}
+                    candidates = [
+                        *semantic,
+                        *(item for item in candidates if item.memory_id not in seen),
+                    ]
+
         retrieved_memories = await self.memory_retriever.retrieve(
             run_id=run_id,
             agent_id=agent_id,
@@ -584,6 +665,7 @@ class PostgresRuleContextReader:
             candidates=candidates,
             trigger_event_id=trigger_event_id,
             model_allowed=model_allowed,
+            query_vec=query_vec,
         )
 
         return DecisionContext(

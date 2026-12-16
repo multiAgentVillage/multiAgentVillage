@@ -43,8 +43,10 @@ from app.kernel.models import (
 )
 from app.cognition.observations_store import PostgresObservationStore
 from app.replay.replay_store import PostgresReplayStore
+from app.simulation.snapshots_store import PostgresSnapshotStore
 from app.simulation.repositories import (
     PostgresCommandInbox,
+    PostgresTransactionalCommandWriter,
     PostgresUnitOfWork,
     RuntimeCommandCodec,
 )
@@ -121,7 +123,7 @@ async def test_snapshots_replay_parity_spoiler_free_and_zero_llm_calls(stage5_sa
         snapshot_interval=2,
     )
     obs_store = PostgresObservationStore(sessions)
-    replay = ReplayService.from_source(PostgresReplayStore(sessions))
+    replay = ReplayService.from_source(PostgresReplayStore(sessions, snapshot_store_factory=lambda s: PostgresSnapshotStore(s)))
     queries = PostgresWorkbenchQueries(sessions)
 
     async def send(kind: CommandKind, payload: dict | None = None):
@@ -341,7 +343,7 @@ async def test_safe_cascade_delete_protects_running_and_preserves_experiment_and
         with pytest.raises(ValueError):
             await PostgresObservationStore(sessions).record(bad_event, ())
         with pytest.raises(ValueError):
-            await PostgresRuleJobStore(sessions).observe(bad_event)
+            await PostgresRuleJobStore(sessions, command_writer_factory=lambda s: PostgresTransactionalCommandWriter(s)).observe(bad_event)
 
     # Pause then delete -> allowed!
     assert (await send(CommandKind.PAUSE)).status == ProcessStatus.APPLIED
@@ -368,7 +370,7 @@ async def test_safe_cascade_delete_protects_running_and_preserves_experiment_and
     # Consumer poison-pill hardening: stale event for deleted run skips cleanly without raising
     await RealtimeObserver(sessions, ConnectionManager()).on_event(stale_event)
     assert await PostgresObservationStore(sessions).record(stale_event, ()) is False
-    assert await PostgresRuleJobStore(sessions).observe(stale_event) is False
+    assert await PostgresRuleJobStore(sessions, command_writer_factory=lambda s: PostgresTransactionalCommandWriter(s)).observe(stale_event) is False
 
     # If Redis tests are enabled, verify Redis Stream XACK clears pending to 0
     if redis_client is not None:
@@ -379,7 +381,7 @@ async def test_safe_cascade_delete_protects_running_and_preserves_experiment_and
         hub = EventHub()
         hub.subscribe(EventType.NOTICE_PUBLISHED, RealtimeObserver(sessions, ConnectionManager()))
         hub.subscribe(EventType.NOTICE_PUBLISHED, CognitionObserver(PostgresObservationStore(sessions)))
-        hub.subscribe(EventType.NOTICE_PUBLISHED, RuleDecisionObserver(PostgresRuleJobStore(sessions)))
+        hub.subscribe(EventType.NOTICE_PUBLISHED, RuleDecisionObserver(PostgresRuleJobStore(sessions, command_writer_factory=lambda s: PostgresTransactionalCommandWriter(s))))
         acked = await transport.consume_once(group_name, "consumer-1", hub, count=10)
         assert acked == 1
         groups = await redis_client.xinfo_groups(stream_name)
