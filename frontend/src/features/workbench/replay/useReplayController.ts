@@ -371,20 +371,29 @@ export function useReplayController(
     ?? meta?.initial_state.agents.find((agent) => agent.name === '陈宇')?.agent_id
     ?? meta?.initial_state.agents[0]?.agent_id;
 
-  // Debounce historical agent-detail queries while playing so network stays calm.
+  // Sync historical agent detail immediately while paused or switching agents.
   useEffect(() => {
-    if (!enabled || !meta || !effectiveAgentId) return;
-    if (!isPlaying) {
-      setAgentQuerySeq(currentSeq);
-      setAgentQueryTimeMs(currentTimeMs);
-      return;
-    }
-    const timer = window.setTimeout(() => {
-      setAgentQuerySeq(currentSeqRef.current);
-      setAgentQueryTimeMs(currentTimeRef.current);
-    }, 450);
-    return () => window.clearTimeout(timer);
+    if (!enabled || !meta || !effectiveAgentId || isPlaying) return;
+    setAgentQuerySeq(currentSeq);
+    setAgentQueryTimeMs(currentTimeMs);
   }, [currentSeq, currentTimeMs, effectiveAgentId, enabled, isPlaying, meta]);
+
+  // Throttle historical agent-detail queries while playing so memories update smoothly
+  // without being starved by 100ms playback ticks or flooding the backend.
+  useEffect(() => {
+    if (!enabled || !meta || !effectiveAgentId || !isPlaying) return;
+    let lastSyncedSeq = currentSeqRef.current;
+    setAgentQuerySeq(lastSyncedSeq);
+    setAgentQueryTimeMs(currentTimeRef.current);
+    const timer = window.setInterval(() => {
+      const nextSeq = currentSeqRef.current;
+      if (nextSeq === lastSyncedSeq) return;
+      lastSyncedSeq = nextSeq;
+      setAgentQuerySeq(nextSeq);
+      setAgentQueryTimeMs(currentTimeRef.current);
+    }, 600);
+    return () => window.clearInterval(timer);
+  }, [effectiveAgentId, enabled, isPlaying, meta]);
 
   const agentQuery = useQuery({
     queryKey: ['replay-agent', runId, effectiveAgentId, agentQuerySeq],
