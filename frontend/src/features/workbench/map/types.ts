@@ -38,7 +38,7 @@ export interface MapLabelModel {
   text: string;
   worldX: number;
   worldY: number;
-  kind: 'arena' | 'spot' | 'legacy';
+  kind: 'sector' | 'arena' | 'spot' | 'legacy';
   noteCount: number;
   isOpen: boolean;
 }
@@ -57,6 +57,7 @@ export interface ProjectedAgentOverlay {
   nameplateOffsetY: number;
   nameplateShifted: boolean;
   nameplateVisible: boolean;
+  sharedCount?: number;
   visible: boolean;
 }
 
@@ -92,10 +93,10 @@ export interface ProjectedOverlayFrame {
 
 export type CameraCommandKind = 'reset' | 'zoom-in' | 'zoom-out' | 'focus-selected';
 
-export interface CameraCommand {
-  id: number;
-  kind: CameraCommandKind;
-}
+export type CameraCommand =
+  | { id: number; kind: CameraCommandKind }
+  | { id: number; kind: 'locate'; locationId: string }
+  | { id: number; kind: 'sector'; sectorId: string };
 
 export interface ReplayFrameSample {
   run: import('../../../api/simulation.ts').RunState;

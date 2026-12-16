@@ -113,7 +113,7 @@ export function PhaserCampusStage({
     bridgeRef.current?.motionEngine.syncSnapshot(run, connected, performance.now(), selectedAgentId);
   }, [run, connected, selectedAgentId]);
 
-  const mapModeKey = mapInfo ? `grid:${mapInfo.map_id}:${mapInfo.version}` : 'legacy';
+  const mapModeKey = mapInfo ? `grid:${mapInfo.map_id}:${mapInfo.version}:${run.run_id}` : 'legacy';
 
   useEffect(() => {
     const host = containerRef.current;
@@ -159,7 +159,7 @@ export function PhaserCampusStage({
       });
 
       observer = new ResizeObserver((entries) => {
-        if (disposed || !game) return;
+        if (disposed || !game?.scale.canvas) return;
         const rect = entries[0]?.contentRect;
         if (!rect) return;
         const w = Math.max(200, Math.round(rect.width));

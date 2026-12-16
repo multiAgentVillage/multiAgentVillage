@@ -63,10 +63,12 @@ export function MapOverlayLayer({
       el.dataset.phase = proj.phase;
       el.dataset.actionId = proj.actionId ?? '';
       el.dataset.spriteKey = proj.spriteKey;
+      if (proj.sharedCount) el.dataset.sharedCount = String(proj.sharedCount);
+      else if (el.hasAttribute('data-shared-count')) delete el.dataset.sharedCount;
 
       const nameplate = nameplateNodes.current.get(agentId);
       if (nameplate) {
-        nameplate.style.visibility = proj.nameplateVisible ? 'visible' : 'hidden';
+        nameplate.style.visibility = proj.nameplateVisible ? 'inherit' : 'hidden';
         nameplate.style.transform = `translate3d(${proj.nameplateOffsetX}px, ${proj.nameplateOffsetY}px, 0)`;
         nameplate.dataset.shifted = String(proj.nameplateShifted);
       }

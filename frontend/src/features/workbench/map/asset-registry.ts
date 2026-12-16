@@ -4,6 +4,7 @@ export interface MapAssetSpec {
   mapId: string;
   tilesetName: string;
   tilesetImageUrl: string;
+  embeddedMap?: TiledMapData;
   tileWidth: number;
   tileHeight: number;
   tilesetColumns: number;

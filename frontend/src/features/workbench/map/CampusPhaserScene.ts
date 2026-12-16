@@ -10,6 +10,8 @@ import {
   spriteWalkFrames,
 } from './asset-registry.ts';
 import type { TiledMapData } from './asset-registry.ts';
+import { activeSpots, campusLayers, groupsForMap, pointBounds, sharedPositions } from './campus-layout.ts';
+import { drawCampusFloor } from './campus-floor.ts';
 import { estimateBubbleBox, resolveBubbleLayout } from './bubble-layout.ts';
 import {
   extractSpeechBubbles,
@@ -80,13 +82,13 @@ const LEGACY_WIDTH = 800;
 const LEGACY_HEIGHT = 500;
 const DRAG_THRESHOLD_PX = 5;
 const MAX_ZOOM = 2.4;
-const FOLLOW_LERP = 0.16;
+const FOLLOW_TIME_MS = 95;
 
 function clamp(value: number, min: number, max: number): number {
   return Math.max(min, Math.min(max, value));
 }
 
-function buildMapLabels(run: RunState, mapInfo: MapPublicView | null): MapLabelModel[] {
+function buildMapLabels(run: RunState, mapInfo: MapPublicView | null, walls?: number[]): MapLabelModel[] {
   const notesByLocation = new Map(
     run.locations.map((loc) => [loc.location_id, { count: loc.notes?.length ?? 0, isOpen: loc.is_open }]),
   );
@@ -107,13 +109,36 @@ function buildMapLabels(run: RunState, mapInfo: MapPublicView | null): MapLabelM
 
   // Group spots by arena to compute clean arena label centroids.
   const arenaSpots = new Map<string, Array<{ x: number; y: number }>>();
-  for (const spot of mapInfo.spots) {
+  const spots = activeSpots(mapInfo, run);
+  for (const spot of spots) {
     const list = arenaSpots.get(spot.arena_id) ?? [];
     list.push(spot.position);
     arenaSpots.set(spot.arena_id, list);
   }
 
   const labels: MapLabelModel[] = [];
+  for (const group of groupsForMap(mapInfo, spots)) {
+    // Keep the overview title over the same wall even when a run uses fewer spots.
+    const all = mapInfo.spots.filter(s => s.sector_id === group.sector_id);
+    const bounds = pointBounds(all);
+    const outdoors = mapInfo.arenas.some(a => a.sector_id === group.sector_id && !a.indoor);
+    let top = bounds.top - mapInfo.tile_size_px * 3;
+    if (walls && !outdoors) {
+      const first = all.find(s => s.position.y === bounds.top)!.tile;
+      for (let y = first.y - 1; y > 0; --y) {
+        if (walls[y * mapInfo.width_tiles + first.x]) {
+          top = (y + 0.25) * mapInfo.tile_size_px;
+          break;
+        }
+      }
+    }
+    labels.push({
+      id: `sector:${group.sector_id}`, kind: 'sector', text: group.name,
+      worldX: (bounds.left + bounds.right) / 2,
+      worldY: outdoors ? (bounds.top + bounds.bottom) / 2 : Math.max(30, top),
+      noteCount: 0, isOpen: true,
+    });
+  }
   for (const arena of mapInfo.arenas) {
     const pts = arenaSpots.get(arena.arena_id);
     if (!pts || pts.length === 0) continue;
@@ -130,11 +155,11 @@ function buildMapLabels(run: RunState, mapInfo: MapPublicView | null): MapLabelM
     });
   }
 
-  for (const spot of mapInfo.spots) {
+  for (const spot of spots) {
     const meta = notesByLocation.get(spot.location_id);
     labels.push({
       id: `spot:${spot.location_id}`,
-      text: spot.object_name || spot.name,
+      text: spot.name,
       worldX: spot.position.x,
       worldY: spot.position.y + 18,
       kind: 'spot',
@@ -162,6 +187,7 @@ export function createCampusPhaserScene(
     private lastContentSignature = '';
     private lastZoomPercent = -1;
     private labelsCache: MapLabelModel[] = [];
+    private walls?: number[];
     private lastLabelRunSignature = '';
     private lastEventsRef: DomainEvent[] | null = null;
     private indexedDialogueEvents: DomainEvent[] = [];
@@ -172,6 +198,9 @@ export function createCampusPhaserScene(
     private dragStartScrollX = 0;
     private dragStartScrollY = 0;
     private initialized = false;
+    private frameTime = 0;
+    private focusedSpot: string | null = null;
+    private spotRing: Phaser.GameObjects.Graphics | null = null;
 
     constructor() {
       super({ key: 'CampusPhaserScene' });
@@ -184,7 +213,7 @@ export function createCampusPhaserScene(
         this.worldWidth = mapInfo.width_tiles * mapInfo.tile_size_px;
         this.worldHeight = mapInfo.height_tiles * mapInfo.tile_size_px;
         this.load.image(`tiles:${mapInfo.map_id}`, asset.tilesetImageUrl);
-        this.load.json(`tiled-raw:${mapInfo.map_id}`, mapInfo.tiled_map_url);
+        this.load.json(`tiled-raw:${mapInfo.map_id}`, asset.embeddedMap ?? mapInfo.tiled_map_url);
       } else {
         this.worldWidth = LEGACY_WIDTH;
         this.worldHeight = LEGACY_HEIGHT;
@@ -213,6 +242,7 @@ export function createCampusPhaserScene(
 
       this.selectionRing = this.add.graphics();
       this.selectionRing.setDepth(95);
+      this.spotRing = this.add.graphics().setDepth(90);
 
       this.setupCameraAndInput();
       this.scale.on('resize', this.handleResize, this);
@@ -236,6 +266,7 @@ export function createCampusPhaserScene(
       this.scale.off('resize', this.handleResize, this);
       this.sprites.clear();
       this.selectionRing = null;
+      this.spotRing = null;
       this.legacyGraphics = null;
     }
 
@@ -263,6 +294,27 @@ export function createCampusPhaserScene(
       const raw = this.cache.json.get(`tiled-raw:${mapInfo.map_id}`) as TiledMapData | undefined;
       if (!raw) {
         bridge.onSceneError(`无法解析地图文件 ${mapInfo.tiled_map_url}`);
+        return;
+      }
+
+      if (mapInfo.map_id === 'campus-grid-v1') {
+        try {
+          const layers = campusLayers(raw, mapInfo);
+          this.walls = layers.walls;
+          const key = `floor:${mapInfo.map_id}:${mapInfo.version}`;
+          if (!this.textures.exists(key)) {
+            const floor = this.textures.createCanvas(key, this.worldWidth, this.worldHeight);
+            if (!floor) throw new Error('无法创建地图画布');
+            const sheet = this.textures.get(`tiles:${mapInfo.map_id}`).getSourceImage() as HTMLImageElement;
+            drawCampusFloor(floor.getContext(), sheet, raw, {
+              ...mapInfo, spots: activeSpots(mapInfo, bridge.run),
+            }, layers);
+            floor.refresh();
+          }
+          this.add.image(0, 0, key).setOrigin(0).setDepth(0);
+        } catch (err) {
+          bridge.onSceneError(err instanceof Error ? err.message : '地图资源加载失败');
+        }
         return;
       }
 
@@ -298,7 +350,7 @@ export function createCampusPhaserScene(
       // Subtle pixel pads at named interaction spots for spatial clarity.
       const spotMarkers = this.add.graphics();
       spotMarkers.setDepth(25);
-      for (const spot of mapInfo.spots) {
+      for (const spot of activeSpots(mapInfo, bridge.run)) {
         const { x, y } = spot.position;
         spotMarkers.fillStyle(0xf5e5b8, 0.55);
         spotMarkers.fillRect(Math.round(x - 5), Math.round(y - 3), 10, 6);
@@ -427,7 +479,7 @@ export function createCampusPhaserScene(
       const vw = Math.max(1, cam.width);
       const vh = Math.max(1, cam.height);
       const fit = Math.min(vw / this.worldWidth, vh / this.worldHeight) * 0.96;
-      this.fitZoom = clamp(fit, 0.25, 1.5);
+      this.fitZoom = clamp(fit, 0.07, 1.5);
       this.minZoom = Math.min(0.35, this.fitZoom * 0.85);
       if (applyFit) {
         cam.setZoom(this.fitZoom);
@@ -507,6 +559,35 @@ export function createCampusPhaserScene(
       if (!cmd || cmd.id === this.lastCommandId) return;
       this.lastCommandId = cmd.id;
       const cam = this.cameras.main;
+      if (cmd.kind !== 'zoom-in' && cmd.kind !== 'zoom-out') {
+        this.spotRing?.clear();
+        this.focusedSpot = null;
+      }
+
+      if (cmd.kind === 'sector' || cmd.kind === 'locate') {
+        const info = bridge.mapInfo;
+        if (!info) return;
+        const spots = activeSpots(info, bridge.run).filter(s => cmd.kind === 'sector'
+          ? s.sector_id === cmd.sectorId : s.location_id === cmd.locationId);
+        if (!spots.length) return;
+        const bounds = pointBounds(spots);
+        const x = (bounds.left + bounds.right) / 2;
+        const y = (bounds.top + bounds.bottom) / 2;
+        const pad = 10 * info.tile_size_px;
+        const fit = Math.min(cam.width / (bounds.right - bounds.left + pad),
+          cam.height / (bounds.bottom - bounds.top + pad));
+        cam.setZoom(clamp(cmd.kind === 'locate' ? 1.55 : fit, this.fitZoom, MAX_ZOOM));
+        cam.scrollX = x - cam.width / 2;
+        cam.scrollY = y - cam.height / 2;
+        if (cmd.kind === 'locate') {
+          this.focusedSpot = cmd.locationId;
+          this.spotRing?.lineStyle(5, 0x204543).strokeCircle(x, y, 22)
+            .lineStyle(3, 0xffda6a).strokeCircle(x, y, 22);
+        }
+        this.clampCameraScroll();
+        this.emitZoomIfChanged();
+        return;
+      }
 
       if (cmd.kind === 'reset') {
         this.recomputeFitZoom(true);
@@ -532,7 +613,7 @@ export function createCampusPhaserScene(
       }
     }
 
-    private syncSprites(poses: ResolvedAgentPose[], frozen: boolean, animTimeScale: number): void {
+    private syncSprites(poses: ResolvedAgentPose[], frozen: boolean, animTimeScale: number, counts: Map<string, number>): void {
       const activeIds = new Set<string>();
       const ring = this.selectionRing;
       ring?.clear();
@@ -561,7 +642,10 @@ export function createCampusPhaserScene(
         }
 
         sprite.setPosition(pose.x, pose.y);
-        sprite.setDepth(100 + pose.y);
+        if (bridge.mapInfo?.map_id === 'campus-grid-v1') {
+          sprite.setScale(clamp(0.92 / this.cameras.main.zoom, 1, 2.8));
+        }
+        sprite.setDepth(100 + pose.y + (pose.selected || counts.has(pose.agentId) ? 0.5 : 0));
 
         const animKey = `${spec.key}:walk-${pose.direction}`;
         sprite.anims.timeScale = animTimeScale;
@@ -589,10 +673,11 @@ export function createCampusPhaserScene(
 
         if (pose.selected && ring) {
           ring.setDepth(99 + pose.y);
-          ring.lineStyle(2, 0xf2d388, 1);
-          ring.strokeEllipse(pose.x, pose.y + 1, 26, 12);
-          ring.lineStyle(1, 0x173e45, 0.9);
-          ring.strokeEllipse(pose.x, pose.y + 1, 29, 15);
+          const scale = sprite.scaleX;
+          ring.lineStyle(3 * scale, 0x173e45, 0.9);
+          ring.strokeEllipse(pose.x, pose.y + 1, 28 * scale, 12 * scale);
+          ring.lineStyle(1.8 * scale, 0xffdf82, 1);
+          ring.strokeEllipse(pose.x, pose.y + 1, 28 * scale, 12 * scale);
         }
       }
 
@@ -619,8 +704,11 @@ export function createCampusPhaserScene(
         this.redrawLegacyWorld(activeRun);
       }
 
-      this.syncSprites(step.poses, step.frozen, step.animTimeScale);
       this.processCameraCommand(step.poses);
+      const counts = bridge.mapInfo ? sharedPositions(step.poses) : new Map<string, number>();
+      this.syncSprites(step.poses, step.frozen, step.animTimeScale, counts);
+      const elapsed = nowMs - this.frameTime;
+      this.frameTime = nowMs;
 
       // Smooth camera follow on selected agent (unless user is dragging)
       if (bridge.followSelectedAgent && !this.isDragging) {
@@ -629,8 +717,9 @@ export function createCampusPhaserScene(
           const cam = this.cameras.main;
           const desiredX = target.x - cam.width * 0.5;
           const desiredY = target.y - cam.height * 0.5;
-          cam.scrollX += (desiredX - cam.scrollX) * FOLLOW_LERP;
-          cam.scrollY += (desiredY - cam.scrollY) * FOLLOW_LERP;
+          const blend = step.frozen ? 1 : 1 - Math.exp(-elapsed / FOLLOW_TIME_MS);
+          cam.scrollX += (desiredX - cam.scrollX) * blend;
+          cam.scrollY += (desiredY - cam.scrollY) * blend;
           this.clampCameraScroll();
         }
       }
@@ -652,10 +741,10 @@ export function createCampusPhaserScene(
       );
 
       // Refresh label definitions only when run locations / map change.
-      const labelSig = `${activeRun.run_id}:${bridge.mapInfo?.map_id ?? 'legacy'}:${activeRun.locations.map((l) => `${l.location_id}:${l.is_open}:${l.notes?.length ?? 0}`).join(',')}`;
+      const labelSig = `${activeRun.run_id}:${bridge.mapInfo?.map_id ?? 'legacy'}:${activeRun.locations.map((l) => `${l.location_id}:${l.name}:${l.is_open}:${l.notes?.length ?? 0}`).join(',')}`;
       if (labelSig !== this.lastLabelRunSignature) {
         this.lastLabelRunSignature = labelSig;
-        this.labelsCache = buildMapLabels(activeRun, bridge.mapInfo);
+        this.labelsCache = buildMapLabels(activeRun, bridge.mapInfo, this.walls);
       }
 
       // Notify React overlay structure ONLY when discrete content changes (never on 60fps x/y updates).
@@ -684,14 +773,23 @@ export function createCampusPhaserScene(
       const vh = cam.height;
       const compactZoom = cam.zoom < COMPACT_ZOOM_THRESHOLD;
 
-      const showSpotLabels = !bridge.mapInfo || cam.zoom >= 0.82;
+      const overview = cam.zoom < 0.69;
+      const showSpotLabels = !bridge.mapInfo || cam.zoom >= 1.05;
       const arenaObstacles: NameplateRect[] = [];
+      const people = step.poses.map(p => this.worldToScreen(p.x, p.y));
       const projectedLabels: ProjectedLabelOverlay[] = this.labelsCache.map((label) => {
         const pt = this.worldToScreen(label.worldX, label.worldY);
-        const kindVisible = bridge.showLabels && (label.kind !== 'spot' || showSpotLabels || label.noteCount > 0);
-        const inView = pt.x >= -120 && pt.x <= vw + 120 && pt.y >= -40 && pt.y <= vh + 40;
-        const visible = kindVisible && inView;
-        if (visible && label.kind === 'arena') {
+        const pinned = label.id === `spot:${this.focusedSpot}`;
+        if (pinned) pt.y += 16;
+        const kindVisible = bridge.showLabels && (label.kind !== 'sector' || overview)
+          && (label.kind !== 'arena' || !overview)
+          && (label.kind !== 'spot' || showSpotLabels || label.noteCount > 0 || pinned);
+        const inView = pt.x >= 0 && pt.x <= vw && pt.y >= 0 && pt.y <= vh;
+        const obscures = kindVisible && inView && !pinned && (label.kind === 'spot' || label.kind === 'arena') && !label.noteCount
+          && people.some(person => Math.abs(pt.x - person.x) < 22 + label.text.length * 6
+            && pt.y > person.y - 40 && pt.y < person.y + 18);
+        const visible = kindVisible && inView && !obscures;
+        if (visible && label.kind !== 'legacy') {
           const box = estimateArenaLabelBox(label.text, compactZoom);
           arenaObstacles.push({
             x: pt.x - box.width / 2,
@@ -710,9 +808,10 @@ export function createCampusPhaserScene(
 
       const poseScreenMap = new Map<string, { x: number; y: number; visible: boolean; nameplateVisible: boolean }>();
       const visibleNameplateInputs = [];
-      for (const pose of step.poses) {
-        const pt = this.worldToScreen(pose.x, pose.y);
-        const visible = pt.x >= -80 && pt.x <= vw + 80 && pt.y >= -80 && pt.y <= vh + 80;
+      for (const [index, pose] of step.poses.entries()) {
+        const pt = people[index];
+        const visible = pt.x >= 0 && pt.x <= vw && pt.y >= 0 && pt.y <= vh + 18;
+        if (visible) arenaObstacles.push({ x: pt.x - 9, y: pt.y - 23, width: 18, height: 23 });
         const nameplateVisible = !compactZoom
           || bridge.showAllNameplates
           || pose.selected
@@ -759,6 +858,7 @@ export function createCampusPhaserScene(
           nameplateOffsetY: placed?.offsetY ?? 0,
           nameplateShifted: placed?.shifted ?? false,
           nameplateVisible: pt.nameplateVisible,
+          sharedCount: counts.get(pose.agentId),
           visible: pt.visible,
         };
       });
