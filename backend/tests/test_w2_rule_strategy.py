@@ -1,8 +1,8 @@
 import pytest
 
-from app.application.decision_service import DecisionService
-from app.domain.decisions import DecisionContext
-from app.infrastructure.postgres.rule_jobs import task_key
+from app.cognition.decision_service import DecisionService
+from app.simulation.decisions import DecisionContext
+from app.cognition.rule_jobs_store import task_key
 
 
 @pytest.mark.parametrize(

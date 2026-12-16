@@ -6,10 +6,10 @@ from app.cognition.prompts import (
     PLAN_PROMPT_VERSION, PROMPT_VERSION, ParsedLLMDecision,
     build_decision_request, build_plan_request, parse_llm_decision, parse_llm_plan,
 )
-from app.domain.decisions import (
+from app.simulation.decisions import (
     ActionProposal, DecisionContext, MemoryImportanceUpdate, ScheduleUpdate,
 )
-from app.ports.model_gateway import ModelGateway, ModelRequest, ModelResponse
+from app.cognition.model_gateway import ModelGateway, ModelRequest, ModelResponse
 
 
 @dataclass(frozen=True)

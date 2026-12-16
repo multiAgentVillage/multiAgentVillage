@@ -8,9 +8,9 @@ from app.cognition.memory import (
     recency_decay, tokenize_terms, topic_overlap,
 )
 from app.cognition.perception import PerceptionService
-from app.domain.events import DomainEvent, EventType
-from app.infrastructure.providers.model import FakeEmbeddingGateway
-from app.ports.model_gateway import EmbeddingRequest, EmbeddingResponse, EmbeddingUnavailable
+from app.simulation.events import DomainEvent, EventType
+from app.cognition.model_provider import FakeEmbeddingGateway
+from app.cognition.model_gateway import EmbeddingRequest, EmbeddingResponse, EmbeddingUnavailable
 
 
 def _event(kind: EventType, payload: dict) -> DomainEvent:

@@ -12,11 +12,11 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_asyn
 from sqlalchemy.pool import NullPool
 
 from app.config import Settings
-from app.domain.configuration import ConfigurationError, default_config
-from app.infrastructure.postgres.experiments import build_experiment_service
-from app.infrastructure.postgres.models import Activity, AgentProfile, AgentState, Base, Experiment, LocationState, Run
-from app.infrastructure.postgres.repositories import RequestConflict
-from app.infrastructure.postgres.runs import build_run_creation_service
+from app.experiments.configuration import ConfigurationError, default_config
+from app.experiments.store import build_experiment_service
+from app.kernel.models import Activity, AgentProfile, AgentState, Base, Experiment, LocationState, Run
+from app.simulation.repositories import RequestConflict
+from app.simulation.runs_store import build_run_creation_service
 
 if os.getenv("RUN_POSTGRES_TESTS") != "1":
     pytest.skip("requires RUN_POSTGRES_TESTS=1 and an independent test DB", allow_module_level=True)

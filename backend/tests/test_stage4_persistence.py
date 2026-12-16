@@ -11,32 +11,33 @@ from sqlalchemy import delete, event as sa_event, select
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 from sqlalchemy.pool import NullPool
 
-from app.application.command_processor import CommandProcessor, ProcessStatus
-from app.application.decision_service import DecisionService
-from app.application.rule_jobs import RuleJobWorker
+from app.simulation.command_processor import CommandProcessor, ProcessStatus
+from app.cognition.decision_service import DecisionService
+from app.cognition.rule_jobs import RuleJobWorker
 from app.cognition.llm_strategy import LLMDecisionStrategy
 from app.cognition.memory import MemoryRetriever
 from app.cognition.observers import CognitionObserver, RuleDecisionObserver
 from app.cognition.perception import MEMORY_EVENTS
 from app.config import Settings
-from app.domain.commands import CommandEnvelope
-from app.domain.configuration import default_v3_config
-from app.domain.events import EventType
-from app.infrastructure.postgres.budget import PostgresBudgetCoordinator
-from app.infrastructure.postgres.decision_reads import DecisionReadService
-from app.infrastructure.postgres.experiments import build_experiment_service
-from app.infrastructure.postgres.models import Base, DecisionJob, Memory, ModelCall, Run
-from app.infrastructure.postgres.observations import PostgresObservationStore
-from app.infrastructure.postgres.repositories import (
-    PostgresCommandInbox, PostgresReadService, PostgresUnitOfWork, RuntimeCommandCodec,
+from app.simulation.commands import CommandEnvelope
+from app.experiments.configuration import default_v3_config
+from app.simulation.events import EventType
+from app.cognition.budget import PostgresBudgetCoordinator
+from app.cognition.decision_reads import DecisionReadService
+from app.experiments.store import build_experiment_service
+from app.kernel.models import Base, DecisionJob, Memory, ModelCall, Run
+from app.cognition.observations_store import PostgresObservationStore
+from app.simulation.repositories import (
+    PostgresCommandInbox, PostgresReadService, PostgresTransactionalCommandWriter,
+    PostgresUnitOfWork, RuntimeCommandCodec,
 )
-from app.infrastructure.postgres.rule_context import PostgresMemoryStore, PostgresRuleContextReader
-from app.infrastructure.postgres.rule_jobs import DECISION_EVENTS, PostgresRuleJobStore
-from app.infrastructure.postgres.runs import build_run_creation_service
-from app.infrastructure.postgres.workbench import PostgresWorkbenchQueries
-from app.infrastructure.providers.model import FakeModelGateway
-from app.infrastructure.redis.transport import EventHub
-from app.ports.model_gateway import ModelRequest, ModelResponse
+from app.cognition.rule_context_store import PostgresMemoryStore, PostgresRuleContextReader
+from app.cognition.rule_jobs_store import DECISION_EVENTS, PostgresRuleJobStore
+from app.simulation.runs_store import build_run_creation_service
+from app.realtime.workbench_store import PostgresWorkbenchQueries
+from app.cognition.model_provider import FakeModelGateway
+from app.platform.transport import EventHub
+from app.cognition.model_gateway import ModelRequest, ModelResponse
 
 if os.getenv("RUN_POSTGRES_TESTS") != "1":
     pytest.skip("requires RUN_POSTGRES_TESTS=1 and an independent migrated test DB", allow_module_level=True)
@@ -217,7 +218,7 @@ async def test_stage4_town25_broadcast_vs_targeted_and_metrics_with_fallback(sta
     mem_obs = CognitionObserver(PostgresObservationStore(sb.sessions))
     for kind in MEMORY_EVENTS:
         hub.subscribe(kind, mem_obs)
-    job_store = PostgresRuleJobStore(sb.sessions, lease_seconds=60, budget=sb.budget)
+    job_store = PostgresRuleJobStore(sb.sessions, lease_seconds=60, budget=sb.budget, command_writer_factory=lambda s: PostgresTransactionalCommandWriter(s))
     dec_obs = RuleDecisionObserver(job_store)
     for kind in DECISION_EVENTS:
         hub.subscribe(kind, dec_obs)

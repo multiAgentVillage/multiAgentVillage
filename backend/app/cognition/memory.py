@@ -5,10 +5,10 @@ import logging
 import math
 import re
 
-from app.domain.decisions import DecisionContext, MemoryRefView
-from app.domain.events import DomainEvent
-from app.ports.model_gateway import EmbeddingGateway, EmbeddingRequest, EmbeddingUnavailable
-from app.ports.observations import ObservationStore
+from app.simulation.decisions import DecisionContext, MemoryRefView
+from app.simulation.events import DomainEvent
+from app.cognition.model_gateway import EmbeddingGateway, EmbeddingRequest, EmbeddingUnavailable
+from app.cognition.observations_port import ObservationStore
 
 logger = logging.getLogger(__name__)
 

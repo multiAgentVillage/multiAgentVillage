@@ -2,9 +2,9 @@
 import httpx
 import pytest_asyncio
 
-from app.api.experiments import experiments
+from app.experiments.api import experiments
 from app.api.main import create_app
-from app.application.experiments import ExperimentService
+from app.experiments.service import ExperimentService
 
 
 class DummyExperimentStore:

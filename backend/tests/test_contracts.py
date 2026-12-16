@@ -11,14 +11,14 @@ from typing import get_type_hints
 import pytest
 from pydantic import ValidationError
 
-from app.domain import commands
-from app.domain.commands import CloseLocationCommand, CommandEnvelope, CommandKind
-from app.domain.contract_types import FrozenJsonObject
-from app.domain.decisions import ActionProposal
-from app.domain.events import DomainEvent, EventDraft, EventType
-from app.domain.memento import ReadOnlyView, WorldMemento
-from app.domain.run_states import RunStatus
-from app.domain.world import World
+from app.simulation import commands
+from app.simulation.commands import CloseLocationCommand, CommandEnvelope, CommandKind
+from app.kernel.contract_types import FrozenJsonObject
+from app.simulation.decisions import ActionProposal
+from app.simulation.events import DomainEvent, EventDraft, EventType
+from app.simulation.memento import ReadOnlyView, WorldMemento
+from app.simulation.run_states import RunStatus
+from app.simulation.world import World
 
 
 EVENT_EXAMPLE = {
@@ -175,12 +175,12 @@ def test_concrete_command_only_forwards_to_typed_receiver() -> None:
 
 def test_contract_imports_and_original_run_status_values() -> None:
     modules = [
-        "app.domain.commands", "app.domain.events", "app.domain.world",
-        "app.domain.run_states", "app.domain.strategies", "app.domain.memento",
-        "app.ports.repositories", "app.ports.model_gateway", "app.cognition.observers",
-        "app.cognition.llm_strategy", "app.application.command_processor",
-        "app.application.decision_service", "app.application.replay_service",
-        "app.application.simulation_facade",
+        "app.simulation.commands", "app.simulation.events", "app.simulation.world",
+        "app.simulation.run_states", "app.cognition.strategies", "app.simulation.memento",
+        "app.simulation.ports", "app.cognition.model_gateway", "app.cognition.observers",
+        "app.cognition.llm_strategy", "app.simulation.command_processor",
+        "app.cognition.decision_service", "app.replay.replay_service",
+        "app.simulation.facade",
     ]
     for module in modules:
         importlib.import_module(module)
@@ -190,7 +190,7 @@ def test_contract_imports_and_original_run_status_values() -> None:
 
 
 def test_replay_returns_only_read_capabilities() -> None:
-    from app.application.replay_service import ReplayService
+    from app.replay.replay_service import ReplayService
 
     assert get_type_hints(ReplayService.state_at)["return"] is ReadOnlyView
     public_members = {
@@ -203,16 +203,19 @@ def test_replay_returns_only_read_capabilities() -> None:
 
 
 def test_event_hub_subscriptions_use_event_whitelist() -> None:
-    from app.infrastructure.redis.transport import EventHub
+    from app.platform.transport import EventHub
 
     assert get_type_hints(EventHub.subscribe)["kind"] is EventType
     assert get_type_hints(EventHub.unsubscribe)["kind"] is EventType
 
 
-def test_domain_has_no_infrastructure_imports() -> None:
-    forbidden = {"sqlalchemy", "fastapi", "redis", "asyncpg", "openai", "anthropic"}
-    domain_dir = Path(__file__).parents[1] / "app" / "domain"
-    for path in domain_dir.glob("*.py"):
+def test_simulation_domain_has_no_framework_imports() -> None:
+    forbidden = {"sqlalchemy", "fastapi", "redis", "asyncpg", "openai", "anthropic", "httpx"}
+    adapter_files = {"repositories.py", "runs_store.py", "scheduler_store.py", "api.py", "projection.py"}
+    sim_dir = Path(__file__).parents[1] / "app" / "simulation"
+    for path in sim_dir.glob("*.py"):
+        if path.name in adapter_files:
+            continue
         tree = ast.parse(path.read_text(encoding="utf-8"))
         for node in ast.walk(tree):
             if isinstance(node, ast.Import):
@@ -222,4 +225,4 @@ def test_domain_has_no_infrastructure_imports() -> None:
             else:
                 continue
             assert all(name.split(".")[0] not in forbidden for name in imported), path.name
-            assert all(not name.startswith("app.infrastructure") for name in imported), path.name
+            assert all(not name.startswith("app.platform") for name in imported), path.name

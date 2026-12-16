@@ -10,16 +10,16 @@ from alembic.config import Config
 from alembic.script import ScriptDirectory
 import pytest
 
-from app.application.command_processor import CommandProcessor, ProcessStatus
-from app.domain.campus_world import CampusWorld
-from app.domain.commands import CommandEnvelope
-from app.domain.configuration import default_v3_config
-from app.domain.events import DomainEvent, EventType
-from app.domain.maps import load_map_manifest
-from app.domain.run_states import RunStatus
-from app.domain.world import AgentRuntime, LocationRuntime
-from app.infrastructure.postgres.models import Base, EVENT_TYPES
-from app.infrastructure.postgres.repositories import RuntimeCommandCodec
+from app.simulation.command_processor import CommandProcessor, ProcessStatus
+from app.simulation.campus_world import CampusWorld
+from app.simulation.commands import CommandEnvelope
+from app.experiments.configuration import default_v3_config
+from app.simulation.events import DomainEvent, EventType
+from app.maps.maps import load_map_manifest
+from app.simulation.run_states import RunStatus
+from app.simulation.world import AgentRuntime, LocationRuntime
+from app.kernel.models import Base, EVENT_TYPES
+from app.simulation.repositories import RuntimeCommandCodec
 
 
 def _make_v3_world(status: RunStatus = RunStatus.DRAFT) -> CampusWorld:
@@ -140,7 +140,7 @@ class V3MemoryUow:
         self.store = store
 
     async def __aenter__(self):
-        from app.domain.world import ExecutionContext
+        from app.simulation.world import ExecutionContext
         self._ctx = ExecutionContext
         self.tx = SimpleNamespace(
             world=deepcopy(self.store.world),

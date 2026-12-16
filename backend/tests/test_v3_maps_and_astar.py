@@ -4,8 +4,8 @@ from pathlib import Path
 
 import pytest
 
-from app.domain.maps import MapNotFoundError, get_map_public_view, list_maps, load_map_manifest
-from app.domain.movement import (
+from app.maps.maps import MapNotFoundError, get_map_public_view, list_maps, load_map_manifest
+from app.simulation.movement import (
     action_position, compress_tile_path, grid_astar, grid_route,
     nearest_walkable_tile, redirect_grid_route,
 )

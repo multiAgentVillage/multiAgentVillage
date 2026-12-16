@@ -8,20 +8,20 @@ import httpx
 import pytest
 from pydantic import ValidationError
 
-from app.application.decision_service import DecisionService
+from app.cognition.decision_service import DecisionService
 from app.cognition.llm_strategy import LLMDecisionStrategy
 from app.cognition.prompts import (
     DEFAULT_MODEL_WAIT_DURATION_MS, build_decision_prompts, parse_llm_decision,
 )
 from app.config import Settings
-from app.domain.decisions import (
+from app.simulation.decisions import (
     ActionType, ActiveConversationView, ConversationTurnView, DecisionContext,
     KnownActivityView, KnownLocation, MemoryRefView, NearbyAgentView, RuleScheduleItem,
 )
-from app.infrastructure.providers.model import (
+from app.cognition.model_provider import (
     FakeModelGateway, OpenAICompatibleEmbeddingAdapter, OpenAICompatibleProviderAdapter,
 )
-from app.ports.model_gateway import (
+from app.cognition.model_gateway import (
     EmbeddingRequest, EmbeddingUnavailable, InvalidModelOutput, ModelRequest,
     ModelResponse, ModelTimeout, ModelUnavailable,
 )
@@ -333,16 +333,19 @@ async def test_decision_service_retries_budget_exhaustion_and_importance_writeba
 
 def test_domain_layer_purity_preserved():
     forbidden = {"fastapi", "sqlalchemy", "redis", "asyncpg", "httpx", "openai", "anthropic"}
-    domain_dir = Path(__file__).resolve().parents[1] / "app" / "domain"
-    for py_file in domain_dir.glob("*.py"):
+    adapter_files = {"repositories.py", "runs_store.py", "scheduler_store.py", "api.py", "projection.py"}
+    sim_dir = Path(__file__).resolve().parents[1] / "app" / "simulation"
+    for py_file in sim_dir.glob("*.py"):
+        if py_file.name in adapter_files:
+            continue
         tree = ast.parse(py_file.read_text(encoding="utf-8"))
         for node in ast.walk(tree):
             if isinstance(node, ast.Import):
                 for alias in node.names:
                     root = alias.name.split(".")[0]
                     assert root not in forbidden, f"{py_file.name} imports {alias.name}"
-                    assert not alias.name.startswith("app.infrastructure")
+                    assert not alias.name.startswith("app.platform")
             elif isinstance(node, ast.ImportFrom) and node.module:
                 root = node.module.split(".")[0]
                 assert root not in forbidden, f"{py_file.name} imports from {node.module}"
-                assert not node.module.startswith("app.infrastructure")
+                assert not node.module.startswith("app.platform")

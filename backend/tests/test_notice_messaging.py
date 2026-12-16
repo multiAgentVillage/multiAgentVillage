@@ -18,18 +18,18 @@ from sqlalchemy import func, insert, select, update
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 from sqlalchemy.pool import NullPool
 
-from app.application.outbox_dispatcher import OutboxDispatcher
+from app.platform.outbox_dispatcher import OutboxDispatcher
 from app.cognition.observers import CognitionObserver
 from app.config import Settings
-from app.domain.events import DomainEvent, EventType
-from app.infrastructure.postgres.dispatch import PostgresDispatchQueue
-from app.infrastructure.postgres.models import (
+from app.simulation.events import DomainEvent, EventType
+from app.platform.dispatch import PostgresDispatchQueue
+from app.kernel.models import (
     AgentState, ConsumerReceipt, EventRecord, Experiment, Memory, OutboxRecord, Run,
 )
-from app.infrastructure.postgres.observations import PostgresObservationStore
-from app.infrastructure.realtime import ConnectionManager, RealtimeObserver
-from app.infrastructure.redis.transport import EventHub, RedisStreamTransport, reconcile_once
-from app.ports.dispatch import DispatchItem
+from app.cognition.observations_store import PostgresObservationStore
+from app.realtime.realtime import ConnectionManager, RealtimeObserver
+from app.platform.transport import EventHub, RedisStreamTransport, reconcile_once
+from app.platform.dispatch_port import DispatchItem
 
 
 def notice(**changes) -> DomainEvent:

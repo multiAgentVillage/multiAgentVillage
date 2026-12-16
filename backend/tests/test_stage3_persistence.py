@@ -12,35 +12,36 @@ from sqlalchemy import delete, func, select, update
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 from sqlalchemy.pool import NullPool
 
-from app.application.command_processor import CommandProcessor, ProcessStatus
-from app.application.decision_service import DecisionService
-from app.application.rule_jobs import RuleJobWorker
+from app.simulation.command_processor import CommandProcessor, ProcessStatus
+from app.cognition.decision_service import DecisionService
+from app.cognition.rule_jobs import RuleJobWorker
 from app.cognition.llm_strategy import LLMDecisionStrategy
 from app.cognition.memory import MemoryRetriever
 from app.cognition.observers import CognitionObserver, RuleDecisionObserver
 from app.cognition.perception import MEMORY_EVENTS
 from app.config import Settings
-from app.domain.commands import CommandEnvelope
-from app.domain.configuration import default_v3_config
-from app.domain.events import EventType
-from app.infrastructure.postgres.budget import PostgresBudgetCoordinator
-from app.infrastructure.postgres.decision_reads import DecisionReadService
-from app.infrastructure.postgres.experiments import build_experiment_service
-from app.infrastructure.postgres.models import (
+from app.simulation.commands import CommandEnvelope
+from app.experiments.configuration import default_v3_config
+from app.simulation.events import EventType
+from app.cognition.budget import PostgresBudgetCoordinator
+from app.cognition.decision_reads import DecisionReadService
+from app.experiments.store import build_experiment_service
+from app.kernel.models import (
     AgentState, Base, DecisionJob, EventRecord, Memory, ModelCall, Run,
 )
-from app.infrastructure.postgres.observations import PostgresObservationStore
-from app.infrastructure.postgres.repositories import (
-    PostgresCommandInbox, PostgresReadService, PostgresUnitOfWork, RuntimeCommandCodec,
+from app.cognition.observations_store import PostgresObservationStore
+from app.simulation.repositories import (
+    PostgresCommandInbox, PostgresReadService, PostgresTransactionalCommandWriter,
+    PostgresUnitOfWork, RuntimeCommandCodec,
 )
-from app.infrastructure.postgres.rule_context import PostgresMemoryStore, PostgresRuleContextReader
-from app.infrastructure.postgres.rule_jobs import DECISION_EVENTS, PostgresRuleJobStore
-from app.infrastructure.postgres.runs import build_run_creation_service
-from app.infrastructure.postgres.scheduler import PostgresSchedulerSource
-from app.infrastructure.postgres.workbench import PostgresWorkbenchQueries
-from app.infrastructure.providers.model import FakeEmbeddingGateway, FakeModelGateway
-from app.infrastructure.redis.transport import EventHub
-from app.ports.model_gateway import EmbeddingRequest, EmbeddingResponse, ModelRequest, ModelResponse
+from app.cognition.rule_context_store import PostgresMemoryStore, PostgresRuleContextReader
+from app.cognition.rule_jobs_store import DECISION_EVENTS, PostgresRuleJobStore
+from app.simulation.runs_store import build_run_creation_service
+from app.simulation.scheduler_store import PostgresSchedulerSource
+from app.realtime.workbench_store import PostgresWorkbenchQueries
+from app.cognition.model_provider import FakeEmbeddingGateway, FakeModelGateway
+from app.platform.transport import EventHub
+from app.cognition.model_gateway import EmbeddingRequest, EmbeddingResponse, ModelRequest, ModelResponse
 
 if os.getenv("RUN_POSTGRES_TESTS") != "1":
     pytest.skip("requires RUN_POSTGRES_TESTS=1 and an independent migrated test DB", allow_module_level=True)
@@ -207,7 +208,7 @@ async def test_stage3_full_closed_loop_dialogue_redirect_importance_and_embeddin
         save_embeddings=sb.memory_store.save_embeddings,
     )
     reader = PostgresRuleContextReader(sb.sessions, llm_enabled=True, memory_retriever=retriever)
-    jobs = PostgresRuleJobStore(sb.sessions, lease_seconds=60, budget=sb.budget)
+    jobs = PostgresRuleJobStore(sb.sessions, lease_seconds=60, budget=sb.budget, command_writer_factory=lambda s: PostgresTransactionalCommandWriter(s))
     decisions = DecisionService(
         preferred=LLMDecisionStrategy(llm_gw),
         budget=sb.budget,
@@ -317,7 +318,7 @@ async def test_stage3_concurrent_budget_atomicity_and_orphan_lease_reclaim(stage
 
     events = await sb.reads.events_after(run_id, 0, limit=50)
     start_evt = next(e for e in events if e.type == EventType.RUN_STARTED)
-    jobs = PostgresRuleJobStore(sb.sessions, lease_seconds=60, budget=sb.budget)
+    jobs = PostgresRuleJobStore(sb.sessions, lease_seconds=60, budget=sb.budget, command_writer_factory=lambda s: PostgresTransactionalCommandWriter(s))
     await jobs.observe(start_evt)
 
     # Claim all 8 jobs concurrently; reserve budget from all 8 simultaneously -> strictly 3 succeed!
@@ -393,7 +394,7 @@ async def test_stage3_blocker1_wake_due_wakes_stationary_wait_skips_talk_and_set
     })
     assert res_wait1.status == ProcessStatus.APPLIED
 
-    jobs = PostgresRuleJobStore(sb.sessions, lease_seconds=60, budget=sb.budget)
+    jobs = PostgresRuleJobStore(sb.sessions, lease_seconds=60, budget=sb.budget, command_writer_factory=lambda s: PostgresTransactionalCommandWriter(s))
     # Stage 3.5: advancing past 15000ms while Lin Xia is in timed WAIT MUST wake her via ScheduleDue!
     await sb.processor.advance_time(run_id, 20000)
     assert await jobs.wake_due() == 1
@@ -470,7 +471,7 @@ async def test_stage3_blocker2_partner_speaking_blocks_claim_and_stale_observed_
     assert (await _submit(sb, run_id, "ValidateConfig")).status == ProcessStatus.APPLIED
     assert (await _submit(sb, run_id, "StartRun")).status == ProcessStatus.APPLIED
 
-    jobs = PostgresRuleJobStore(sb.sessions, lease_seconds=60, budget=sb.budget)
+    jobs = PostgresRuleJobStore(sb.sessions, lease_seconds=60, budget=sb.budget, command_writer_factory=lambda s: PostgresTransactionalCommandWriter(s))
 
     # 1. Partner speaking guard: Chen Yu starts Turn 1 TALK to Lin Xia (0..4000ms)
     talk_res = await _submit(sb, run_id, "ProposeAction", {
@@ -587,7 +588,7 @@ async def test_stage35_two_stage_planning_realtime_updates_and_workbench_schedul
 
     llm_gw = FakeModelGateway(handler=llm_handler)
     reader = PostgresRuleContextReader(sb.sessions, llm_enabled=True)
-    jobs = PostgresRuleJobStore(sb.sessions, lease_seconds=60, budget=sb.budget)
+    jobs = PostgresRuleJobStore(sb.sessions, lease_seconds=60, budget=sb.budget, command_writer_factory=lambda s: PostgresTransactionalCommandWriter(s))
     decisions = DecisionService(
         preferred=LLMDecisionStrategy(llm_gw),
         budget=sb.budget,
@@ -645,7 +646,7 @@ async def test_stage35_all_three_conversation_end_paths_wake_equally_in_postgres
     li_id = by_name["李沐"]
     wang_id = by_name["王悦"]
 
-    jobs = PostgresRuleJobStore(sb.sessions, lease_seconds=60, budget=sb.budget)
+    jobs = PostgresRuleJobStore(sb.sessions, lease_seconds=60, budget=sb.budget, command_writer_factory=lambda s: PostgresTransactionalCommandWriter(s))
     hub = EventHub()
     job_obs = RuleDecisionObserver(jobs)
     for k in DECISION_EVENTS:
@@ -757,4 +758,3 @@ async def test_stage35_all_three_conversation_end_paths_wake_equally_in_postgres
         woken_p3.add((c.agent_id, c.source_event_type))
     assert (chen_id, "ActionInterrupted") in woken_p3
     assert (lin_id, "ActionInterrupted") in woken_p3
-

@@ -1,24 +1,26 @@
 """Cognition entry point: durable observation and concurrent LLM/rule decision worker pool."""
 import asyncio
 
-from app.application.decision_service import DecisionService
-from app.application.rule_jobs import RuleJobWorker
-from app.bootstrap import Resources
+from app.cognition.decision_service import DecisionService
+from app.cognition.rule_jobs import RuleJobWorker
+from app.platform.runtime import Resources
 from app.cognition.llm_strategy import LLMDecisionStrategy
 from app.cognition.memory import MemoryRetriever
-from app.infrastructure.postgres.budget import PostgresBudgetCoordinator
-from app.infrastructure.postgres.rule_context import PostgresMemoryStore, PostgresRuleContextReader
-from app.infrastructure.postgres.rule_jobs import PostgresRuleJobStore
-from app.infrastructure.providers.model import (
+from app.cognition.budget import PostgresBudgetCoordinator
+from app.cognition.rule_context_store import PostgresMemoryStore, PostgresRuleContextReader
+from app.cognition.rule_jobs_store import PostgresRuleJobStore
+from app.cognition.model_provider import (
     OpenAICompatibleEmbeddingAdapter, OpenAICompatibleProviderAdapter,
 )
-from app.workers.base import Loop, run_process
-from app.workers.consumers import run_cognition
+from app.platform.base import Loop, run_process
+from app.platform.consumers import cognition_consumer
+from app.simulation.repositories import PostgresTransactionalCommandWriter
 
 
 def build_cognition_loops(resources: Resources) -> tuple[Loop, ...]:
     settings = resources.settings
     sessions = resources.sessions
+    command_writer_factory = lambda s: PostgresTransactionalCommandWriter(s)
     memory_store = PostgresMemoryStore(sessions)
     budget = PostgresBudgetCoordinator(sessions)
 
@@ -68,6 +70,7 @@ def build_cognition_loops(resources: Resources) -> tuple[Loop, ...]:
         sessions,
         lease_seconds=settings.decision_job_lease_seconds,
         budget=budget,
+        command_writer_factory=command_writer_factory,
     )
     worker = RuleJobWorker(
         job_store,
@@ -86,7 +89,7 @@ def build_cognition_loops(resources: Resources) -> tuple[Loop, ...]:
             if embedding_adapter is not None:
                 await embedding_adapter.aclose()
 
-    return run_cognition, run_jobs
+    return cognition_consumer(command_writer_factory), run_jobs
 
 
 async def run_cognition_process(resources: Resources, stop: asyncio.Event) -> None:

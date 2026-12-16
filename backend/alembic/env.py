@@ -7,7 +7,7 @@ from sqlalchemy import pool
 from sqlalchemy.ext.asyncio import create_async_engine
 
 from app.config import Settings
-from app.infrastructure.postgres.models import Base
+from app.kernel.models import Base
 
 config = context.config
 if config.config_file_name:

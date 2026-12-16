@@ -1,12 +1,12 @@
 """Business behavior of the PublishNotice Command/State slice, without I/O."""
 import pytest
 
-from app.domain.campus_world import CampusWorld, NoticeRunState
-from app.domain.commands import CommandEnvelope, CommandKind, PublishNoticeCommand
-from app.domain.errors import CommandDecodeError, CommandRejected
-from app.domain.events import EventType
-from app.domain.run_states import Disposition, RunStatus
-from app.infrastructure.postgres.repositories import PublishNoticeCodec
+from app.simulation.campus_world import CampusWorld, NoticeRunState
+from app.simulation.commands import CommandEnvelope, CommandKind, PublishNoticeCommand
+from app.simulation.errors import CommandDecodeError, CommandRejected
+from app.simulation.events import EventType
+from app.simulation.run_states import Disposition, RunStatus
+from app.simulation.repositories import PublishNoticeCodec
 
 
 def world(status: RunStatus = RunStatus.RUNNING) -> CampusWorld:

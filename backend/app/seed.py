@@ -5,9 +5,9 @@ import json
 
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
-from app.application.demo import DEFAULT_RUN_ID
+from app.platform.demo_data import DEFAULT_RUN_ID
 from app.config import Settings
-from app.infrastructure.postgres.demo import initialize_demo
+from app.platform.demo import initialize_demo
 
 
 async def seed(run_id: str) -> None:

@@ -10,25 +10,25 @@ import pytest_asyncio
 from sqlalchemy import delete, func, select, update
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
-from app.application.command_processor import CommandProcessor, ProcessStatus
-from app.application.decision_service import DecisionService
-from app.application.rule_jobs import RuleJobWorker
+from app.simulation.command_processor import CommandProcessor, ProcessStatus
+from app.cognition.decision_service import DecisionService
+from app.cognition.rule_jobs import RuleJobWorker
 from app.cognition.observers import RuleDecisionObserver
 from app.config import Settings
-from app.domain.commands import CommandEnvelope
-from app.domain.configuration import default_config
-from app.domain.events import EventType
-from app.infrastructure.postgres.decision_reads import DecisionReadService
-from app.infrastructure.postgres.experiments import build_experiment_service
-from app.infrastructure.postgres.models import AgentState, Base, CommandRecord, ConsumerReceipt, DecisionJob, ModelCall, Run
-from app.infrastructure.postgres.repositories import (
+from app.simulation.commands import CommandEnvelope
+from app.experiments.configuration import default_config
+from app.simulation.events import EventType
+from app.cognition.decision_reads import DecisionReadService
+from app.experiments.store import build_experiment_service
+from app.kernel.models import AgentState, Base, CommandRecord, ConsumerReceipt, DecisionJob, ModelCall, Run
+from app.simulation.repositories import (
     PostgresCommandInbox, PostgresReadService, PostgresTransactionalCommandWriter, PostgresUnitOfWork, RuntimeCommandCodec,
 )
-from app.infrastructure.postgres.rule_context import PostgresRuleContextReader
-from app.infrastructure.postgres.rule_jobs import PostgresRuleJobStore, RULE_EVENTS
-from app.infrastructure.postgres.runs import build_run_creation_service
-from app.infrastructure.postgres.scheduler import PostgresSchedulerSource
-from app.infrastructure.redis.transport import EventHub, reconcile_once
+from app.cognition.rule_context_store import PostgresRuleContextReader
+from app.cognition.rule_jobs_store import PostgresRuleJobStore, RULE_EVENTS
+from app.simulation.runs_store import build_run_creation_service
+from app.simulation.scheduler_store import PostgresSchedulerSource
+from app.platform.transport import EventHub, reconcile_once
 
 if os.getenv("RUN_POSTGRES_TESTS") != "1":
     pytest.skip("requires RUN_POSTGRES_TESTS=1 and an independent migrated test DB", allow_module_level=True)
@@ -47,7 +47,7 @@ async def rule_run():
     data = await build_experiment_service(sessions).create(experiment_id, "规则事务测试", default_config())
     await build_run_creation_service(sessions).create(run_id, experiment_id)
     config = data.experiment.config.to_dict()
-    jobs = PostgresRuleJobStore(sessions)
+    jobs = PostgresRuleJobStore(sessions, command_writer_factory=lambda s: PostgresTransactionalCommandWriter(s))
     reader = PostgresRuleContextReader(sessions)
     processor = CommandProcessor(lambda: PostgresUnitOfWork(sessions), RuntimeCommandCodec())
     try:
@@ -198,7 +198,7 @@ async def test_lease_expiry_excludes_stale_claim_and_bounds_technical_retry(rule
     assert not await run.jobs.fail(first, "old_claim")
     # A replacement worker discovers the expired lease. Backoff is computed
     # by the store and explicitly elapsed here to avoid wall-clock sleeps.
-    restart = PostgresRuleJobStore(run.sessions)
+    restart = PostgresRuleJobStore(run.sessions, command_writer_factory=lambda s: PostgresTransactionalCommandWriter(s))
     await restart.claim()
     async with run.sessions() as session:
         expired = await session.get(DecisionJob, first.job_id)

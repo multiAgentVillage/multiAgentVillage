@@ -14,11 +14,11 @@ from sqlalchemy import delete, func, select, text, update
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 from sqlalchemy.pool import NullPool
 
-from app.application.decision_service import DecisionStatus, RuleStatus
+from app.cognition.decision_service import DecisionStatus, RuleStatus
 from app.config import Settings
-from app.domain.configuration import default_config
-from app.infrastructure.postgres.models import AgentState, Base, Experiment, LocationState, Run
-from app.infrastructure.postgres.workbench import PostgresWorkbenchQueries
+from app.experiments.configuration import default_config
+from app.kernel.models import AgentState, Base, Experiment, LocationState, Run
+from app.realtime.workbench_store import PostgresWorkbenchQueries
 
 if os.getenv("RUN_POSTGRES_TESTS") != "1":
     pytest.skip("requires explicit RUN_POSTGRES_TESTS=1 and an independent test DB", allow_module_level=True)

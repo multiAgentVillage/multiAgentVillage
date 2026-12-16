@@ -16,16 +16,16 @@ from sqlalchemy import delete, func, select
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 from sqlalchemy.pool import NullPool
 
-from app.application.command_processor import CommandProcessor, ProcessStatus
-from app.application.replay_service import ReplayService
+from app.simulation.command_processor import CommandProcessor, ProcessStatus
+from app.replay.replay_service import ReplayService
 from app.cognition.observers import CognitionObserver, RuleDecisionObserver
 from app.config import Settings
-from app.domain.commands import CommandEnvelope, CommandKind
-from app.domain.configuration import default_v3_config
-from app.domain.events import DomainEvent, EventType
-from app.infrastructure.postgres.archive import PostgresRunArchiveStore
-from app.infrastructure.postgres.experiments import build_experiment_service
-from app.infrastructure.postgres.models import (
+from app.simulation.commands import CommandEnvelope, CommandKind
+from app.experiments.configuration import default_v3_config
+from app.simulation.events import DomainEvent, EventType
+from app.simulation.archive_store import PostgresRunArchiveStore
+from app.experiments.store import build_experiment_service
+from app.kernel.models import (
     Activity,
     AgentProfile,
     AgentState,
@@ -41,20 +41,19 @@ from app.infrastructure.postgres.models import (
     Run,
     Snapshot,
 )
-from app.infrastructure.postgres.observations import PostgresObservationStore
-from app.infrastructure.postgres.replay import PostgresReplayStore
-from app.infrastructure.postgres.repositories import (
+from app.cognition.observations_store import PostgresObservationStore
+from app.replay.replay_store import PostgresReplayStore
+from app.simulation.repositories import (
     PostgresCommandInbox,
     PostgresUnitOfWork,
-    RunNotFound,
-    RunRunningDeleteForbidden,
     RuntimeCommandCodec,
 )
-from app.infrastructure.postgres.rule_jobs import PostgresRuleJobStore
-from app.infrastructure.postgres.runs import build_run_creation_service
-from app.infrastructure.postgres.workbench import PostgresWorkbenchQueries
-from app.infrastructure.realtime import ConnectionManager, RealtimeObserver
-from app.infrastructure.redis.transport import EventHub, RedisStreamTransport
+from app.simulation.errors import RunNotFound, RunRunningDeleteForbidden
+from app.cognition.rule_jobs_store import PostgresRuleJobStore
+from app.simulation.runs_store import build_run_creation_service
+from app.realtime.workbench_store import PostgresWorkbenchQueries
+from app.realtime.realtime import ConnectionManager, RealtimeObserver
+from app.platform.transport import EventHub, RedisStreamTransport
 
 if os.getenv("RUN_POSTGRES_TESTS") != "1":
     pytest.skip("requires RUN_POSTGRES_TESTS=1 and an independent migrated test DB", allow_module_level=True)

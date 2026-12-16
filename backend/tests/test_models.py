@@ -7,11 +7,11 @@ from sqlalchemy import CheckConstraint, DateTime, String, UniqueConstraint
 from sqlalchemy.dialects.postgresql import JSONB, dialect
 from sqlalchemy.schema import CreateIndex, CreateTable, sort_tables_and_constraints
 
-from app.domain.commands import CommandKind
-from app.domain.decisions import ActionType
-from app.domain.events import EventType
-from app.domain.run_states import RunStatus
-from app.infrastructure.postgres.models import Base, ModelCall
+from app.simulation.commands import CommandKind
+from app.simulation.decisions import ActionType
+from app.simulation.events import EventType
+from app.simulation.run_states import RunStatus
+from app.kernel.models import Base, ModelCall
 
 
 def unique_keys(table_name: str) -> set[tuple[str, ...]]:

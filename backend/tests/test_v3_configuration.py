@@ -3,7 +3,7 @@ from copy import deepcopy
 
 import pytest
 
-from app.domain.configuration import (
+from app.experiments.configuration import (
     ConfigurationError, default_config, default_v3_config,
     normalize_config, preserve_v3_schedule_ids, validate_config,
 )

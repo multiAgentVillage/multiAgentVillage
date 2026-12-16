@@ -1,5 +1,5 @@
 """Event perception: determine which agents observe authoritative events."""
-from app.domain.events import DomainEvent, EventType
+from app.simulation.events import DomainEvent, EventType
 
 MEMORY_EVENTS = (
     EventType.RUN_STARTED,

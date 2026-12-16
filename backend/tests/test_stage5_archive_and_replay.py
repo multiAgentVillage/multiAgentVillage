@@ -14,14 +14,14 @@ import pytest
 import pytest_asyncio
 
 from app.api.main import create_app
-from app.api.workbench import archive_service, queries, replay_service
-from app.application.command_processor import CommandProcessor, ProcessStatus
-from app.application.demo import default_config as default_v1_config
-from app.application.replay_service import ReplayAgentNotFound, ReplayService
-from app.application.workbench import EventPage, MemoryView, RunList, RunSummary
+from app.realtime.workbench_api import archive_service, queries, replay_service
+from app.simulation.command_processor import CommandProcessor, ProcessStatus
+from app.platform.demo_data import default_config as default_v1_config
+from app.replay.replay_service import ReplayAgentNotFound, ReplayService
+from app.realtime.queries import EventPage, MemoryView, RunList, RunSummary
 from app.config import Settings
-from app.domain.campus_world import CampusWorld
-from app.domain.commands import (
+from app.simulation.campus_world import CampusWorld
+from app.simulation.commands import (
     CommandEnvelope,
     CommandKind,
     CompleteActionCommand,
@@ -33,24 +33,21 @@ from app.domain.commands import (
     StopRunCommand,
     ValidateConfigCommand,
 )
-from app.domain.configuration import default_config as default_v2_config
-from app.domain.configuration import default_v3_config
-from app.domain.decisions import ActionProposal, ActionType
-from app.domain.errors import CommandRejected
-from app.domain.events import DomainEvent, EventType
-from app.domain.memento import ReadOnlyView, WorldMemento, decode_memento_state
-from app.domain.replay_projector import (
+from app.experiments.configuration import default_config as default_v2_config
+from app.experiments.configuration import default_v3_config
+from app.simulation.decisions import ActionProposal, ActionType
+from app.simulation.errors import CommandRejected
+from app.simulation.events import DomainEvent, EventType
+from app.simulation.memento import ReadOnlyView, WorldMemento, decode_memento_state
+from app.simulation.replay_projector import (
     DEFAULT_REPLAY_PROJECTOR,
     ReplayWorldState,
 )
-from app.domain.run_states import RunStatus
-from app.domain.world import ExecutionContext
-from app.infrastructure.postgres.models import COMMAND_TYPES, EVENT_TYPES
-from app.infrastructure.postgres.repositories import (
-    RunNotFound,
-    RunRunningDeleteForbidden,
-    RuntimeCommandCodec,
-)
+from app.simulation.run_states import RunStatus
+from app.simulation.world import ExecutionContext
+from app.kernel.models import COMMAND_TYPES, EVENT_TYPES
+from app.simulation.errors import RunNotFound, RunRunningDeleteForbidden
+from app.simulation.repositories import RuntimeCommandCodec
 
 
 def _drafts_to_events(world: CampusWorld, drafts, *, start_seq: int) -> list[DomainEvent]:

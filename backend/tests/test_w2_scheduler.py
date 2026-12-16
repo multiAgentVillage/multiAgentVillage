@@ -6,10 +6,10 @@ from types import SimpleNamespace
 
 import pytest
 
-from app.application.command_processor import ProcessStatus
-from app.application.scheduler import DueAction, RunClockState, Scheduler
-from app.domain.commands import CommandKind
-from app.domain.run_states import RunStatus
+from app.simulation.command_processor import ProcessStatus
+from app.simulation.scheduler import DueAction, RunClockState, Scheduler
+from app.simulation.commands import CommandKind
+from app.simulation.run_states import RunStatus
 
 
 class Clock:

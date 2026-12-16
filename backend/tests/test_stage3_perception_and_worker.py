@@ -7,19 +7,19 @@ from uuid import uuid4
 import httpx
 
 from app.api.main import app
-from app.application.command_processor import CommandProcessor, ProcessStatus
-from app.application.decision_service import DecisionService
-from app.application.experiments import ExperimentService
-from app.application.rule_jobs import JobClaim, RuleJobWorker
-from app.domain.campus_world import CampusWorld
-from app.domain.commands import CommandEnvelope, ProposeActionCommand
-from app.domain.configuration import default_v3_config
-from app.domain.decisions import ActionProposal, ActionType, DecisionContext
-from app.domain.events import DomainEvent, EventType
-from app.domain.maps import load_map_manifest
-from app.domain.run_states import RunStatus
-from app.domain.world import AgentRuntime, ExecutionContext, LocationRuntime
-from app.infrastructure.postgres.repositories import RuntimeCommandCodec
+from app.simulation.command_processor import CommandProcessor, ProcessStatus
+from app.cognition.decision_service import DecisionService
+from app.experiments.service import ExperimentService
+from app.cognition.rule_jobs import JobClaim, RuleJobWorker
+from app.simulation.campus_world import CampusWorld
+from app.simulation.commands import CommandEnvelope, ProposeActionCommand
+from app.experiments.configuration import default_v3_config
+from app.simulation.decisions import ActionProposal, ActionType, DecisionContext
+from app.simulation.events import DomainEvent, EventType
+from app.maps.maps import load_map_manifest
+from app.simulation.run_states import RunStatus
+from app.simulation.world import AgentRuntime, ExecutionContext, LocationRuntime
+from app.simulation.repositories import RuntimeCommandCodec
 
 
 def _make_hybrid_world() -> CampusWorld:
@@ -251,7 +251,7 @@ async def test_demo8_hybrid_preset_config_and_http_endpoint():
     assert core_count == 6 and bg_count == 2
     assert any(a["initial_memories"] for a in cfg["agents"])
 
-    from app.api.experiments import experiments as dep_experiments
+    from app.experiments.api import experiments as dep_experiments
 
     app.dependency_overrides[dep_experiments] = lambda: ExperimentService(SimpleNamespace())
     try:
@@ -360,4 +360,3 @@ def test_model_actions_settle_past_due_schedules_and_advance_next_evaluation():
     world3.propose_action(cmd_join)
     assert "lin-xia-1" in lin3.plan.get("superseded_schedule_ids", [])
     assert lin3.plan["next_evaluation_at_sim_time_ms"] is None
-

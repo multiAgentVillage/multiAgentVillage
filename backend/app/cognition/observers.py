@@ -1,10 +1,10 @@
 """GoF Observer: event perception and memory storage, without world mutation."""
 from typing import Protocol
 
-from app.domain.events import DomainEvent
+from app.simulation.events import DomainEvent
 from app.cognition.memory import MemoryService
 from app.cognition.perception import PerceptionService
-from app.ports.observations import ObservationStore
+from app.cognition.observations_port import ObservationStore
 
 
 class EventObserver(Protocol):
