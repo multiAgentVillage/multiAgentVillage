@@ -53,6 +53,33 @@ def _to_candidate(mem: Memory, seq: int) -> CandidateMemory:
     )
 
 
+def _memory_candidates_stmt(
+    *,
+    run_id: str,
+    agent_id: str,
+    sim_time_ms: int,
+    last_seq: int,
+):
+    """Memory rows joined with source-event seq, strictly bounded by time/seq.
+
+    Shared by the recency window and the semantic pre-filter so the
+    no-future-leakage (replay-safe) boundary exists in one place only.
+    """
+    return (
+        select(Memory, EventRecord.seq)
+        .join(
+            EventRecord,
+            (EventRecord.run_id == Memory.run_id) & (EventRecord.event_id == Memory.source_event_id),
+        )
+        .where(
+            Memory.run_id == run_id,
+            Memory.agent_id == agent_id,
+            Memory.sim_time_ms <= sim_time_ms,
+            EventRecord.seq <= last_seq,
+        )
+    )
+
+
 class RuleActorNotFound(LookupError):
     pass
 
@@ -304,16 +331,13 @@ class PostgresRuleContextReader:
             return []
         distance = Memory.embedding_vector.cosine_distance(list(query_vec))
         stmt = (
-            select(Memory, EventRecord.seq)
-            .join(
-                EventRecord,
-                (EventRecord.run_id == Memory.run_id) & (EventRecord.event_id == Memory.source_event_id),
+            _memory_candidates_stmt(
+                run_id=run_id,
+                agent_id=agent_id,
+                sim_time_ms=sim_time_ms,
+                last_seq=last_seq,
             )
             .where(
-                Memory.run_id == run_id,
-                Memory.agent_id == agent_id,
-                Memory.sim_time_ms <= sim_time_ms,
-                EventRecord.seq <= last_seq,
                 Memory.embedding_vector.is_not(None),
                 Memory.embedding_model == active_model,
             )
@@ -382,16 +406,11 @@ class PostgresRuleContextReader:
 
             # Strictly bounded by run.sim_time_ms & run.last_seq (no future leakage, replay-safe).
             mem_rows = (await session.execute(
-                select(Memory, EventRecord.seq)
-                .join(
-                    EventRecord,
-                    (EventRecord.run_id == Memory.run_id) & (EventRecord.event_id == Memory.source_event_id),
-                )
-                .where(
-                    Memory.run_id == run_id,
-                    Memory.agent_id == agent_id,
-                    Memory.sim_time_ms <= run.sim_time_ms,
-                    EventRecord.seq <= run.last_seq,
+                _memory_candidates_stmt(
+                    run_id=run_id,
+                    agent_id=agent_id,
+                    sim_time_ms=run.sim_time_ms,
+                    last_seq=run.last_seq,
                 )
                 .order_by(EventRecord.seq.desc(), Memory.memory_id)
                 .limit(MAX_CANDIDATE_MEMORIES)

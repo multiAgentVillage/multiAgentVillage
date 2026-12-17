@@ -12,13 +12,14 @@ import asyncio
 import logging
 import sys
 
-from sqlalchemy import select, update
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 from sqlalchemy.pool import NullPool
 
 from app.config import Settings
 from app.cognition.model_gateway import EmbeddingRequest, EmbeddingUnavailable
 from app.cognition.model_provider import OpenAICompatibleEmbeddingAdapter
+from app.cognition.rule_context_store import PostgresMemoryStore
 from app.kernel.models import Memory
 
 logger = logging.getLogger(__name__)
@@ -58,17 +59,16 @@ async def backfill(settings: Settings, batch_size: int) -> int:
             if len(vectors) != len(rows):
                 logger.warning("batch count mismatch expected=%s got=%s; aborting", len(rows), len(vectors))
                 break
-            async with sessions() as session, session.begin():
-                for row, vec in zip(rows, vectors):
-                    await session.execute(
-                        update(Memory)
-                        .where(Memory.memory_id == row.memory_id)
-                        .values(
-                            embedding=list(vec),
-                            embedding_vector=list(vec),
-                            embedding_model=settings.embedding_model,
-                        )
-                    )
+            # Reuse the v3 memory write interface (`PostgresMemoryStore.save_embeddings`)
+            # used by the online lazy-embedding path; it is keyed by (run_id, agent_id).
+            store = PostgresMemoryStore(sessions)
+            grouped: dict[tuple[str, str], list[tuple[str, list[float], str]]] = {}
+            for row, vec in zip(rows, vectors):
+                grouped.setdefault((row.run_id, row.agent_id), []).append(
+                    (row.memory_id, list(vec), settings.embedding_model)
+                )
+            for (run_id, agent_id), updates in grouped.items():
+                await store.save_embeddings(run_id, agent_id, updates)
             total += len(rows)
             logger.info("backfilled %s memories so far", total)
     finally:
