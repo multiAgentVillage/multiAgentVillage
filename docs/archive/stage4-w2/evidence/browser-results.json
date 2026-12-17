@@ -1,0 +1,199 @@
+{
+  "observed_at": "2026-11-19T09:28:23.020Z",
+  "base": "http://127.0.0.1:53931",
+  "checks": [
+    {
+      "name": "浏览器打开正式模板、创建并重新编辑服务端日程 ID",
+      "result": "passed",
+      "experiment_id": "ea038d00-4eca-4cf3-830d-e2236bb131bb",
+      "schedule_id": "agent-d41100079733462980d3791991723d6a-schedule-1"
+    },
+    {
+      "name": "浏览器丢失创建响应，同一标识重试只产生一个运行",
+      "result": "passed",
+      "experiment_id": "ea038d00-4eca-4cf3-830d-e2236bb131bb",
+      "run_id": "f9c2dcc1-7be1-4a49-80a1-3f31a2f89d64"
+    },
+    {
+      "name": "旧运行保留操场和静态位置",
+      "result": "passed",
+      "run_id": "week1-legacy-test"
+    },
+    {
+      "name": "浏览器创建正式 DRAFT，读取固定地图和八名角色",
+      "result": "passed",
+      "run_id": "f9c2dcc1-7be1-4a49-80a1-3f31a2f89d64"
+    },
+    {
+      "name": "约第 2 仿真秒暂停，跨墙钟时间保持位置与时钟",
+      "result": "passed",
+      "sim_time_ms": 2238
+    },
+    {
+      "name": "正式 Worker 使陈宇按 5 秒日程出发",
+      "result": "passed",
+      "run_id": "f9c2dcc1-7be1-4a49-80a1-3f31a2f89d64",
+      "experiment_id": "ea038d00-4eca-4cf3-830d-e2236bb131bb",
+      "agent_id": "agent-ccbe2041c3eb4a82931e6935153349b7",
+      "action_id": "action-bb3315f51ecf44e190820f7562762753",
+      "schedule_due_ms": 5000,
+      "actual_start_ms": 5234,
+      "expected_end_ms": 15234,
+      "departure_delay_ms": 234
+    },
+    {
+      "name": "移动中暂停与继续，仿真时间不跳跃并保留同一动作",
+      "result": "passed",
+      "action_id": "action-bb3315f51ecf44e190820f7562762753",
+      "pause_sim_time_ms": 6738
+    },
+    {
+      "name": "断线冻结显示，重连补齐真实到达事件",
+      "result": "passed",
+      "before_seq": 24,
+      "arrived_seq": 37,
+      "arrival_delay_ms": 22,
+      "reconnect_requests": [
+        "state",
+        "events"
+      ]
+    },
+    {
+      "name": "W1 浏览器收到及生效反馈、八名角色观察记忆",
+      "result": "passed",
+      "command_id": "cmd-ebe79c988cad434db4f63a3088cf4fe2",
+      "status": "accepted",
+      "result_event_ids": [],
+      "reason": null,
+      "event_id": "evt-e12d1a2f-4cc8-4e75-a880-68b4a5e30549",
+      "seq": 38,
+      "feedback": [
+        "提交中",
+        "已接收",
+        "已生效"
+      ]
+    },
+    {
+      "name": "重复停止返回已是目标状态，无重复事件",
+      "result": "passed",
+      "stopped_seq": 40,
+      "command_id": "cmd-922986a59fba473289cc935ee32d4b79",
+      "status": "applied",
+      "result_event_ids": [],
+      "reason": "already_finished"
+    },
+    {
+      "name": "修改出发时间和目的地后，新运行到图书馆",
+      "result": "passed",
+      "run_id": "cd44ea60-0871-466e-8add-0fbd913d6800",
+      "agent_id": "agent-ccbe2041c3eb4a82931e6935153349b7",
+      "schedule_due_ms": 8000,
+      "target": "library",
+      "action_id": "action-d5813e7054c34e5eb667de0bea205a9d",
+      "type": "MOVE",
+      "from_location_id": "teaching-building",
+      "to_location_id": "library",
+      "segments": [
+        {
+          "route_id": "teaching-library",
+          "path": [
+            {
+              "x": 100,
+              "y": 100
+            },
+            {
+              "x": 350,
+              "y": 100
+            }
+          ],
+          "duration_ms": 8000
+        }
+      ],
+      "started_at_ms": 8004,
+      "ends_at_ms": 16004,
+      "arrived_ms": 16030,
+      "departure_delay_ms": 4,
+      "arrival_delay_ms": 26
+    },
+    {
+      "name": "浏览器途中停止保留最终插值坐标",
+      "result": "passed",
+      "run_id": "052e92b0-71b0-41b0-8e78-d17373745604",
+      "agent_id": "agent-ccbe2041c3eb4a82931e6935153349b7",
+      "action_id": "action-7711341d8ec249a98f0f6cfa85f9bb38",
+      "position": {
+        "x": 139.0625,
+        "y": 100
+      },
+      "interrupted_seq": 17
+    },
+    {
+      "name": "真实 422 定位到角色起点字段",
+      "result": "passed",
+      "detail": [
+        {
+          "loc": [
+            "body",
+            "config",
+            "agents",
+            0,
+            "initial_location_id"
+          ],
+          "msg": "角色起点不存在",
+          "type": "value_error"
+        }
+      ]
+    }
+  ],
+  "errors": [],
+  "runs": {
+    "default": {
+      "run_id": "f9c2dcc1-7be1-4a49-80a1-3f31a2f89d64",
+      "experiment_id": "ea038d00-4eca-4cf3-830d-e2236bb131bb",
+      "agent_id": "agent-ccbe2041c3eb4a82931e6935153349b7",
+      "action_id": "action-bb3315f51ecf44e190820f7562762753",
+      "schedule_due_ms": 5000,
+      "actual_start_ms": 5234,
+      "expected_end_ms": 15234,
+      "departure_delay_ms": 234,
+      "actual_arrival_ms": 15256,
+      "arrival_delay_ms": 22
+    },
+    "changed": {
+      "run_id": "cd44ea60-0871-466e-8add-0fbd913d6800",
+      "agent_id": "agent-ccbe2041c3eb4a82931e6935153349b7",
+      "schedule_due_ms": 8000,
+      "target": "library",
+      "action_id": "action-d5813e7054c34e5eb667de0bea205a9d",
+      "type": "MOVE",
+      "from_location_id": "teaching-building",
+      "to_location_id": "library",
+      "segments": [
+        {
+          "route_id": "teaching-library",
+          "path": [
+            {
+              "x": 100,
+              "y": 100
+            },
+            {
+              "x": 350,
+              "y": 100
+            }
+          ],
+          "duration_ms": 8000
+        }
+      ],
+      "started_at_ms": 8004,
+      "ends_at_ms": 16004,
+      "arrived_ms": 16030,
+      "departure_delay_ms": 4,
+      "arrival_delay_ms": 26
+    },
+    "interrupted": {
+      "run_id": "052e92b0-71b0-41b0-8e78-d17373745604",
+      "agent_id": "agent-ccbe2041c3eb4a82931e6935153349b7",
+      "action_id": "action-7711341d8ec249a98f0f6cfa85f9bb38"
+    }
+  }
+}

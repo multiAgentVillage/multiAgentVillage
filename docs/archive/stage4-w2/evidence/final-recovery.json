@@ -1,0 +1,284 @@
+{
+  "project": "campus-w2-final-1119",
+  "checks": [
+    {
+      "name": "编辑后两次运行使用独立快照",
+      "result": "passed",
+      "snapshots": [
+        "cd44ea60-0871-466e-8add-0fbd913d6800:library",
+        "f9c2dcc1-7be1-4a49-80a1-3f31a2f89d64:activity-room"
+      ]
+    },
+    {
+      "name": "任务、提案、DecisionRecorded、ActionStarted、AgentArrived可追溯",
+      "result": "passed",
+      "task": {
+        "job_id": "job-efb80f4586f84404b0710521735d5fa5",
+        "task_key": "wake:5d9577f4b53cedf27062e10faba18ced1359c80e7afecf00a78fb71931e8fae2",
+        "source_event_id": "evt-f2c6930b-d9f6-44dc-bb96-a410244d9e1c",
+        "attempts": 1,
+        "command_id": "cmd-684630a79030487c894fdb25952a0e5e",
+        "request_id": "proposal:job-efb80f4586f84404b0710521735d5fa5",
+        "causation_id": "evt-f2c6930b-d9f6-44dc-bb96-a410244d9e1c",
+        "correlation_id": "9e886f9f-9777-47b5-b9f1-df15b4bc8ef3",
+        "result": {
+          "proposal": {
+            "action": "MOVE",
+            "source": "rule",
+            "target": "activity-room",
+            "summary": "日程已到，前往活动室",
+            "agent_id": "agent-ccbe2041c3eb4a82931e6935153349b7",
+            "memory_refs": []
+          },
+          "error_code": null,
+          "proposal_command_id": "cmd-684630a79030487c894fdb25952a0e5e",
+          "next_evaluation_at_sim_time_ms": null
+        }
+      },
+      "decision": {
+        "run_id": "f9c2dcc1-7be1-4a49-80a1-3f31a2f89d64",
+        "type": "DecisionRecorded",
+        "schema_version": 1,
+        "sim_time_ms": 5234,
+        "occurred_at": "2026-11-19T09:29:06.836064Z",
+        "correlation_id": "9e886f9f-9777-47b5-b9f1-df15b4bc8ef3",
+        "causation_id": "cmd-684630a79030487c894fdb25952a0e5e",
+        "payload": {
+          "action": "MOVE",
+          "source": "rule",
+          "target": "activity-room",
+          "summary": "日程已到，前往活动室",
+          "agent_id": "agent-ccbe2041c3eb4a82931e6935153349b7",
+          "memory_refs": [],
+          "schedule_id": "agent-ccbe2041c3eb4a82931e6935153349b7-schedule-1",
+          "next_evaluation_at_sim_time_ms": null
+        },
+        "event_id": "evt-443af34b-8926-43d1-afdd-b46c692649f0",
+        "seq": 21
+      },
+      "action": {
+        "run_id": "f9c2dcc1-7be1-4a49-80a1-3f31a2f89d64",
+        "type": "ActionStarted",
+        "schema_version": 1,
+        "sim_time_ms": 5234,
+        "occurred_at": "2026-11-19T09:29:06.836169Z",
+        "correlation_id": "9e886f9f-9777-47b5-b9f1-df15b4bc8ef3",
+        "causation_id": "cmd-684630a79030487c894fdb25952a0e5e",
+        "payload": {
+          "type": "MOVE",
+          "agent_id": "agent-ccbe2041c3eb4a82931e6935153349b7",
+          "segments": [
+            {
+              "path": [
+                {
+                  "x": 100.0,
+                  "y": 100.0
+                },
+                {
+                  "x": 350.0,
+                  "y": 60.0
+                },
+                {
+                  "x": 600.0,
+                  "y": 100.0
+                }
+              ],
+              "route_id": "teaching-activity",
+              "duration_ms": 10000
+            }
+          ],
+          "action_id": "action-bb3315f51ecf44e190820f7562762753",
+          "ends_at_ms": 15234,
+          "schedule_id": "agent-ccbe2041c3eb4a82931e6935153349b7-schedule-1",
+          "started_at_ms": 5234,
+          "to_location_id": "activity-room",
+          "from_location_id": "teaching-building"
+        },
+        "event_id": "evt-e3464d3c-d0ab-4b88-b1a5-e9ead4a935e3",
+        "seq": 22
+      },
+      "arrival": {
+        "run_id": "f9c2dcc1-7be1-4a49-80a1-3f31a2f89d64",
+        "type": "AgentArrived",
+        "schema_version": 1,
+        "sim_time_ms": 15256,
+        "occurred_at": "2026-11-19T09:29:19.437726Z",
+        "correlation_id": "9e886f9f-9777-47b5-b9f1-df15b4bc8ef3",
+        "causation_id": "cmd-complete-0936f735d293dbe29d2be20f134f2b94",
+        "payload": {
+          "agent_id": "agent-ccbe2041c3eb4a82931e6935153349b7",
+          "action_id": "action-bb3315f51ecf44e190820f7562762753",
+          "location_id": "activity-room",
+          "schedule_id": "agent-ccbe2041c3eb4a82931e6935153349b7-schedule-1"
+        },
+        "event_id": "evt-453a598a-6197-43fa-9392-6e6bd69f093f",
+        "seq": 37
+      }
+    },
+    {
+      "name": "同请求十次，两个组分别读取二十条重复投递且结果去重",
+      "result": "passed",
+      "command_count": 1,
+      "original_arrival_count": 1,
+      "original_arrival_job_count": 1,
+      "memory_count": 8,
+      "groups_before": {
+        "cognition": {
+          "name": "cognition",
+          "consumers": 2,
+          "pending": 0,
+          "last-delivered-id": "1795080591251-0",
+          "entries-read": 227,
+          "lag": 0
+        },
+        "display": {
+          "name": "display",
+          "consumers": 1,
+          "pending": 0,
+          "last-delivered-id": "1795080591251-0",
+          "entries-read": 227,
+          "lag": 0
+        }
+      },
+      "groups_after": {
+        "cognition": {
+          "name": "cognition",
+          "consumers": 2,
+          "pending": 0,
+          "last-delivered-id": "1795080661465-0",
+          "entries-read": 247,
+          "lag": 0
+        },
+        "display": {
+          "name": "display",
+          "consumers": 1,
+          "pending": 0,
+          "last-delivered-id": "1795080661465-0",
+          "entries-read": 247,
+          "lag": 0
+        }
+      }
+    },
+    {
+      "name": "途中停止后的旧epoch提案及完成均拒绝",
+      "result": "passed",
+      "proposal": {
+        "command_id": "cmd-test-3f90d401bda345528ab8e1f076a22cda",
+        "status": "rejected",
+        "result_event_ids": [
+          "evt-e10d15d2-9ef7-4840-878f-18d20ed7ada5"
+        ],
+        "reason": "run_terminal"
+      },
+      "completion": {
+        "command_id": "cmd-test-61d9f8b1788548c4a7cb8755cba95dd8",
+        "status": "rejected",
+        "result_event_ids": [],
+        "reason": "run_terminal"
+      }
+    },
+    {
+      "name": "认知 Worker 重启后接管真实过期租约",
+      "result": "passed",
+      "job_id": "job-122584f7de314fa89fb58397a3962725",
+      "run_id": "w2-running-392579c334eb",
+      "stale_claim": {
+        "status": "running",
+        "attempts": 1,
+        "lease_expires_at": "2026-11-19T09:31:20.947736+00:00"
+      },
+      "actual_attempts": 2,
+      "proposal_count": 1
+    },
+    {
+      "name": "Redis 中断后 Outbox 补投，展示与认知两个组清空积压",
+      "result": "passed",
+      "event_id": "evt-8a0cb2d0-5da1-45db-8f51-dff49fd91f30",
+      "oldest_failed_publish": {
+        "event_id": "evt-26468340-6312-4873-88a6-c225b5426ea5",
+        "seq": 19,
+        "attempts": 1
+      },
+      "memory_count": 8,
+      "groups": {
+        "cognition": {
+          "name": "cognition",
+          "consumers": 3,
+          "pending": 0,
+          "last-delivered-id": "1795080684286-0",
+          "entries-read": 273,
+          "lag": 0
+        },
+        "display": {
+          "name": "display",
+          "consumers": 1,
+          "pending": 0,
+          "last-delivered-id": "1795080684286-0",
+          "entries-read": 273,
+          "lag": 0
+        }
+      }
+    },
+    {
+      "name": "Runtime 重启恢复四种未结束状态，终态保持，继续区分首次启动和已启动",
+      "result": "passed",
+      "runs": {
+        "DRAFT": "w2-draft-5557bba40011",
+        "READY": "w2-ready-02f33499c491",
+        "RUNNING": "w2-running-392579c334eb",
+        "PAUSED": "w2-paused-c72f02afc001"
+      },
+      "model_calls": 0
+    }
+  ],
+  "browser_runs": {
+    "default": {
+      "run_id": "f9c2dcc1-7be1-4a49-80a1-3f31a2f89d64",
+      "experiment_id": "ea038d00-4eca-4cf3-830d-e2236bb131bb",
+      "agent_id": "agent-ccbe2041c3eb4a82931e6935153349b7",
+      "action_id": "action-bb3315f51ecf44e190820f7562762753",
+      "schedule_due_ms": 5000,
+      "actual_start_ms": 5234,
+      "expected_end_ms": 15234,
+      "departure_delay_ms": 234,
+      "actual_arrival_ms": 15256,
+      "arrival_delay_ms": 22
+    },
+    "changed": {
+      "run_id": "cd44ea60-0871-466e-8add-0fbd913d6800",
+      "agent_id": "agent-ccbe2041c3eb4a82931e6935153349b7",
+      "schedule_due_ms": 8000,
+      "target": "library",
+      "action_id": "action-d5813e7054c34e5eb667de0bea205a9d",
+      "type": "MOVE",
+      "from_location_id": "teaching-building",
+      "to_location_id": "library",
+      "segments": [
+        {
+          "route_id": "teaching-library",
+          "path": [
+            {
+              "x": 100,
+              "y": 100
+            },
+            {
+              "x": 350,
+              "y": 100
+            }
+          ],
+          "duration_ms": 8000
+        }
+      ],
+      "started_at_ms": 8004,
+      "ends_at_ms": 16004,
+      "arrived_ms": 16030,
+      "departure_delay_ms": 4,
+      "arrival_delay_ms": 26
+    },
+    "interrupted": {
+      "run_id": "052e92b0-71b0-41b0-8e78-d17373745604",
+      "agent_id": "agent-ccbe2041c3eb4a82931e6935153349b7",
+      "action_id": "action-7711341d8ec249a98f0f6cfa85f9bb38"
+    }
+  }
+}
