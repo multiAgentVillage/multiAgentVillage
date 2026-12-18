@@ -12,6 +12,15 @@
 | `frontend/public/maps/campus-grid-v1/tiled.json` | Tiled 1.10 JSON 地图骨架（60×40） | 本项目原创自建（`backend/scripts/generate_campus_grid_v1.py`） | v1 / 2026-11-27 | 项目原生开源（无第三方版权依赖） | 无外部署名要求；配套瓦片图集与角色精灵表已登记于下两行 |
 | `frontend/public/maps/campus-grid-v1/tileset.png` | 校园格子地图瓦片图集（256×32，8×32px 瓦片） | 本项目原创自建（`frontend/scripts/generate-pixel-assets.mjs`） | v1 / 2026-11-28 | 项目原生开源（无第三方版权依赖） | 无外部署名要求；后期替换为 Kenney 等第三方素材时须更新本表 |
 | `frontend/public/sprites/{default,student-1..student-25}.png` | 角色四向行走像素精灵表（96×128，3×4 帧，32×32px） | 本项目原创自建（`frontend/scripts/generate-pixel-assets.mjs`） | v1（8 套）/ 2026-11-28；v2（Stage 4 扩充至 25 套）/ 2026-12-13 | 项目原生开源（无第三方版权依赖） | 无外部署名要求；后期替换为 LPC / 自定义精灵表时须同步更新本表与 `asset-registry.ts` |
+| `backend/app/assets/maps/tsinghua-grid-v1/manifest.json` | 浓缩版清华园静态格子地图 Manifest（84×56，8 分区 / 22 区域 / 54 语义地点 / 259 slots） | 本项目原创自建（`backend/scripts/generate_tsinghua_grid_v1.py`） | v1 / 2026-12-18 | 项目原生开源（无第三方版权依赖） | 无外部署名要求；仅包含几何/碰撞/语义地点与只读 `info_text` |
+| `frontend/public/maps/tsinghua-grid-v1/{tiled.json,tileset.png}` | 浓缩版清华园开源默认皮肤 Tiled 1.10 地图（84×56）与 30 瓦片图集（含原创木椅、礼堂软座与长椅） | 本项目原创自建（`backend/scripts/generate_tsinghua_grid_v1.py`） | v1 / 2026-12-18 | 项目原生开源（无第三方版权依赖） | 无外部署名要求；在无外置商业皮肤包或 `?skin=default` 时自动启用 |
+| `frontend/public/maps/tsinghua-grid-v1/landmarks/{second-gate-base,second-gate-lintel,auditorium-dome,lotus-pavilion-base,lotus-pavilion-roof}.png` | 清华园特色地标 2.5D 像素贴图（二校门、大礼堂红砖穹顶、荷塘八角亭，含穿门/入亭遮挡分层） | 项目定制原创 AI 像素地标（纯文字风格提示生成，经 `scripts/process_landmark_sprites.py` 去背像素化与尺寸校准；严禁喂入任何第三方受版权保护素材原图） | v1 / 2026-12-18 | 项目自有素材（开源仓库可分发） | 保留脚本来源说明；不含第三方商业像素包切片 |
+
+## 外置商业正版皮肤包（严格 `.gitignore`，严禁提交至公开仓库）
+
+| 本地路径（仅限本地/授权演示部署） | 类别 | 来源与作者 | 授权与合规边界 |
+| --- | --- | --- | --- |
+| `assets_external/hana_caraka/`（原始包）→ `frontend/public/skins/hana/`（`python scripts/build_hana_skin.py --full` 编译产物） | 可选增强皮肤包：Hana Caraka Topdown Tileset / Fantasy Interior / Base Character（编译为 `tsinghua-grid-v1` 底图/前景/8 帧水波/4 帧瀑布与 26 套 8×4 `40×40` 角色精灵） | Otterisk · [Topdown Tileset](https://otterisk.itch.io/hana-caraka-topdown-tileset) / [Fantasy Interior](https://otterisk.itch.io/hana-caraka-fantasy-interior) / [Base Character](https://otterisk.itch.io/hana-caraka-base-character)（项目皮肤编译版本 v3，登记于 2026-12-18。原包版本、取得日期与购买凭证以持有人的 itch.io 订单为准） | 官方允许在项目内使用与修改，禁止单独转售、重新打包或再分发素材及修改版，禁止用于游戏制作工具或代码模板。**严禁提交至公开 GitHub 仓库或公开发行包**（已通过 `.gitignore` 强制屏蔽）；**严禁将作者原图或派生图用于 AI 模型训练**；仅限持有授权者在本地开发或受控演示服务器通过构建脚本编译使用。缺少该目录时前端自动零 404 回退至上述 100% 开源默认皮肤。 |
 
 ## 推荐合规素材源（供后续美术风格调教替换参考）
 

@@ -7,6 +7,7 @@ import { useUiStore } from '../../stores/ui-store';
 import type { WorkbenchMode } from '../../stores/ui-store';
 import { CampusMap } from './CampusMap';
 import { confirmationEventsFromFeed } from './event-state';
+import { resolveSpriteSheetSpec, spritePortraitStyle } from './map/asset-registry';
 import { NoticeComposer } from './NoticeComposer';
 import { ReplayPlayerBar } from './replay/ReplayPlayerBar';
 import { useReplayController } from './replay/useReplayController';
@@ -670,7 +671,17 @@ export function Workbench({ runId }: { runId: string }) {
                             onDoubleClick={() => focusAndFollowAgent(agent.agent_id)}
                             className="agent-card-main"
                           >
-                            <span className="agent-avatar">{agent.emoji ?? agent.name.slice(0, 1)}</span>
+                            {agent.sprite_key ? (
+                              <span
+                                className="agent-avatar is-sprite"
+                                style={spritePortraitStyle(resolveSpriteSheetSpec(agent.sprite_key))}
+                                aria-hidden="true"
+                              >
+                                {agent.emoji && <span className="agent-avatar-emoji">{agent.emoji}</span>}
+                              </span>
+                            ) : (
+                              <span className="agent-avatar">{agent.emoji ?? agent.name.slice(0, 1)}</span>
+                            )}
                             <span className="agent-meta">
                               <strong>
                                 {agent.name}

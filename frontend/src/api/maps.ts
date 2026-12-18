@@ -31,6 +31,8 @@ export interface MapSpot {
   position: { x: number; y: number };
   capacity: number | null;
   default_tags: string[];
+  slots?: Array<{ x: number; y: number }>;
+  info_text?: string | null;
 }
 
 export interface MapPublicView extends MapSummary {

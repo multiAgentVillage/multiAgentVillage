@@ -45,3 +45,8 @@ data/
 *.tmp
 docs/uml-v2/tools/*.jar
 docs/uml-v2/rendered/contact-sheet.png
+
+# External licensed / proprietary art assets (never commit to public GitHub)
+assets_external/
+Hana_Caraka_Resource/
+frontend/public/skins/

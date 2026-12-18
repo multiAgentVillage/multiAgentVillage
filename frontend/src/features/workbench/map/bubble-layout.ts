@@ -32,18 +32,30 @@ const BUBBLE_GAP_PX = 8;
 
 /**
  * Deterministic visual size estimate for a pixel-art Chinese/ASCII speech bubble.
+ * When `viewportWidth` is provided, caps width by `min(228, floor(viewportWidth * 0.44))`
+ * to match CSS `max-width: min(228px, 44%)` on narrow viewports.
  */
-export function estimateBubbleBox(text: string, speakerName: string): { width: number; height: number } {
+export function estimateBubbleBox(
+  text: string,
+  speakerName: string,
+  viewportWidth?: number,
+): { width: number; height: number } {
   let visualUnits = 0;
   for (const ch of text) {
     visualUnits += ch.charCodeAt(0) > 255 ? 1.85 : 1;
   }
   const speakerUnits = [...speakerName].reduce((sum, ch) => sum + (ch.charCodeAt(0) > 255 ? 1.85 : 1), 0);
   const contentWidth = Math.max(visualUnits * 7.4 + 26, speakerUnits * 7 + 44);
-  const width = Math.round(Math.max(132, Math.min(228, contentWidth)));
+  const maxWidth = typeof viewportWidth === 'number' && viewportWidth > 0
+    ? Math.max(132, Math.min(228, Math.floor(viewportWidth * 0.44)))
+    : 228;
+  const width = Math.round(Math.max(132, Math.min(maxWidth, contentWidth)));
   const charsPerLine = Math.max(12, Math.floor((width - 24) / 7.2));
-  const lines = Math.min(4, Math.max(1, Math.ceil(visualUnits / charsPerLine)));
-  const height = Math.round(34 + lines * 18);
+  const lines = Math.min(4, text.split('\n').reduce((count, line) => {
+    const units = Array.from(line).reduce((sum, ch) => sum + (ch.charCodeAt(0) > 255 ? 1.85 : 1), 0);
+    return count + Math.max(1, Math.ceil(units / charsPerLine));
+  }, 0));
+  const height = 38 + lines * 18;
   return { width, height };
 }
 
@@ -81,6 +93,7 @@ function computeTailSide(rect: Rect, anchorX: number): 'bottom' | 'left' | 'righ
 export function resolveBubbleLayout(
   items: readonly BubbleLayoutInput[],
   viewport: { width: number; height: number },
+  obstacles: readonly Rect[] = [],
 ): BubbleLayoutPlacement[] {
   const ordered = [...items].sort((a, b) =>
     (b.priority - a.priority)
@@ -88,7 +101,7 @@ export function resolveBubbleLayout(
     || a.id.localeCompare(b.id),
   );
 
-  const placed: Rect[] = [];
+  const placed: Rect[] = [...obstacles];
   const placements: BubbleLayoutPlacement[] = [];
 
   for (const item of ordered) {
@@ -133,21 +146,18 @@ export function resolveBubbleLayout(
     }
 
     if (!chosen) {
-      // Systematic scan across the viewport grid as guaranteed fallback.
-      const cols = Math.max(1, Math.floor((viewport.width - VIEWPORT_MARGIN_PX * 2) / stepX) + 1);
-      const rows = Math.max(1, Math.floor((viewport.height - VIEWPORT_MARGIN_PX * 2) / stepY) + 1);
+      // A free rectangle can slide to a viewport or obstacle edge. Check
+      // these boundaries even when a full bubble-sized grid step skips it.
+      const xs = [idealX, VIEWPORT_MARGIN_PX, viewport.width - item.width - VIEWPORT_MARGIN_PX];
+      const ys = [idealY, VIEWPORT_MARGIN_PX, viewport.height - item.height - VIEWPORT_MARGIN_PX];
+      for (const box of placed) {
+        xs.push(box.x - item.width - BUBBLE_GAP_PX, box.x + box.width + BUBBLE_GAP_PX);
+        ys.push(box.y - item.height - BUBBLE_GAP_PX, box.y + box.height + BUBBLE_GAP_PX);
+      }
       let bestDist = Number.POSITIVE_INFINITY;
-      for (let r = 0; r < rows; r += 1) {
-        for (let c = 0; c < cols; c += 1) {
-          const candidate = clampRect(
-            {
-              x: VIEWPORT_MARGIN_PX + c * stepX,
-              y: VIEWPORT_MARGIN_PX + r * stepY,
-              width: item.width,
-              height: item.height,
-            },
-            viewport,
-          );
+      for (const y of new Set(ys)) {
+        for (const x of new Set(xs)) {
+          const candidate = clampRect({ x, y, width: item.width, height: item.height }, viewport);
           if (placed.some((existing) => overlaps(candidate, existing, BUBBLE_GAP_PX))) continue;
           const dist = Math.hypot(candidate.x - idealX, candidate.y - idealY);
           if (dist < bestDist) {
@@ -158,10 +168,10 @@ export function resolveBubbleLayout(
       }
     }
 
-    const finalRect = chosen ?? clampRect(
-      { x: idealX, y: idealY, width: item.width, height: item.height },
-      viewport,
-    );
+    // If every slot is covered, keep the dialogue in the event feed and
+    // retry on the next frame instead of painting over a nameplate.
+    if (!chosen) continue;
+    const finalRect = chosen;
 
     placed.push(finalRect);
     placements.push({

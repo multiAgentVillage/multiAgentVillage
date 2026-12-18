@@ -249,10 +249,26 @@ npm run build
 
 ## 镜像更新与停止
 
-工程代码构建在镜像内部，修改后重建启动：
+仅更新后端代码且 PostgreSQL 和 Redis 已运行时，可以只构建一次后端镜像，再更新使用它的三个服务。先确认没有需要保留的运行中仿真。
+
+```bash
+docker compose --progress plain build api
+docker compose up -d --no-build --no-deps --wait api runtime cognition
+```
+
+使用同一台机器上的同一个 BuildKit 构建器时，单独修改 `backend/app/` 或 `backend/tests/` 应让 `pip install` 步骤显示 `CACHED`。首次构建、基础镜像更新、修改 `backend/pyproject.toml` 或切换包源时，依赖层可能需要重建。此时 pip 可复用构建器保存的下载缓存。清理构建缓存或换机器后可能需要重新下载。
+
+如需指定公开的 PyPI 镜像，在部署机的 `.env` 中固定 `BACKEND_PIP_INDEX_URL`。留空使用默认包源。构建参数可能出现在镜像历史中，请勿填写带有凭据的地址。
+
+更新整个项目时运行以下命令。
 
 ```bash
 docker compose up --build -d --wait
+```
+
+停止服务时运行以下命令。
+
+```bash
 docker compose down
 ```
 

@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import type { MapPublicView, MapSpot } from '../../../api/maps';
 import type { AgentSummary, RunState } from '../../../api/simulation';
-import { resolveSpriteSheetSpec } from './asset-registry';
+import { resolveSpriteSheetSpec, spritePortraitStyle } from './asset-registry';
 import { groupsForMap } from './campus-layout';
 
 interface DirectoryProps {
@@ -15,8 +15,8 @@ interface DirectoryProps {
 }
 
 function Portrait({ agent }: { agent: AgentSummary }) {
-  const { url } = resolveSpriteSheetSpec(agent.sprite_key);
-  return <span aria-hidden className="atlas-avatar" style={{ backgroundImage: `url("${url}")` }} />;
+  const spec = resolveSpriteSheetSpec(agent.sprite_key);
+  return <span aria-hidden className="atlas-avatar" style={spritePortraitStyle(spec)} />;
 }
 
 export function CampusDirectory({ run, map, spots, selected, onAgent, onLocation, locationId }: DirectoryProps) {
@@ -87,6 +87,7 @@ export function CampusDirectory({ run, map, spots, selected, onAgent, onLocation
         <div><strong>{focus.name}</strong><small>{here?.is_open ? '开放' : '关闭'}</small>
           <span>{roomNames.get(focus.arena_id)} · {present.length} 人停留
             {focus.capacity !== null && ` · 标注容量 ${focus.capacity}`}</span>
+          {focus.info_text && <span className="atlas-place-info" data-testid="atlas-place-info">{focus.info_text}</span>}
           {present.length > 0 && <span>{present.map(a => a.name).join('、')}</span>}
           {here?.notes?.length ? <span>留言 {here.notes.length} 条</span> : null}
         </div>

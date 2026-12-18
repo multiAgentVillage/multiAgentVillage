@@ -4,11 +4,12 @@ Static map assets live outside runs.config_snapshot and RunView.
 """
 from __future__ import annotations
 
+from collections.abc import Mapping, Sequence
 from functools import lru_cache
 import json
 from math import floor
 from pathlib import Path
-from typing import Annotated
+from typing import Annotated, Any
 
 from pydantic import Field, StrictBool, StrictInt, StrictStr, model_validator
 
@@ -54,6 +55,11 @@ class MapSpot(ContractModel):
     position: PixelPoint
     capacity: NonNegativeInt | None = None
     default_tags: tuple[StrictStr, ...] = ()
+    slots: tuple[TileCoord, ...] = ()
+    info_text: Annotated[StrictStr, Field(min_length=1, max_length=200)] | None = None
+
+    def effective_slots(self) -> tuple[TileCoord, ...]:
+        return self.slots if self.slots else (self.tile,)
 
 
 class MapSummary(ContractModel):
@@ -133,6 +139,18 @@ class GridMapManifest(MapPublicView):
             expected_y = (ty + 0.5) * self.tile_size_px
             if abs(spot.position.x - expected_x) > 1e-6 or abs(spot.position.y - expected_y) > 1e-6:
                 raise ValueError(f"Spot {spot.location_id} pixel position does not match tile center")
+            seen_slots: set[tuple[int, int]] = set()
+            for slot in spot.slots:
+                sx, sy = slot.x, slot.y
+                if (sx, sy) in seen_slots:
+                    raise ValueError(f"Spot {spot.location_id} has duplicate slot ({sx}, {sy})")
+                seen_slots.add((sx, sy))
+                if not (0 <= sx < self.width_tiles and 0 <= sy < self.height_tiles):
+                    raise ValueError(f"Spot {spot.location_id} slot ({sx}, {sy}) out of bounds")
+                if self.collision_grid[sy][sx] != 0:
+                    raise ValueError(f"Spot {spot.location_id} slot ({sx}, {sy}) is blocked")
+                if self.arena_grid[sy][sx] != spot.arena_id:
+                    raise ValueError(f"Spot {spot.location_id} slot ({sx}, {sy}) arena_id does not match arena_grid")
         return self
 
     def spot_map(self) -> dict[str, MapSpot]:
@@ -234,3 +252,38 @@ def list_maps() -> tuple[MapSummary, ...]:
 
 def get_map_public_view(map_id: str) -> MapPublicView:
     return load_map_manifest(map_id).public_view()
+
+
+def assign_initial_agent_positions(
+    manifest: GridMapManifest,
+    agents_cfg: Sequence[Mapping[str, Any]],
+) -> dict[str, dict[str, float | int | str | None]]:
+    """Deterministically stagger initial positions across spot slots by agent_id."""
+    spots = manifest.spot_map()
+    grouped: dict[str, list[str]] = {}
+    for entry in agents_cfg:
+        if not isinstance(entry, Mapping):
+            continue
+        agent_id = entry.get("agent_id")
+        init_loc = entry.get("initial_location_id") or entry.get("location_id")
+        if not isinstance(agent_id, str) or not isinstance(init_loc, str):
+            continue
+        if init_loc not in spots:
+            continue
+        grouped.setdefault(init_loc, []).append(agent_id)
+
+    assigned: dict[str, dict[str, float | int | str | None]] = {}
+    for loc_id, agent_ids in grouped.items():
+        spot = spots[loc_id]
+        slots = spot.effective_slots()
+        for idx, agent_id in enumerate(sorted(agent_ids)):
+            slot = slots[idx % len(slots)]
+            center = manifest.tile_center(slot.x, slot.y)
+            assigned[agent_id] = {
+                "x": center["x"],
+                "y": center["y"],
+                "tile_x": slot.x,
+                "tile_y": slot.y,
+                "arena_id": spot.arena_id,
+            }
+    return assigned

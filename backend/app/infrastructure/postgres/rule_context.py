@@ -357,11 +357,15 @@ class PostgresRuleContextReader:
 
             actor_arena, actor_tile = _agent_arena_tile(actor, locations_by_id)
             arena_name: str | None = None
+            arena_environment_info: list[str] = []
             if schema_version == 3 and actor_arena and isinstance(config.get("map_id"), str):
                 try:
                     manifest = load_map_manifest(config["map_id"])
                     arena_meta = next((a for a in manifest.arenas if a.arena_id == actor_arena), None)
                     arena_name = arena_meta.name if arena_meta is not None else None
+                    for spot in manifest.spots:
+                        if spot.arena_id == actor_arena and spot.info_text:
+                            arena_environment_info.append(f"[{spot.name}] {spot.info_text}")
                 except MapNotFoundError:
                     arena_name = None
 
@@ -615,6 +619,7 @@ class PostgresRuleContextReader:
             tile=actor_tile,
             nearby_agents=nearby_agents,
             nearby_notes=nearby_notes,
+            arena_environment_info=tuple(arena_environment_info),
             known_activities=known_activities,
             active_conversation=active_conversation,
             retrieved_memories=retrieved_memories,

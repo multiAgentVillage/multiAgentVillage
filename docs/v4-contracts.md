@@ -114,12 +114,83 @@
 
 ## 3. Stage 6 详细契约（清华园地图、可爱像素角色与前端遮挡治理 · Issue `#3`）
 
-> **状态**：`⏳ 待 Stage 6 开工前通过 /grill-me → /plan 冻结`
+> **状态**：`✅ 已冻结（2026-12-17，分支 feat/stage6-tsinghua-map-ui，关联 Closes #3）`
 
-本阶段开工前需冻结的契约要点：
-- `tsinghua-grid-v1` 地图尺寸、核心地标命名、宿舍独立房间 `arena_id` 与交互点清单；
-- 新像素角色精灵尺寸、四向帧布局、`asset-registry.ts` 注册契约与素材许可台账；
-- 前端工作台与地图叠加层的图层 `z-index` 层级规范及多分辨率（1280 / 1440 / 宽屏）防遮挡验收标准。
+### 3.1 零迁移、零新枚举与向后兼容边界
+- **数据库迁移**：维持 Alembic head 为 `0005_memory_embeddings`，零新增数据库迁移，严禁修改 `0001`–`0005`。
+- **事件与命令枚举**：不新增任何 `EventType` 或 `CommandKind`。
+- **向后兼容**：完整保留 `campus-grid-v1`（含 `drawCampusFloor` 精细地板与「专注地图」）及既有 `demo8`、`demo8_hybrid`、`town25` 预设；完整保留历史 `schema_version=1/2` 运行的只读查看、运行与 Stage 5 零 LLM 回放兼容。
+- **版权与仓库隔离红线**：外置正版素材源目录 `assets_external/` 与编译产物目录 `frontend/public/skins/` 严格写入 `.gitignore`，**严禁提交任何 Hana Caraka 原图或派生像素至公开 GitHub**；`frontend/.dockerignore` 不拦截 `public/skins/`，确保本地开发与演示服 Docker 打包自动启用外置皮肤。严禁向任何 AI 模型输入第三方商业原图。
+
+### 3.2 `tsinghua-grid-v1` 静态格子地图契约
+- **基本规格**：
+  - `map_id = "tsinghua-grid-v1"`，`version = 1`，`name = "浓缩清华园地图 v1"`；
+  - `width_tiles = 84`，`height_tiles = 56`（`2688×1792 px`，3:2 比例），`tile_size_px = 32`，`ms_per_tile = 280`，`tiled_map_url = "/maps/tsinghua-grid-v1/tiled.json"`；
+  - 静态外置存储于 `backend/app/assets/maps/tsinghua-grid-v1/manifest.json` 与 `frontend/public/maps/tsinghua-grid-v1/tiled.json`（及开源 `tileset.png` + `landmarks/*.png`），严禁将 `collision_grid` / `arena_grid` 塞入 `runs.config_snapshot` 或 `RunView`。
+- **空间格局与垂直中轴不变量**：
+  - 约 45% 室内 2.5D 立体剖面建筑（全建筑统一采用 Otterisk 四步房梁体系：`Beam 1.png` 光滑方向受光梁 → `Beam 5.png` 仅 90° 拐角/T 字口突出榫头 → `Column.png` 侧壁落地墙脚板 → `Beam ext.png` 长梁中间轻微破形断开；双格北墙、老馆双层复式夹层与贴合东西墙根并向二楼透视侵入的双侧木楼梯，以及全部 6 栋建筑阶梯破形外廓）+ 55% 室外初秋园林水景（整体绿色基底 + 橘金点缀，道路边缘与草地以 47-tile 泥土锯齿带+碎石自然过渡，大草坪四角倒角与中轴八角小广场破形，荷塘西北 100% 满流道对称动态瀑布，南侧贯穿式早秋银杏大道连贯「照澜园 ↔ 银杏林荫西段 ↔ 二校门 ↔ 银杏林荫东段 ↔ 清华学堂」）；
+  - **严格南北垂直中轴（`center_x = 42.0`，偏差 ≤ 1 格）**：南侧 **2.5D 清华二校门**（`10×6`，`x: 37..46, y: 45..50`）↔ 中央 **大草坪 & 告示广场**（`x: 28..54, y: 19..41`，鹅卵石中轴主大道 `x: 40..43` + 中心八角广场）↔ 北侧 **2.5D 清华大礼堂红砖穹顶**（`14×8`，`x: 35..48, y: 0..8` + 阶梯双翼礼堂大厅 `x: 31..52, y: 8..18`，严格 `y=8.0` 零重叠、零底边裁切）共轴排布；
+  - **师生宿舍物理隔离（西苑书案至 301 书桌直线距离 68.2 格 > 50 格红线）**：西南角独立教师建筑 **照澜园**（`x: 2..20, y: 42..53`，中央垂花门厅微凸破形，2 间教授套间均内配精简独立洗漱隔间）与东北角单栋学生建筑 **紫荆学生宿舍楼**（`x: 55..81, y: 1..25`）对角分离；全部 39 棵树木通过几何净空校验，绝不飘浮于道路或建筑墙体之上。
+- **8 大分区（Sectors）/ 22 个区域（Arenas）/ 54 个语义 `location_id` / 259 个互不重叠可通行物理 `slots`（座位与床位直接落于座椅/沙发/床体之上）**：
+  1. `old-library`（双层复式老馆图书馆，NW `x: 2..27, y: 2..18`，5 语义点 / 41 槽）：`old-library-hall`（`old-lib-stacks` 8 槽、`old-lib-desks` 20 槽覆盖全部一二层阅览椅位、`old-lib-reading-corner` 4 槽含绿沙发座）、`old-library-carrel`（`old-lib-carrel-desks` 6 槽、`old-lib-carrel-shelves` 3 槽）。
+  2. `auditorium`（清华大礼堂，N-Center `x: 31..52, y: 7..18`，3 语义点 / 20 槽）：`auditorium-hall`（`auditorium-stage` 4 槽、`auditorium-seats` 12 槽覆盖全部观众席座位、`auditorium-hearth` 4 槽含壁炉与绿沙发座）。
+  3. `zijing-dorm`（紫荆学生宿舍楼，NE 单栋 `x: 55..81, y: 1..25`，18 语义点 / 61 槽，床位/书桌/洗漱台功能分离且独立房间独立 `arena_id`）：
+     - `zijing-dorm-hall`（`dorm-bulletin` 3 槽、`dorm-lobby-lounge` 6 槽含大厅绿沙发座）；
+     - `zijing-washroom`（`dorm-washroom-sinks` 4 槽、`dorm-washroom-shower` 4 槽）；
+     - `dorm-undergrad-301` / `302` / `303`（纯编号命名，各拆 `beds` 4 槽直接落于 4 张床体 + `desk` 书桌椅位；其中 `dorm-303-beds` 第 4 槽 `(80, 7)` 预留给 Stage 9 玩家化身）；
+     - `dorm-grad-201` / `202` / `203`（各自独立 `bed` 床体 1 槽 + `study`/`desk` 书桌与书架 3–4 槽）；
+     - `dorm-counselor-101`（`dorm-counselor-101-bed` 床体 1 槽 + `dorm-counselor-101-office` 办公桌/谈心绿沙发/公告板 6 槽）。
+  4. `lotus-pond`（荷塘月色 · 水木清华，W `x: 2..27, y: 20..39`，5 语义点 / 26 槽）：`shuimu-lotus-pond`（`lotus-pavilion` 6 槽、`lotus-stone-bridge` 6 槽、`lotus-wood-walkways` 6 槽、`lotus-waterfall-view` 4 槽、`lotus-shore-bench` 4 槽）。
+  5. `tsinghua-grounds`（二校门 · 大草坪 · 贯穿银杏大道，Center & South，5 语义点 / 30 槽）：`great-lawn-plaza`（`great-lawn-center` 6 槽、`plaza-notice-board` 4 槽、`plaza-benches` 8 槽优先落于石栏椅位）、`second-gate-ginkgo`（`second-gate-arch` 6 槽、`ginkgo-promenade` 6 槽）。
+  6. `zijing-canteen`（紫荆园食堂，E `x: 57..81, y: 28..39`，5 语义点 / 33 槽）：`zijing-dining-hall`（`canteen-counter` 6 槽、`canteen-kitchen` 5 槽、`canteen-dining-tables` 12 槽覆盖圆桌与长桌全部餐椅）、`zijing-coffee-corner`（`canteen-coffee-bar` 4 槽、`canteen-coffee-lounge` 6 槽含绿沙发与侧沙发座）。
+  7. `tsinghua-xuetang`（清华学堂，SE `x: 56..81, y: 42..53`，6 语义点 / 29 槽）：`xuetang-classroom`（`xuetang-podium` 3 槽、`xuetang-notice` 2 槽、`xuetang-bookshelf` 2 槽、`xuetang-desks` 12 槽覆盖全部课桌椅）、`xuetang-seminar`（`xuetang-seminar-table` 6 槽、`xuetang-seminar-shelves` 4 槽）。
+  8. `zhaolan-courtyard`（照澜园 · 教师宿舍，SW 独立建筑 `x: 2..20, y: 42..53`，7 语义点 / 19 槽）：`zhaolan-hall`（`zhaolan-hall-tea` 3 槽）、`zhaolan-prof-1` / `zhaolan-prof-2`（各自独立 `bed` 床体 1 槽、`study` 书案书架 5 槽、`wash` 独立洗漱台 2 槽）。
+- **连通性、软槽位与静态环境信息契约**：
+  - 全部 54 个语义点与 259 个物理 `slots` 均须 `collision == 0`、`arena_grid == spot.arena_id`、全局两两互不重叠，且经 4 邻域正交 A\* 100% 连通；床头枕位保持 `collision == 1` 防止 A\* 穿床抄近路，床体/沙发座垫格放开可通行以保证角色直接落位在座位与床位上；
+  - `MapSpot` 增加可选字段 `slots: tuple[TileCoord, ...] = ()` 与 `info_text: str | None = None`（旧地图如 `campus-grid-v1` 缺省自动退化为单格 `(spot.tile,)` 原行为）；
+  - **后端软槽位分配（零新锁、零新表）**：`CampusWorld` 在现有 `runs` 行排他锁内优先分配无人占据且无人正在 `MOVE` 前往的空闲槽位，全满时软降级至人数最少槽位（绝不因满员拒绝 `MOVE`），同目的地续行保持原槽位、路径与 `plan_version`。格子地图移动中改道且已在新槽位中心时，依次记录 `ActionInterrupted` 与 `AgentArrived`，以便回放还原语义地点。开局共享 `initial_location_id` 时，`PostgresRunCreationStore` 与 `ReplayWorldState.from_config_snapshot` 均调用 `maps.assign_initial_agent_positions` 按 `agent_id` 的 Unicode 码点升序错开分配。前端回放直接读取 `ReplayMetaView.initial_state` 中的权威坐标，保证 Stage 5 有无快照时逐字段等价。
+  - **两层环境信息分工**：静态只读 `info_text` 仅做到语义 `location_id` 级（13 处核心信息载体），进入同 `arena_id` 时通过 `DecisionContext.arena_environment_info` 以只读板块 `【当前区域环境概况（只读）】` 展示进 Prompt，严禁写入 `location.state["notes"]` 或 `memories` 表；动态环境便签 100% 复用现有 `location_notes` / `nearby_notes` 且无地点白名单限制，实体可拾取线索留给 Stage 8。
+
+### 3.3 双轨合规皮肤与角色精灵契约
+- **开源默认皮肤（公开仓库常驻，零外部版权依赖）**：
+  - 地图：`frontend/public/maps/tsinghua-grid-v1/{tiled.json, tileset.png}` + 3 个项目原创 2.5D 3/4 俯视暖色协调清华地标贴图 `frontend/public/maps/tsinghua-grid-v1/landmarks/{second-gate-base, second-gate-lintel, auditorium-dome, lotus-pavilion-base, lotus-pavilion-roof}.png`（统一 2.5D 俯视角度、暖棕炭轮廓与地面投影，双轨皮肤共享）；
+  - 角色：`frontend/public/sprites/{default, student-1..student-25}.png`（`96×128`，`3×4` 帧，每帧 `32×32`，行序 `down / left / right / up`）。
+- **外置 Hana 皮肤（仅本地/演示服，`.gitignore` 屏蔽 `frontend/public/skins/hana/`）**：
+  - 由一键确定性脚本 `scripts/build_hana_skin.py` 从 `assets_external/hana_caraka/` 与验证词典 `scripts/hana_tile_dict.json` 编译输出：
+    - `skin.json`（版本 3、地图覆层路径、8 帧水波参数、4 帧 `64×128` 满槽荷塘瀑布参数与精灵表布局元数据）；
+    - `maps/tsinghua-grid-v1/{base.png, foreground.png, water-frames.png, waterfall-frames.png}`（`2688×1792` 2.5D 精拼底图/前景、8 帧 `32×32` 荷塘动态水波图集与 4 帧 `64×128` 满流道荷塘瀑布图集，运行暂停/断线/回放暂停时水波与瀑布同帧冻结）；
+    - `sprites/{default, student-1..student-25}.png`（`320×160`，原生完整 `8×4` 帧，每帧 `40×40`，`frameRate = 10`，行序 `down / left / right / up`，左向由右向水平镜像补齐，脚底统一基线对齐防裁帽；`student-1`/`student-2` 教授采用非秃头儒雅眼镜西装学者造型与学生明显区分）。
+- **自动探测与无感降级**：
+  - `frontend/vite.config.ts` 在 dev/build 期检测 `public/skins/hana/skin.json` 是否存在，通过 `define.__HANA_SKIN_MANIFEST__` 静态注入（缺失时为 `null`，浏览器严格 0 个 404 请求与 0 控制台报错；兼容纯 Node 单元测试）；
+  - 支持 URL 参数 `?skin=default` 随时强制切换为开源默认皮肤验收；
+  - `asset-registry.ts` 暴露统一 `spritePortraitStyle(spec)` 助手，供主工作台角色列表与「专注地图」`CampusDirectory` 按当前生效皮肤动态裁切正面像素头像。
+
+### 3.4 后端清华园全核心模板预设与编辑器联动契约
+- **`GET /templates/campus-v3?preset=` 预设清单**：
+  - 完整保留既有 `demo8`、`demo8_hybrid`、`town25`（绑定 `campus-grid-v1`）；
+  - 新增清华园全核心预设（绑定 `tsinghua-grid-v1`，**全员 `tier = "core"`、0 `background` 角色**，`max_input_tokens_per_call = 8000`）：
+    - `tsinghua17_hybrid`（主打，`simulation_mode = "hybrid"`，`max_model_requests = 1200`，共 **17 名全核心 AI 角色**：2 名教授入住照澜园西/东苑单间 + 1 名辅导员入住 101 单间 + 3 名研博生入住 201–203 单间 + 11 名本科生分住 `dorm-301-beds`(4人)/`dorm-302-beds`(4人)/`dorm-303-beds`(3人，开局确定性错开并预留 `(80, 7)` 空床给 Stage 9 玩家化身)）；
+    - `tsinghua17`（纯规则，`simulation_mode = "rule"`，同 17 名全核心角色与清华园空间格局，用于零 LLM 验证与离线回放）。
+- **前端实验编辑器（`ExperimentEditor.tsx`）**：顶部工具条收束为单行紧凑布局（「新建清华园 17 人混合」主按钮 + 「清华园 17 人纯规则」次按钮 + 「更多地图与预设」下拉 + 「打开已保存实验」下拉），草稿内地图只读展示。
+- **大模型 Prompt 排版与字符预算契约（`backend/app/cognition/prompts.py`）**：
+  - 不使用两阶段地点折叠，直接全量展示 54 个语义开放地点；
+  - 决策 Prompt 严格保持 `【相关记忆（Top-K）】` 位于 `【可前往地点】` 之前（规划 Prompt 保持 `【近期关键记忆】` 位于 `【可前往地点】` 之前），并在 `【当前区域公开环境便签】` 之前按需展示只读板块 `【当前区域环境概况（只读）】`；
+  - `tsinghua17` / `tsinghua17_hybrid` 预设配置 `max_input_tokens_per_call = 8000`，按 54 个开放地点、8 条日程、6 名周边角色、6 条便签、4 个活动及 12 条记忆的满载样本验证决策与规划 Prompt 无尾部截断。已保存配置、旧运行及用户手动设置的输入上限保持原值。
+
+### 3.5 前端图层层级规范与多分辨率防遮挡契约
+- **Phaser 3 内部 Depth 分段规范（含 Stage 7 / 8 / 9 预留）**：
+  - `0..9`：室外动态水波动画层（`depth = 5`）；
+  - `10..49`：地图地面/墙体/家具静态层（Hana `base.png = 10`；开源 Tiled `10 / 20 / 30 / 40`）；
+  - `50..69`：地标底座与低矮装饰；
+  - `70..89`：**预留 Stage 8 地面世界物体渲染带**；
+  - `90..99`：地点标记、定位光环与角色选中光环；
+  - `100..4999`：按 `100 + worldY` 实时 Y-sort 排序的角色精灵（含未来 Stage 9 玩家化身）与高门廊/亭顶/树冠前景（如二校门上楣实现穿门遮挡、荷塘亭顶实现入亭遮挡）；
+  - `5000..5999`：**预留 Stage 7 昼夜天色滤镜与夜晚暖光晕渲染带**（严格位于地图/角色/树冠之上、全部 HTML/DOM 叠加层之下）。
+- **CSS `--z-*` 分层令牌规范**：
+  - 画布 `.campus-stage-shell` 施加 `isolation: isolate`，内部严格分级：`--z-map-canvas: 0` < `--z-map-labels: 10` < `--z-map-agents: 20` < `--z-map-bubbles: 30` < `--z-map-tooltip: 40` < `--z-map-mask: 50`；
+  - 页面级「专注地图」遮罩统一降至 `--z-focus-atlas: 900`（严格低于 Ant Design 默认 `Drawer/Modal = 1000`、`Select = 1050`、`Tooltip = 1070`）；
+  - 角色活动悬停提示提升至 `--z-map-tooltip` 层，且角色贴近画布顶边（`screenY < 96`）时自动下翻防截断；头顶 Emoji / 叠人徽章偏移按皮肤帧高（`40px` vs `32px`）自适应防遮脸；窄画布对话气泡最大宽度按 `min(228px, 44%)` 与 `bubble-layout.ts` 同步估算。
+- **多分辨率验收口径**：在 Chromium `1280×720`、`1440×900`、宽屏展开与「专注地图」四种视口下均无 UI 遮挡、无意外横向滚动条、工具栏 Tooltip 可正常弹出、名牌与气泡零重叠、0 控制台报错、0 HTTP ≥ 400。
 
 ---
 

@@ -1,8 +1,9 @@
 import { useImperativeHandle, useLayoutEffect, useRef } from 'react';
 import type { Ref } from 'react';
+import { resolveSpriteSheetSpec } from './asset-registry';
 import type { OverlayContentSnapshot } from './CampusPhaserScene';
 import { COMPACT_ZOOM_THRESHOLD } from './nameplate-layout';
-import { formatCompactActivityBadge } from './overlay-helpers';
+import { formatCompactActivityBadge, resolveTooltipPlacement } from './overlay-helpers';
 import type { ProjectedOverlayFrame } from './types';
 
 export interface MapOverlayHandle {
@@ -63,6 +64,8 @@ export function MapOverlayLayer({
       el.dataset.phase = proj.phase;
       el.dataset.actionId = proj.actionId ?? '';
       el.dataset.spriteKey = proj.spriteKey;
+      el.dataset.tooltipPlacement = resolveTooltipPlacement(proj.screenY);
+      el.style.setProperty('--badge-min-top', `${Math.ceil(3 - proj.screenY)}px`);
       if (proj.sharedCount) el.dataset.sharedCount = String(proj.sharedCount);
       else if (el.hasAttribute('data-shared-count')) delete el.dataset.sharedCount;
 
@@ -83,6 +86,7 @@ export function MapOverlayLayer({
       }
       el.style.visibility = 'visible';
       el.style.transform = `translate3d(${proj.screenX}px, ${proj.screenY}px, 0)`;
+      el.style.width = `${proj.width}px`;
       el.style.opacity = proj.opacity.toFixed(3);
       el.dataset.frozen = String(frame.frozen);
       el.dataset.tail = proj.tailSide;
@@ -112,8 +116,16 @@ export function MapOverlayLayer({
     }
   }, [content]);
 
+  const spriteFrameHeight = resolveSpriteSheetSpec('default').frameHeight;
+
   return (
-    <div ref={overlayRootRef} className="map-dom-overlay" data-zoom-tier="normal" aria-live="polite">
+    <div
+      ref={overlayRootRef}
+      className="map-dom-overlay"
+      data-zoom-tier="normal"
+      data-sprite-height={String(spriteFrameHeight)}
+      aria-live="polite"
+    >
       {/* Area & spot labels */}
       <div className="map-overlay-labels">
         {content.labels.map((label) => (

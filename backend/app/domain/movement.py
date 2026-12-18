@@ -196,12 +196,14 @@ def grid_route(
     manifest: GridMapManifest,
     start_tile: tuple[int, int],
     target_location_id: str,
+    *,
+    target_tile: tuple[int, int] | None = None,
 ) -> list[dict] | None:
     """Compute a single compressed ActionSegment via deterministic orthogonal A*."""
     spot = manifest.spot(target_location_id)
     if spot is None:
         return None
-    goal = (spot.tile.x, spot.tile.y)
+    goal = target_tile if target_tile is not None else (spot.tile.x, spot.tile.y)
     tiles = grid_astar(manifest, start_tile, goal)
     if tiles is None:
         return None
@@ -256,21 +258,28 @@ def redirect_grid_route(
     action: dict,
     sim_time_ms: int,
     target_location_id: str,
+    *,
+    target_tile: tuple[int, int] | None = None,
 ) -> list[dict] | None:
     """Reroute from an in-flight position without visual jumps or corner clipping."""
     spot = manifest.spot(target_location_id)
     if spot is None:
         return None
     if sim_time_ms >= action["ends_at_ms"]:
+        segments = action.get("segments") or []
+        if segments and segments[-1].get("path"):
+            end_pos = segments[-1]["path"][-1]
+            end_tile = nearest_walkable_tile(manifest, float(end_pos["x"]), float(end_pos["y"]))
+            return grid_route(manifest, end_tile, target_location_id, target_tile=target_tile)
         end_spot = manifest.spot(action["to_location_id"])
         if end_spot is None:
             return None
-        return grid_route(manifest, (end_spot.tile.x, end_spot.tile.y), target_location_id)
+        return grid_route(manifest, (end_spot.tile.x, end_spot.tile.y), target_location_id, target_tile=target_tile)
 
     raw_pos = action_position(action, sim_time_ms)
     turn_pos = {"x": float(raw_pos["x"]), "y": float(raw_pos["y"])}
     snap_tile = nearest_walkable_tile(manifest, turn_pos["x"], turn_pos["y"])
-    goal_tile = (spot.tile.x, spot.tile.y)
+    goal_tile = target_tile if target_tile is not None else (spot.tile.x, spot.tile.y)
     tiles = grid_astar(manifest, snap_tile, goal_tile)
     if tiles is None:
         return None

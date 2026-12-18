@@ -104,6 +104,52 @@ function makeMeta(durationMs: number, totalSeq: number, schemaVersion = 3): Repl
   };
 }
 
+test('Stage 6 replays server beds, continued MOVE and immediate slot arrival across keyframes', () => {
+  const meta = makeMeta(20000, 6);
+  meta.map_id = meta.initial_state.map_id = 'tsinghua-grid-v1';
+  const [a, b] = meta.initial_state.agents;
+  const bed = { location_id: 'dorm-303-beds', location_name: '303宿舍床位', arena_id: 'dorm-undergrad-303' };
+  Object.assign(a, bed, { position: { x: 2384, y: 144 }, current_goal: 'xuetang-desks' });
+  Object.assign(b, bed, { position: { x: 2448, y: 144 } });
+  meta.initial_state.locations = [
+    { ...bed, name: bed.location_name, position: a.position, is_open: true, notes: [] },
+    { location_id: 'bridge', name: '石桥', arena_id: 'pond', position: { x: 688, y: 944 }, is_open: true, notes: [] },
+  ];
+  const decision = { agent_id: 'a1', action: 'MOVE', target: 'bridge', source: 'model' };
+  const events = [
+    makeEvent(1, 'DecisionRecorded', 0, { ...decision, target: 'tea' }),
+    makeEvent(2, 'ActionStarted', 0, {
+      agent_id: 'a1', action_id: 'walk', type: 'MOVE', from_location_id: bed.location_id,
+      to_location_id: 'tea', started_at_ms: 0, ends_at_ms: 20000,
+      segments: [{ route_id: 'walk', duration_ms: 20000, path: [a.position, { x: 400, y: 1500 }] }],
+    }),
+    makeEvent(3, 'DecisionRecorded', 100, { ...decision, target: 'tea' }),
+    makeEvent(4, 'DecisionRecorded', 16520, decision),
+    makeEvent(5, 'ActionInterrupted', 16520, {
+      agent_id: 'a1', action_id: 'walk', reason: 'redirected',
+      position: { x: 752, y: 944, tile_x: 23, tile_y: 29, arena_id: 'pond' },
+    }),
+    makeEvent(6, 'AgentArrived', 16520, { agent_id: 'a1', action_id: 'instant', location_id: 'bridge' }),
+  ];
+  for (const stride of [2, 250]) {
+    const store = new ReplayTimelineStore(meta, { keyframeStride: stride });
+    store.appendEvents(events);
+    assert.deepEqual(store.projectAtSeq(0).run.agents, meta.initial_state.agents);
+    const moving = store.projectAtSeq(3).run.agents[0];
+    assert.equal(moving.plan_version, 1);
+    assert.equal(moving.action?.action_id, 'walk');
+    assert.equal(moving.current_goal, 'tea');
+    const arrived = store.projectAtSeq(6).run.agents[0];
+    assert.equal(arrived.location_id, 'bridge');
+    assert.equal(arrived.location_name, '石桥');
+    assert.equal(arrived.arena_id, 'pond');
+    assert.deepEqual(arrived.position, { x: 752, y: 944 });
+    assert.equal(arrived.plan_version, 2);
+    assert.equal(arrived.action, null);
+    assert.equal(arrived.current_goal, 'xuetang-desks');
+  }
+});
+
 test('projects MOVE interpolation, TALK lock, WAIT location_note, and unknown future events safely', () => {
   const events: DomainEvent[] = [
     makeEvent(1, 'RunStarted', 0, { status: 'RUNNING', run_epoch: 0 }),

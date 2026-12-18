@@ -732,13 +732,81 @@ class CampusWorld:
             return "actor_busy"
         return None
 
+    def _select_target_slot(
+        self,
+        agent: AgentRuntime,
+        target_location_id: str,
+        manifest: GridMapManifest,
+    ) -> tuple[int, int] | None:
+        """Select a walkable target slot with soft degradation (never blocks MOVE)."""
+        spot = manifest.spot(target_location_id)
+        if spot is None:
+            return None
+        slots = spot.effective_slots()
+        if len(slots) <= 1:
+            return (slots[0].x, slots[0].y)
+
+        slot_coords = [(slot.x, slot.y) for slot in slots]
+        slot_set = set(slot_coords)
+        counts: dict[tuple[int, int], int] = {coord: 0 for coord in slot_coords}
+
+        for other in self.agents.values():
+            if other.agent_id == agent.agent_id:
+                continue
+            if other.action_id and other.action_type == "MOVE":
+                if other.action_payload.get("to_location_id") == target_location_id:
+                    segments = other.action_payload.get("segments") or []
+                    if segments and segments[-1].get("path"):
+                        end_pt = segments[-1]["path"][-1]
+                        reserved_tile = manifest.pixel_to_tile(float(end_pt["x"]), float(end_pt["y"]))
+                        if reserved_tile in slot_set:
+                            counts[reserved_tile] += 1
+                            continue
+                    default_coord = (spot.tile.x, spot.tile.y)
+                    if default_coord in slot_set:
+                        counts[default_coord] += 1
+            else:
+                _, other_tile = self._agent_arena_and_tile(other)
+                if other_tile in slot_set:
+                    counts[other_tile] += 1
+
+        currently_moving = bool(agent.action_id and agent.action_type == "MOVE")
+        if currently_moving:
+            raw_pos = action_position(agent.current_action(), self.sim_time_ms)
+            actor_tile: tuple[int, int] | None = manifest.pixel_to_tile(float(raw_pos["x"]), float(raw_pos["y"]))
+        else:
+            _, actor_tile = self._agent_arena_and_tile(agent)
+        if actor_tile is None:
+            actor_tile = (spot.tile.x, spot.tile.y)
+
+        avoid_self_tile = not currently_moving and agent.location_id is None
+        best_idx = min(
+            range(len(slot_coords)),
+            key=lambda idx: (
+                1 if (avoid_self_tile and slot_coords[idx] == actor_tile) else 0,
+                counts[slot_coords[idx]],
+                abs(slot_coords[idx][0] - actor_tile[0]) + abs(slot_coords[idx][1] - actor_tile[1]),
+                idx,
+            ),
+        )
+        return slot_coords[best_idx]
+
     def _proposed_route(self, agent: AgentRuntime, target: str) -> list[dict] | None:
         if self._schema_version() == 3:
             manifest = self._grid_manifest()
             if manifest is None:
                 return None
+            target_tile = self._select_target_slot(agent, target, manifest)
+            if target_tile is None:
+                return None
             if agent.action_id and agent.action_type == "MOVE":
-                return redirect_grid_route(manifest, agent.current_action(), self.sim_time_ms, target)
+                return redirect_grid_route(
+                    manifest,
+                    agent.current_action(),
+                    self.sim_time_ms,
+                    target,
+                    target_tile=target_tile,
+                )
             _, tile = self._agent_arena_and_tile(agent)
             if tile is None and agent.location_id:
                 spot = manifest.spot(agent.location_id)
@@ -746,7 +814,7 @@ class CampusWorld:
                     tile = (spot.tile.x, spot.tile.y)
             if tile is None:
                 return None
-            return grid_route(manifest, tile, target)
+            return grid_route(manifest, tile, target, target_tile=target_tile)
         routes = self.config_snapshot.get("routes", [])
         if agent.action_id and agent.action_type == "MOVE":
             return redirect_route(routes, agent.current_action(), self.sim_time_ms, target)
@@ -1199,6 +1267,13 @@ class CampusWorld:
             if schedule_id is not None and schedule_id not in completed:
                 completed.append(schedule_id)
             self._remove_from_dynamic_schedule(agent, schedule_id)
+            # A redirect can land exactly on a slot centre. The interrupted
+            # action records the physical position, this records the new spot.
+            if previous_moving and self._schema_version() == 3:
+                events.append(self._draft(EventType.AGENT_ARRIVED, {
+                    "agent_id": agent.agent_id, "action_id": f"action-{uuid4().hex}",
+                    "location_id": agent.location_id, "schedule_id": schedule_id,
+                }, command.command_id))
             return tuple(events)
 
         duration = sum(segment["duration_ms"] for segment in segments)

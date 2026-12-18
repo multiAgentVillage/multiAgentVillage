@@ -628,10 +628,300 @@ def _build_town25_config(manifest, locations: list[dict]) -> dict:
     })
 
 
-def default_v3_config(preset: Literal["demo8", "demo8_hybrid", "town25"] = "demo8") -> dict:
-    if preset not in ("demo8", "demo8_hybrid", "town25"):
+V3PresetName = Literal["demo8", "demo8_hybrid", "town25", "tsinghua17", "tsinghua17_hybrid"]
+
+
+def _build_tsinghua17_config(
+    manifest,
+    locations: list[dict],
+    *,
+    simulation_mode: Literal["rule", "hybrid"],
+) -> dict:
+    """17 all-core agents on tsinghua-grid-v1 (2 profs + 1 counselor + 3 grads + 11 undergrads)."""
+    specs = [
+        (
+            "shen-zhixing", "沈知行", "zhaolan-prof-1-study", "student-1",
+            "清华建筑与人文学院教授，居住在照澜园西苑，长期研究清华大学早期建筑与园林美学，温和博学且乐于启发后辈。",
+            ["建筑史", "清华园林", "古典文献", "跨学科对话"],
+            ["前往清华学堂与大礼堂准备跨学科讲座，并与陆明远教授及建筑系学生交流二校门与老馆空间历史"],
+            [
+                "今天大礼堂演讲台（auditorium-stage）有前沿跨学科讲座，我准备以清华老馆与二校门空间格局为例作开场发言。",
+                "住在照澜园东苑的陆明远教授也受邀在清华学堂研讨圆桌（xuetang-seminar-table）主持 AI 与人文研讨。",
+            ],
+            {"陆明远": "照澜园近邻与跨学科合作教授", "孙可": "建筑系博士生", "林夏": "常来请教古典文献的人文系硕士生"},
+            [(25000, "xuetang-podium"), (85000, "auditorium-stage"), (220000, "old-lib-reading-corner")],
+        ),
+        (
+            "lu-mingyuan", "陆明远", "zhaolan-prof-2-study", "student-2",
+            "清华计算机与人工智能系教授，居住在照澜园东苑，思维敏锐务实，关注多智能体系统与人机协作。",
+            ["人工智能", "多智能体系统", "学术研讨", "手冲咖啡"],
+            ["主持清华学堂 AI 与人文研讨会，并与博士生陈宇及沈知行教授探讨多智能体仿真实验"],
+            [
+                "今天清华学堂研讨圆桌（xuetang-seminar-table）有一场 AI 与人文研讨会，我需要和博士生陈宇确认演示提纲。",
+                "沈知行教授刚才提到大礼堂有前沿讲座，结束后可以约他在紫荆咖啡角聊合作课题。",
+            ],
+            {"沈知行": "照澜园近邻与跨学科合作教授", "陈宇": "计算机系直博生", "苏晴": "计算机系优秀本科生"},
+            [(30000, "xuetang-seminar-table"), (120000, "auditorium-stage"), (250000, "canteen-coffee-lounge")],
+        ),
+        (
+            "zhou-ning", "周宁", "dorm-counselor-101-office", "student-3",
+            "紫荆学生宿舍楼驻楼辅导员，居住在一楼 101 办公室单间，细心亲和，熟悉楼里每位本科生和研博生的近况。",
+            ["学生联络", "活动统筹", "心理谈心", "校园公益"],
+            ["在宿舍公告栏更新本周大礼堂讲座与荷塘诗会通知，并巡查紫荆楼与大草坪关心同学们的状态"],
+            [
+                "刚收到校团委通知：今天大礼堂有跨学科讲座，荷塘八角亭（lotus-pavilion）还有秋日诗会与写生，需要在宿舍公告栏同步给同学们。",
+                "303 宿舍留出了一张空床位，之后可能会迎来新加入的同学。",
+            ],
+            {"陈宇": "热心帮忙的研博骨干", "李沐": "301 宿舍活跃的新闻记者", "苏晴": "302 宿舍学委"},
+            [(15000, "dorm-bulletin"), (70000, "great-lawn-center"), (170000, "canteen-dining-tables")],
+        ),
+        (
+            "chen-yu", "陈宇", "dorm-grad-201-study", "student-4",
+            "计算机系博士生，住在紫荆楼研博 201 单间，做事条理清晰，协助陆明远教授组织算法与人文研讨会。",
+            ["多智能体研究", "开源工具", "学术分享", "读书会"],
+            ["先去老馆研习间整理研讨提纲，再前往清华学堂研讨圆桌与陆明远教授和同学们对接"],
+            [
+                "陆明远教授约我在清华学堂研讨圆桌（xuetang-seminar-table）碰头准备 AI 与人文研讨会。",
+                "老馆研习间（old-lib-carrel-desks）很适合静心核对实验数据。",
+            ],
+            {"陆明远": "博士导师", "林夏": "同楼研博好友", "苏晴": "常请教科研问题的本科生"},
+            [(20000, "old-lib-carrel-desks"), (110000, "xuetang-seminar-table"), (240000, "canteen-coffee-bar")],
+        ),
+        (
+            "lin-xia", "林夏", "dorm-grad-202-desk", "student-5",
+            "人文学院硕士生，住在紫荆楼研博 202 单间，热爱现当代文学与水木荷塘风景，是荷塘秋日诗会的发起人之一。",
+            ["现当代文学", "诗歌朗诵", "荷塘漫步", "手冲咖啡"],
+            ["去老馆查阅诗会参考集，并在荷塘八角亭主持秋日诗会与写生交流"],
+            [
+                "今天荷塘八角亭（lotus-pavilion）有秋日诗会与写生，我打算邀请喜欢摄影的李沐和画画的王悦一起来记录。",
+                "老馆二层阅览桌窗边视野极佳，可以先去整理朗诵选段。",
+            ],
+            {"沈知行": "常请教的人文系教授", "陈宇": "同楼研博好友", "王悦": "一起策划诗会写生的本科生"},
+            [(25000, "old-lib-desks"), (90000, "lotus-pavilion"), (230000, "canteen-coffee-lounge")],
+        ),
+        (
+            "sun-ke", "孙可", "dorm-grad-203-study", "student-6",
+            "建筑学院博士生，住在紫荆楼研博 203 单间，沉稳专注，随身携带速写本测绘二校门与大礼堂尺度。",
+            ["历史建筑测绘", "校园速写", "文献检索", "园林摄影"],
+            ["先到老馆藏书架借阅建筑图录，再去二校门与大礼堂现场观察秋日斜阳下的空间尺度"],
+            [
+                "沈知行教授今天在大礼堂演讲台讲清华老建筑史，我想提前去二校门牌坊（second-gate-arch）画一张实景速写带过去。",
+            ],
+            {"沈知行": "博士导师", "宋琪": "对工业与建筑设计都感兴趣的本科生"},
+            [(20000, "old-lib-stacks"), (95000, "second-gate-arch"), (190000, "auditorium-seats")],
+        ),
+        (
+            "li-mu", "李沐", "dorm-301-beds", "student-7",
+            "301 宿舍本科生，校园新媒体与校报活跃记者，好奇心强，喜欢拿着相机穿梭在紫荆食堂、大草坪和荷塘之间采风。",
+            ["校园新闻", "纪实摄影", "人物专访", "美食打卡"],
+            ["先去紫荆食堂吃早午餐并和大草坪公告牌前的同学聊新闻线索，再去荷塘和大礼堂拍摄活动素材"],
+            [
+                "今天要写一篇清华秋日校园生活纪实，大草坪公告牌、荷塘八角亭诗会和大礼堂讲座都是绝佳选题。",
+            ],
+            {"王悦": "301 同寝室兼摄影搭档", "周宁": "紫荆宿舍辅导员", "顾泽": "校刊文字搭档"},
+            [(15000, "canteen-dining-tables"), (65000, "plaza-notice-board"), (145000, "lotus-pavilion")],
+        ),
+        (
+            "wang-yue", "王悦", "dorm-301-beds", "student-8",
+            "301 宿舍本科生，美术与视觉设计爱好者，性格开朗，喜欢边喝拿铁边在水木荷塘与银杏大道写生。",
+            ["水彩写生", "海报视觉", "咖啡文化", "校园漫步"],
+            ["去紫荆咖啡吧台买一杯热拿铁，然后前往荷塘八角亭参加秋日诗会与写生"],
+            [
+                "荷塘月色今天水波清亮、银杏初黄，林夏学姐约大家在荷塘八角亭（lotus-pavilion）一起写生。",
+            ],
+            {"李沐": "301 室友与采风搭档", "林夏": "荷塘诗会组织者"},
+            [(20000, "canteen-coffee-bar"), (85000, "lotus-pavilion"), (210000, "ginkgo-promenade")],
+        ),
+        (
+            "zhao-hang", "赵航", "dorm-301-beds", "student-9",
+            "301 宿舍本科生，自动化系大三学生，作息规律踏实，课余热衷机器人控制和图书馆刷题。",
+            ["控制理论", "嵌入式硬件", "图书馆自习", "长跑"],
+            ["前往清华学堂听课自习，随后到老馆阅览桌整理实验报告"],
+            [
+                "上午在清华学堂课桌区（xuetang-desks）有专业课，下课后打算去老馆阅览桌完成控制实验代码。",
+            ],
+            {"何然": "经常一起刷题的 302 同学", "许安": "301 室友"},
+            [(18000, "xuetang-desks"), (105000, "old-lib-desks"), (200000, "canteen-counter")],
+        ),
+        (
+            "xu-an", "许安", "dorm-301-beds", "student-10",
+            "301 宿舍本科生，吉他与校园民谣社成员，性格随和幽默，常在宿舍起居厅和大草坪弹唱放松。",
+            ["民谣吉他", "音频制作", "大草坪晒太阳", "社团演出"],
+            ["先在宿舍起居厅练一会儿和弦，再去大礼堂和荷塘湖畔找灵感"],
+            [
+                "听说大礼堂今天有讲座，荷塘八角亭有诗会，想去听听大家的故事顺便构思新歌旋律。",
+            ],
+            {"赵航": "301 室友", "白露": "同样活跃于文艺社团的 303 同学"},
+            [(22000, "dorm-lobby-lounge"), (75000, "auditorium-seats"), (180000, "lotus-shore-bench")],
+        ),
+        (
+            "su-qing", "苏晴", "dorm-302-beds", "student-11",
+            "302 宿舍本科生，计算机系学委，逻辑严密又热心助人，正准备加入陆明远教授的本科生科研计划。",
+            ["算法竞赛", "系统架构", "学术研讨", "咖啡社交"],
+            ["先去清华学堂上专业课，再到研讨圆桌旁听陆明远教授和陈宇学长的 AI 研讨会"],
+            [
+                "我很想加入陆明远教授课题组，今天在清华学堂研讨圆桌（xuetang-seminar-table）可以当面向教授和陈宇学长请教。",
+            ],
+            {"陆明远": "心仪的本科生科研导师", "陈宇": "计算机系博士生学长", "顾泽": "302 室友"},
+            [(16000, "xuetang-desks"), (115000, "xuetang-seminar-table"), (235000, "canteen-coffee-lounge")],
+        ),
+        (
+            "gu-ze", "顾泽", "dorm-302-beds", "student-12",
+            "302 宿舍本科生，中文系大二学生兼校刊副主编，语气温和健谈，喜欢在咖啡角沙发和老馆阅读角构思特稿。",
+            ["校刊编辑", "人文随笔", "咖啡茶话", "古典文学"],
+            ["去紫荆咖啡角沙发座约稿整理选题，再到老馆阅读沙发角与同学交流书单"],
+            [
+                "紫荆咖啡角午后有学术茶话会（canteen-coffee-lounge），我想顺便向李沐收集今天的校园纪实照片。",
+            ],
+            {"李沐": "校报摄影记者", "苏晴": "302 室友", "唐墨": "常讨论历史书单的 303 同学"},
+            [(24000, "canteen-coffee-lounge"), (95000, "old-lib-reading-corner"), (215000, "auditorium-hearth")],
+        ),
+        (
+            "he-ran", "何然", "dorm-302-beds", "student-13",
+            "302 宿舍本科生，物理系学生，专注严谨，习惯在老馆静谧研习间推导公式并偶尔去大草坪散步放空。",
+            ["理论物理", "数学推导", "安静自习", "观星"],
+            ["前往清华学堂听课后，转场老馆研习间完成本周量子力学作业"],
+            [
+                "老馆静谧研习间（old-lib-carrel-desks）灯光柔和安静，最适合连续推导物理习题。",
+            ],
+            {"赵航": "常一起讨论数理问题的同学", "沈一": "302 室友"},
+            [(20000, "xuetang-desks"), (100000, "old-lib-carrel-desks"), (225000, "plaza-benches")],
+        ),
+        (
+            "shen-yi", "沈一", "dorm-302-beds", "student-14",
+            "302 宿舍本科生，电子工程系大二学生，充满活力，喜欢先在紫荆食堂补充能量再去大草坪和学堂活动。",
+            ["芯片设计", "电子DIY", "食堂探索", "户外散步"],
+            ["先去紫荆食堂打餐台品尝今日特色窗口，再去大草坪与同学们汇合参加校园活动"],
+            [
+                "紫荆食堂今天有现炒浇头和热豆浆，吃完打算去大草坪中央广场看看社团展位。",
+            ],
+            {"何然": "302 室友", "宋琪": "一起做硬件外壳设计的同学"},
+            [(14000, "canteen-counter"), (70000, "great-lawn-center"), (165000, "xuetang-desks")],
+        ),
+        (
+            "song-qi", "宋琪", "dorm-303-beds", "student-15",
+            "303 宿舍本科生，工业与交互设计专业，审美敏锐，喜欢观察校园里的光影、建筑曲线与人们的动线。",
+            ["交互设计", "产品草图", "荷塘摄影", "咖啡社交"],
+            ["去紫荆食堂吃简餐后，漫步荷塘石桥与瀑布观景台寻找设计灵感"],
+            [
+                "荷塘石桥（lotus-stone-bridge）与西北瀑布观景台的水景层次感很适合做交互界面配色参考。",
+            ],
+            {"孙可": "经常交流建筑美学的博士生", "唐墨": "303 室友", "白露": "303 室友"},
+            [(18000, "canteen-dining-tables"), (80000, "lotus-stone-bridge"), (195000, "lotus-waterfall-view")],
+        ),
+        (
+            "tang-mo", "唐墨", "dorm-303-beds", "student-16",
+            "303 宿舍本科生，历史系大三学生，博闻强记，热爱研究清华校史、二校门旧闻与老馆善本。",
+            ["校史研究", "近现代史", "旧书收藏", "银杏漫步"],
+            ["先去老馆藏书架检索校史档案，再走过二校门牌坊去大礼堂听沈知行教授的讲座"],
+            [
+                "沈知行教授今天在大礼堂讲清华早期建筑史，我想提前去老馆藏书架（old-lib-stacks）翻翻旧校志。",
+            ],
+            {"沈知行": "十分敬仰的历史建筑学者", "顾泽": "校刊历史专栏约稿人", "宋琪": "303 室友"},
+            [(22000, "old-lib-stacks"), (90000, "second-gate-arch"), (160000, "auditorium-seats")],
+        ),
+        (
+            "bai-lu", "白露", "dorm-303-beds", "student-17",
+            "303 宿舍本科生，外语与话剧社成员，表达流利富有感染力，喜欢在大礼堂观演并在银杏大道朗读。",
+            ["舞台表演", "双语主持", "银杏散步", "人文讲座"],
+            ["先前往大礼堂听跨学科讲座并感受舞台声场，午后沿银杏林荫大道散步去咖啡角聊天"],
+            [
+                "大礼堂红砖穹顶下的讲座氛围一直很迷人，听完讲座可以去银杏大道和荷塘边排练台词。",
+            ],
+            {"许安": "文艺社团好友", "宋琪": "303 室友", "唐墨": "303 室友"},
+            [(26000, "auditorium-seats"), (125000, "ginkgo-promenade"), (240000, "canteen-coffee-lounge")],
+        ),
+    ]
+
+    agents: list[dict] = []
+    for (
+        identifier, name, source, sprite_key, biography, interests, goals,
+        initial_memories, relationships, schedule,
+    ) in specs:
+        agents.append({
+            "agent_id": identifier,
+            "name": name,
+            "biography": biography,
+            "interests": interests,
+            "goals": goals,
+            "initial_location_id": source,
+            "tier": "core",
+            "sprite_key": sprite_key,
+            "initial_memories": initial_memories if simulation_mode == "hybrid" else [],
+            "relationships": relationships if simulation_mode == "hybrid" else {},
+            "schedule": [
+                {
+                    "schedule_id": f"{identifier}-{index + 1}",
+                    "at_sim_time_ms": at_ms,
+                    "target_location_id": target,
+                }
+                for index, (at_ms, target) in enumerate(schedule)
+            ],
+        })
+
+    is_hybrid = simulation_mode == "hybrid"
+    return validate_config({
+        "schema_version": 3,
+        "name": "清华园 17 人全核心（混合模型）" if is_hybrid else "清华园 17 人全核心（纯规则）",
+        "seed": 7,
+        "map_id": manifest.map_id,
+        "simulation_mode": simulation_mode,
+        "budget": {
+            "max_model_requests": 1200 if is_hybrid else 0,
+            "max_input_tokens_per_call": 8000,
+            "max_output_tokens_per_call": 450 if is_hybrid else 400,
+        },
+        "perception": {
+            "vision_radius_tiles": 6,
+            "attention_bandwidth": 6,
+            "encounter_cooldown_ms": 50000 if is_hybrid else 60000,
+        },
+        "dialogue": {
+            "max_turns": 4,
+            "turn_duration_ms": 4000,
+            "max_message_chars": 160,
+        },
+        "locations": locations,
+        "routes": [],
+        "agents": agents,
+        "activities": [
+            {
+                "activity_id": "tsinghua-lecture",
+                "name": "大礼堂前沿跨学科讲座",
+                "location_id": "auditorium-stage",
+                "starts_at_ms": 60000,
+                "ends_at_ms": 360000,
+            },
+            {
+                "activity_id": "lotus-poetry-salon",
+                "name": "荷塘月色秋日诗会与写生",
+                "location_id": "lotus-pavilion",
+                "starts_at_ms": 90000,
+                "ends_at_ms": 420000,
+            },
+            {
+                "activity_id": "xuetang-ai-seminar",
+                "name": "清华学堂 AI 与人文研讨会",
+                "location_id": "xuetang-seminar-table",
+                "starts_at_ms": 150000,
+                "ends_at_ms": 480000,
+            },
+            {
+                "activity_id": "zijing-coffee-chat",
+                "name": "紫荆咖啡角学术茶话会",
+                "location_id": "canteen-coffee-lounge",
+                "starts_at_ms": 240000,
+                "ends_at_ms": 540000,
+            },
+        ],
+    })
+
+
+def default_v3_config(preset: V3PresetName = "demo8") -> dict:
+    if preset not in ("demo8", "demo8_hybrid", "town25", "tsinghua17", "tsinghua17_hybrid"):
         raise ConfigurationError(f"当前阶段暂不支持预设 {preset}", ("preset",))
-    manifest = load_map_manifest("campus-grid-v1")
+    map_id = "tsinghua-grid-v1" if preset in ("tsinghua17", "tsinghua17_hybrid") else "campus-grid-v1"
+    manifest = load_map_manifest(map_id)
     locations = [
         {
             "location_id": spot.location_id,
@@ -641,6 +931,10 @@ def default_v3_config(preset: Literal["demo8", "demo8_hybrid", "town25"] = "demo
         }
         for spot in manifest.spots
     ]
+    if preset == "tsinghua17_hybrid":
+        return _build_tsinghua17_config(manifest, locations, simulation_mode="hybrid")
+    if preset == "tsinghua17":
+        return _build_tsinghua17_config(manifest, locations, simulation_mode="rule")
     if preset == "town25":
         return _build_town25_config(manifest, locations)
     if preset == "demo8_hybrid":

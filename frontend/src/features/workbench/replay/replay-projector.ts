@@ -3,6 +3,7 @@
  * Mirrors backend `app/domain/replay_projector.py` so Stage 6-10 events can
  * register handlers cleanly without rewriting the playback engine.
  */
+import type { MapPublicView } from '../../../api/maps.ts';
 import type {
   AgentSummary,
   Decision,
@@ -356,7 +357,9 @@ export function createDefaultReplayProjector(): ReplayProjectorRegistry {
     }
     if ('message' in event.payload) decision.message = asString(event.payload.message);
     entry.agent.last_decision = decision;
-    entry.agent.plan_version += 1;
+    if (action !== 'MOVE' || decision.target !== entry.agent.action?.to_location_id) {
+      entry.agent.plan_version += 1;
+    }
 
     const noteText = asString(event.payload.location_note);
     if (noteText) {
@@ -398,7 +401,6 @@ export function createDefaultReplayProjector(): ReplayProjectorRegistry {
       entry.activeActionType = 'MOVE';
       entry.activeActionId = moveAction.action_id;
       entry.agent.action = moveAction;
-      entry.agent.current_goal = toLoc || entry.agent.current_goal;
       entry.agent.emoji = asString(event.payload.emoji);
       entry.agent.activity_description = null;
       return;
@@ -517,7 +519,7 @@ export function createDefaultReplayProjector(): ReplayProjectorRegistry {
     }
     const pos = asPosition(event.payload.position);
     if (pos) {
-      entry.agent.position = pos;
+      entry.agent.position = { x: pos.x, y: pos.y };
       if (pos.arena_id !== undefined) entry.agent.arena_id = pos.arena_id;
     }
     if (reason === 'run_stopped' && entry.agent.action) {
@@ -598,6 +600,7 @@ function materializeRunState(
     return {
       ...entry.agent,
       position,
+      current_goal: entry.agent.action?.to_location_id ?? entry.agent.current_goal,
       chatting_with: chattingWith,
     };
   });
@@ -789,4 +792,57 @@ export class ReplayTimelineStore {
       seq,
     };
   }
+}
+
+// Python compares Unicode code points, including supplementary characters.
+function compareAgentIds(a: string, b: string): number {
+  const left = Array.from(a);
+  const right = Array.from(b);
+  for (let i = 0; i < Math.min(left.length, right.length); i++) {
+    const delta = left[i].codePointAt(0)! - right[i].codePointAt(0)!;
+    if (delta) return delta;
+  }
+  return left.length - right.length;
+}
+
+/**
+ * Deterministic initial slot staggering matching backend `assign_initial_agent_positions`.
+ * Groups agents by `initial_location_id`, sorts `agent_id` ascending (Unicode code points), and assigns
+ * `slots[idx % slots.length]` (falling back to `[spot.tile]` when `slots` is absent/empty).
+ */
+export function assignInitialSlotPositions(
+  map: MapPublicView,
+  agents: ReadonlyArray<{
+    agent_id: string;
+    initial_location_id?: string | null;
+    location_id?: string | null;
+  }>,
+): Record<string, Position> {
+  const spotsById = new Map(map.spots.map((spot) => [spot.location_id, spot]));
+  const grouped = new Map<string, string[]>();
+  for (const agent of agents) {
+    const locId = agent.initial_location_id ?? agent.location_id;
+    if (!locId || !spotsById.has(locId)) continue;
+    const list = grouped.get(locId) ?? [];
+    list.push(agent.agent_id);
+    grouped.set(locId, list);
+  }
+
+  const assigned: Record<string, Position> = Object.create(null);
+  for (const [locId, agentIds] of grouped.entries()) {
+    const spot = spotsById.get(locId)!;
+    const slots = spot.slots && spot.slots.length > 0 ? spot.slots : [spot.tile];
+    const sortedIds = [...agentIds].sort(compareAgentIds);
+    sortedIds.forEach((agentId, idx) => {
+      const slot = slots[idx % slots.length];
+      assigned[agentId] = {
+        x: (slot.x + 0.5) * map.tile_size_px,
+        y: (slot.y + 0.5) * map.tile_size_px,
+        tile_x: slot.x,
+        tile_y: slot.y,
+        arena_id: spot.arena_id,
+      };
+    });
+  }
+  return assigned;
 }

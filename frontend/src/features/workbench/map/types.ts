@@ -63,6 +63,7 @@ export interface ProjectedAgentOverlay {
 
 export interface ProjectedBubbleOverlay {
   id: string;
+  width: number;
   agentId: string;
   screenX: number;
   screenY: number;

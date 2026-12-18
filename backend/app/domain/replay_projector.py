@@ -12,7 +12,12 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from app.domain.events import DomainEvent, EventType
-from app.domain.maps import GridMapManifest, MapNotFoundError, load_map_manifest
+from app.domain.maps import (
+    GridMapManifest,
+    MapNotFoundError,
+    assign_initial_agent_positions,
+    load_map_manifest,
+)
 from app.domain.memento import (
     MEMENTO_SCHEMA_VERSION,
     WorldMemento,
@@ -313,13 +318,22 @@ class ReplayWorldState:
                 state={},
             )
 
+        initial_agent_positions = (
+            assign_initial_agent_positions(manifest, config.get("agents", ()))
+            if manifest is not None
+            else {}
+        )
         agents: dict[str, AgentRuntime] = {}
         for agent in config.get("agents", ()):
             if not isinstance(agent, dict) or not isinstance(agent.get("agent_id"), str):
                 continue
             aid = agent["agent_id"]
             init_loc = agent.get("initial_location_id") or agent.get("location_id")
-            pos = deepcopy(agent_positions.get(init_loc, {})) if isinstance(init_loc, str) else {}
+            pos = (
+                deepcopy(initial_agent_positions[aid])
+                if aid in initial_agent_positions
+                else (deepcopy(agent_positions.get(init_loc, {})) if isinstance(init_loc, str) else {})
+            )
             agents[aid] = AgentRuntime(
                 agent_id=aid,
                 location_id=init_loc if isinstance(init_loc, str) else None,
@@ -533,7 +547,13 @@ def _handle_decision_recorded(state: ReplayWorldState, event: DomainEvent) -> No
     agent.plan["last_decision"] = decision
     if "next_evaluation_at_sim_time_ms" in payload:
         agent.plan["next_evaluation_at_sim_time_ms"] = payload["next_evaluation_at_sim_time_ms"]
-    agent.plan_version += 1
+    # CampusWorld keeps the action and plan version on a same-target MOVE.
+    continuing_move = (
+        decision["action"] == "MOVE" and agent.action_type == "MOVE"
+        and decision["target"] == agent.action_payload.get("to_location_id")
+    )
+    if not continuing_move:
+        agent.plan_version += 1
 
     # Authoritative location_note capture (covers instant WAIT with duration_ms=None, timed WAIT, and JOIN_ACTIVITY).
     note_text = payload.get("location_note")

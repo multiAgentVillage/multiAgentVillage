@@ -1,6 +1,11 @@
 import type { ResolvedAgentPose, SpeechBubbleModel } from './types.ts';
 
 const ACTIVITY_BADGE_MAX_UNITS = 10;
+export const TOOLTIP_FLIP_TOP_THRESHOLD_PX = 96;
+
+export function resolveTooltipPlacement(screenY: number): 'top' | 'bottom' {
+  return screenY < TOOLTIP_FLIP_TOP_THRESHOLD_PX ? 'bottom' : 'top';
+}
 
 /**
  * Formats an activity description into a compact plain-text pill when no emoji is provided.

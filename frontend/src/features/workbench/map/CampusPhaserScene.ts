@@ -3,13 +3,14 @@ import type { MapPublicView } from '../../../api/maps.ts';
 import type { DomainEvent, RunState } from '../../../api/simulation.ts';
 import {
   normalizeTiledMapData,
+  resolveAllSpriteSheetSpecs,
   resolveMapAssetSpec,
+  resolveMapSkinConfig,
   resolveSpriteSheetSpec,
-  SPRITE_SHEET_REGISTRY,
   spriteIdleFrame,
   spriteWalkFrames,
 } from './asset-registry.ts';
-import type { TiledMapData } from './asset-registry.ts';
+import type { LandmarkOverlaySpec, TiledMapData } from './asset-registry.ts';
 import { activeSpots, campusLayers, groupsForMap, pointBounds, sharedPositions } from './campus-layout.ts';
 import { drawCampusFloor } from './campus-floor.ts';
 import { estimateBubbleBox, resolveBubbleLayout } from './bubble-layout.ts';
@@ -83,6 +84,23 @@ const LEGACY_HEIGHT = 500;
 const DRAG_THRESHOLD_PX = 5;
 const MAX_ZOOM = 2.4;
 const FOLLOW_TIME_MS = 95;
+
+export const PHASER_DEPTH = {
+  WATER: 5,
+  MAP_BASE: 10,
+  WATERFALL: 15,
+  TILED_LAYER_BASE: 10,
+  TILED_LAYER_STEP: 10,
+  LANDMARK_BASE: 55,
+  WORLD_OBJECTS_MIN: 70, // Reserved for Stage 8 ground world objects
+  WORLD_OBJECTS_MAX: 89,
+  SPOT_RING: 90,
+  SELECTION_RING: 95,
+  ENTITY_Y_BASE: 100, // 100 + worldY for Y-sorted agents & walk-under roofs/lintels
+  MAP_FOREGROUND: 4900,
+  DAY_NIGHT_MIN: 5000, // Reserved for Stage 7 day/night filter & night warm lights
+  DAY_NIGHT_MAX: 5999,
+} as const;
 
 function clamp(value: number, min: number, max: number): number {
   return Math.max(min, Math.min(max, value));
@@ -180,6 +198,7 @@ export function createCampusPhaserScene(
     private minZoom = 0.35;
     private fitZoom = 1;
     private sprites = new Map<string, Phaser.GameObjects.Sprite>();
+    private ambientAnimSprites: Phaser.GameObjects.Sprite[] = [];
     private selectionRing: Phaser.GameObjects.Graphics | null = null;
     private legacyGraphics: Phaser.GameObjects.Graphics | null = null;
     private legacyRouteSignature = '';
@@ -210,16 +229,39 @@ export function createCampusPhaserScene(
       const mapInfo = bridge.mapInfo;
       if (mapInfo) {
         const asset = resolveMapAssetSpec(mapInfo.map_id);
+        const mapSkin = resolveMapSkinConfig(mapInfo.map_id);
         this.worldWidth = mapInfo.width_tiles * mapInfo.tile_size_px;
         this.worldHeight = mapInfo.height_tiles * mapInfo.tile_size_px;
-        this.load.image(`tiles:${mapInfo.map_id}`, asset.tilesetImageUrl);
-        this.load.json(`tiled-raw:${mapInfo.map_id}`, asset.embeddedMap ?? mapInfo.tiled_map_url);
+
+        if (mapSkin) {
+          this.load.image(`hana-base:${mapInfo.map_id}`, mapSkin.base_url);
+          if (mapSkin.foreground_url) {
+            this.load.image(`hana-fg:${mapInfo.map_id}`, mapSkin.foreground_url);
+          }
+          if (mapSkin.water_frames_url) {
+            this.load.spritesheet(`hana-water:${mapInfo.map_id}`, mapSkin.water_frames_url, {
+              frameWidth: mapInfo.tile_size_px,
+              frameHeight: mapInfo.tile_size_px,
+            });
+          }
+          if (mapSkin.waterfall_frames_url) {
+            this.load.spritesheet(`hana-waterfall:${mapInfo.map_id}`, mapSkin.waterfall_frames_url, {
+              frameWidth: mapSkin.waterfall_frame_width ?? 64,
+              frameHeight: mapSkin.waterfall_frame_height ?? 128,
+            });
+          }
+          this.queueLandmarkAssets(mapSkin.landmarks ?? asset.landmarks ?? []);
+        } else {
+          this.load.image(`tiles:${mapInfo.map_id}`, asset.tilesetImageUrl);
+          this.load.json(`tiled-raw:${mapInfo.map_id}`, asset.embeddedMap ?? mapInfo.tiled_map_url);
+          this.queueLandmarkAssets(asset.landmarks ?? []);
+        }
       } else {
         this.worldWidth = LEGACY_WIDTH;
         this.worldHeight = LEGACY_HEIGHT;
       }
 
-      for (const spec of Object.values(SPRITE_SHEET_REGISTRY)) {
+      for (const spec of resolveAllSpriteSheetSpecs()) {
         this.load.spritesheet(spec.key, spec.url, {
           frameWidth: spec.frameWidth,
           frameHeight: spec.frameHeight,
@@ -229,6 +271,36 @@ export function createCampusPhaserScene(
       this.load.on('loaderror', (file: { key?: string; src?: string }) => {
         bridge.onSceneError(`素材加载失败：${file.src ?? file.key ?? '未知资源'}`);
       });
+    }
+
+    private queueLandmarkAssets(landmarks: readonly LandmarkOverlaySpec[]): void {
+      for (const lm of landmarks) {
+        this.load.image(`landmark-base:${lm.id}`, lm.base_url);
+        if (lm.foreground_url) {
+          this.load.image(`landmark-fg:${lm.id}`, lm.foreground_url);
+        }
+      }
+    }
+
+    private placeLandmarkSprites(mapInfo: MapPublicView, landmarks: readonly LandmarkOverlaySpec[]): void {
+      const tilePx = mapInfo.tile_size_px;
+      for (const lm of landmarks) {
+        const px = lm.tile_x * tilePx;
+        const py = lm.tile_y * tilePx;
+        const baseKey = `landmark-base:${lm.id}`;
+        if (this.textures.exists(baseKey)) {
+          this.add.image(px, py, baseKey).setOrigin(0, 0).setDepth(PHASER_DEPTH.LANDMARK_BASE);
+        }
+        if (lm.foreground_url) {
+          const fgKey = `landmark-fg:${lm.id}`;
+          if (this.textures.exists(fgKey)) {
+            const depthY = lm.foreground_depth_y ?? (lm.tile_y + lm.height_tiles) * tilePx;
+            this.add.image(px, py, fgKey)
+              .setOrigin(0, 0)
+              .setDepth(PHASER_DEPTH.ENTITY_Y_BASE + depthY);
+          }
+        }
+      }
     }
 
     create(): void {
@@ -241,8 +313,8 @@ export function createCampusPhaserScene(
       }
 
       this.selectionRing = this.add.graphics();
-      this.selectionRing.setDepth(95);
-      this.spotRing = this.add.graphics().setDepth(90);
+      this.selectionRing.setDepth(PHASER_DEPTH.SELECTION_RING);
+      this.spotRing = this.add.graphics().setDepth(PHASER_DEPTH.SPOT_RING);
 
       this.setupCameraAndInput();
       this.scale.on('resize', this.handleResize, this);
@@ -265,6 +337,7 @@ export function createCampusPhaserScene(
       this.initialized = false;
       this.scale.off('resize', this.handleResize, this);
       this.sprites.clear();
+      this.ambientAnimSprites = [];
       this.selectionRing = null;
       this.spotRing = null;
       this.legacyGraphics = null;
@@ -272,7 +345,7 @@ export function createCampusPhaserScene(
 
     private registerWalkAnimations(): void {
       const directions: FacingDirection[] = ['down', 'left', 'right', 'up'];
-      for (const spec of Object.values(SPRITE_SHEET_REGISTRY)) {
+      for (const spec of resolveAllSpriteSheetSpecs()) {
         if (!this.textures.exists(spec.key)) continue;
         for (const dir of directions) {
           const animKey = `${spec.key}:walk-${dir}`;
@@ -291,6 +364,71 @@ export function createCampusPhaserScene(
 
     private buildTiledWorld(mapInfo: MapPublicView): void {
       const asset = resolveMapAssetSpec(mapInfo.map_id);
+      const mapSkin = resolveMapSkinConfig(mapInfo.map_id);
+
+      if (mapSkin) {
+        const tilePx = mapInfo.tile_size_px;
+        const waterKey = `hana-water:${mapInfo.map_id}`;
+        const waterAnimKey = `hana-water-anim:${mapInfo.map_id}`;
+        if (this.textures.exists(waterKey) && mapSkin.water_tiles.length > 0) {
+          if (!this.anims.exists(waterAnimKey)) {
+            this.anims.create({
+              key: waterAnimKey,
+              frames: this.anims.generateFrameNumbers(waterKey, {
+                start: 0,
+                end: Math.max(0, (mapSkin.water_frame_count || 8) - 1),
+              }),
+              frameRate: mapSkin.water_fps || 6,
+              repeat: -1,
+            });
+          }
+          for (const [tx, ty] of mapSkin.water_tiles) {
+            const tileSprite = this.add
+              .sprite(tx * tilePx, ty * tilePx, waterKey, 0)
+              .setOrigin(0, 0)
+              .setDepth(PHASER_DEPTH.WATER);
+            tileSprite.play(waterAnimKey);
+            this.ambientAnimSprites.push(tileSprite);
+          }
+        }
+
+        const baseKey = `hana-base:${mapInfo.map_id}`;
+        if (this.textures.exists(baseKey)) {
+          this.add.image(0, 0, baseKey).setOrigin(0, 0).setDepth(PHASER_DEPTH.MAP_BASE);
+        }
+
+        const waterfallKey = `hana-waterfall:${mapInfo.map_id}`;
+        const waterfallAnimKey = `hana-waterfall-anim:${mapInfo.map_id}`;
+        if (mapSkin.waterfall_tile && this.textures.exists(waterfallKey)) {
+          if (!this.anims.exists(waterfallAnimKey)) {
+            this.anims.create({
+              key: waterfallAnimKey,
+              frames: this.anims.generateFrameNumbers(waterfallKey, {
+                start: 0,
+                end: Math.max(0, (mapSkin.waterfall_frame_count || 4) - 1),
+              }),
+              frameRate: mapSkin.waterfall_fps || 7,
+              repeat: -1,
+            });
+          }
+          const [wx, wy] = mapSkin.waterfall_tile;
+          const wfSprite = this.add
+            .sprite(wx * tilePx, wy * tilePx, waterfallKey, 0)
+            .setOrigin(0, 0)
+            .setDepth(PHASER_DEPTH.WATERFALL);
+          wfSprite.play(waterfallAnimKey);
+          this.ambientAnimSprites.push(wfSprite);
+        }
+
+        this.placeLandmarkSprites(mapInfo, mapSkin.landmarks ?? asset.landmarks ?? []);
+
+        const fgKey = `hana-fg:${mapInfo.map_id}`;
+        if (mapSkin.foreground_url && this.textures.exists(fgKey)) {
+          this.add.image(0, 0, fgKey).setOrigin(0, 0).setDepth(PHASER_DEPTH.MAP_FOREGROUND);
+        }
+        return;
+      }
+
       const raw = this.cache.json.get(`tiled-raw:${mapInfo.map_id}`) as TiledMapData | undefined;
       if (!raw) {
         bridge.onSceneError(`无法解析地图文件 ${mapInfo.tiled_map_url}`);
@@ -344,12 +482,14 @@ export function createCampusPhaserScene(
 
       asset.renderLayers.forEach((layerName, index) => {
         const layer = map.createLayer(layerName, tileset, 0, 0);
-        layer?.setDepth(index * 10);
+        layer?.setDepth(PHASER_DEPTH.TILED_LAYER_BASE + index * PHASER_DEPTH.TILED_LAYER_STEP);
       });
+
+      this.placeLandmarkSprites(mapInfo, asset.landmarks ?? []);
 
       // Subtle pixel pads at named interaction spots for spatial clarity.
       const spotMarkers = this.add.graphics();
-      spotMarkers.setDepth(25);
+      spotMarkers.setDepth(45);
       for (const spot of activeSpots(mapInfo, bridge.run)) {
         const { x, y } = spot.position;
         spotMarkers.fillStyle(0xf5e5b8, 0.55);
@@ -613,6 +753,19 @@ export function createCampusPhaserScene(
       }
     }
 
+    private syncAmbientAnimations(frozen: boolean, animTimeScale: number): void {
+      for (const sprite of this.ambientAnimSprites) {
+        sprite.anims.timeScale = animTimeScale;
+        if (frozen) {
+          if (sprite.anims.isPlaying) {
+            sprite.anims.pause();
+          }
+        } else if (sprite.anims.isPaused) {
+          sprite.anims.resume();
+        }
+      }
+    }
+
     private syncSprites(poses: ResolvedAgentPose[], frozen: boolean, animTimeScale: number, counts: Map<string, number>): void {
       const activeIds = new Set<string>();
       const ring = this.selectionRing;
@@ -645,7 +798,7 @@ export function createCampusPhaserScene(
         if (bridge.mapInfo?.map_id === 'campus-grid-v1') {
           sprite.setScale(clamp(0.92 / this.cameras.main.zoom, 1, 2.8));
         }
-        sprite.setDepth(100 + pose.y + (pose.selected || counts.has(pose.agentId) ? 0.5 : 0));
+        sprite.setDepth(PHASER_DEPTH.ENTITY_Y_BASE + pose.y + (pose.selected || counts.has(pose.agentId) ? 0.5 : 0));
 
         const animKey = `${spec.key}:walk-${pose.direction}`;
         sprite.anims.timeScale = animTimeScale;
@@ -672,7 +825,7 @@ export function createCampusPhaserScene(
         }
 
         if (pose.selected && ring) {
-          ring.setDepth(99 + pose.y);
+          ring.setDepth(PHASER_DEPTH.SELECTION_RING);
           const scale = sprite.scaleX;
           ring.lineStyle(3 * scale, 0x173e45, 0.9);
           ring.strokeEllipse(pose.x, pose.y + 1, 28 * scale, 12 * scale);
@@ -706,6 +859,7 @@ export function createCampusPhaserScene(
 
       this.processCameraCommand(step.poses);
       const counts = bridge.mapInfo ? sharedPositions(step.poses) : new Map<string, number>();
+      this.syncAmbientAnimations(step.frozen, step.animTimeScale);
       this.syncSprites(step.poses, step.frozen, step.animTimeScale, counts);
       const elapsed = nowMs - this.frameTime;
       this.frameTime = nowMs;
@@ -867,7 +1021,7 @@ export function createCampusPhaserScene(
         .map((bubble) => {
           const anchor = poseScreenMap.get(bubble.agentId);
           if (!anchor) return null;
-          const box = estimateBubbleBox(bubble.text, bubble.speakerName);
+          const box = estimateBubbleBox(bubble.text, bubble.speakerName, vw);
           return {
             bubble,
             input: {
@@ -887,6 +1041,7 @@ export function createCampusPhaserScene(
       const placements = resolveBubbleLayout(
         bubbleInputs.map((entry) => entry.input),
         { width: vw, height: vh },
+        nameplatePlacements.map((placement) => placement.rect),
       );
       const bubbleById = new Map(bubbleInputs.map((entry) => [entry.bubble.id, entry]));
 
@@ -899,6 +1054,7 @@ export function createCampusPhaserScene(
           agentId: placed.agentId,
           screenX: placed.x,
           screenY: placed.y,
+          width: placed.width,
           anchorX: entry.input.anchorX,
           anchorY: entry.input.anchorY,
           tailSide: placed.tailSide,

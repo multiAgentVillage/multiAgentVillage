@@ -7,7 +7,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.application.runs import CreateRunResult, CreationRunSummary, RunCreationService
 from app.domain.configuration import validate_config
-from app.domain.maps import load_map_manifest
+from app.domain.maps import assign_initial_agent_positions, load_map_manifest
 from app.infrastructure.postgres.experiments import ExperimentNotFound, validate_identifier
 from app.infrastructure.postgres.models import Activity, AgentState, Experiment, LocationState, Run
 from app.infrastructure.postgres.repositories import RequestConflict
@@ -120,9 +120,12 @@ class PostgresRunCreationStore:
                         ends_at_ms=activity["ends_at_ms"],
                     ) for activity in config["activities"]])
                     await session.flush()
+                initial_agent_positions = assign_initial_agent_positions(manifest, config["agents"])
                 session.add_all([AgentState(
                     run_id=run_id, agent_id=agent["agent_id"], location_id=agent["initial_location_id"],
-                    position=deepcopy(agent_positions[agent["initial_location_id"]]),
+                    position=deepcopy(initial_agent_positions.get(
+                        agent["agent_id"], agent_positions[agent["initial_location_id"]]
+                    )),
                     plan={"completed_schedule_ids": [], "next_evaluation_at_sim_time_ms": None,
                           "last_proposal_command_id": None, "last_decision": None},
                 ) for agent in config["agents"]])

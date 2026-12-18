@@ -1,5 +1,6 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { Alert, Button, Card, Form, Input, Select, Space, Tabs, Tag, Typography } from 'antd';
+import { Alert, Button, Card, Dropdown, Form, Input, Select, Space, Tabs, Tag, Typography } from 'antd';
+import type { MenuProps } from 'antd';
 import { useRef, useState } from 'react';
 import { ApiError } from '../../api/client';
 import type { FieldError } from '../../api/client';
@@ -118,16 +119,22 @@ export function ExperimentEditor({ onRunCreated }: { onRunCreated: (run: RunSumm
     }
   }
 
-  async function openTemplate(kind: 'w2' | 'v3' | 'v3-hybrid' | 'v3-town25' = 'w2') {
+  async function openTemplate(
+    kind: 'tsinghua17_hybrid' | 'tsinghua17' | 'v3-town25' | 'v3-hybrid' | 'v3' | 'w2' = 'tsinghua17_hybrid',
+  ) {
     if (!begin('read')) return;
     try {
-      const template = kind === 'v3-town25'
-        ? await getV3Template('town25')
-        : kind === 'v3-hybrid'
-          ? await getV3Template('demo8_hybrid')
-          : kind === 'v3'
-            ? await getV3Template('demo8')
-            : await getTemplate();
+      const template = kind === 'tsinghua17_hybrid'
+        ? await getV3Template('tsinghua17_hybrid')
+        : kind === 'tsinghua17'
+          ? await getV3Template('tsinghua17')
+          : kind === 'v3-town25'
+            ? await getV3Template('town25')
+            : kind === 'v3-hybrid'
+              ? await getV3Template('demo8_hybrid')
+              : kind === 'v3'
+                ? await getV3Template('demo8')
+                : await getTemplate();
       setDraft(makeDraft(template.config, template.name));
       setSelectedId(undefined);
       setAgentIndex(0);
@@ -201,6 +208,13 @@ export function ExperimentEditor({ onRunCreated }: { onRunCreated: (run: RunSumm
 
   const v3MapId = draft?.config.schema_version === 3 ? draft.config.map_id : undefined;
   const isV3 = Boolean(v3MapId);
+  const morePresetItems: MenuProps['items'] = [
+    { key: 'v3-town25', label: '25 人校园小镇（campus-grid-v1 · 混合）' },
+    { key: 'v3-hybrid', label: '8 人经典混合演示（campus-grid-v1）' },
+    { key: 'v3', label: '8 人经典纯规则模板（campus-grid-v1）' },
+    { type: 'divider' },
+    { key: 'w2', label: 'W2 经典节点图模板' },
+  ];
 
   return (
     <Card
@@ -208,25 +222,54 @@ export function ExperimentEditor({ onRunCreated }: { onRunCreated: (run: RunSumm
       extra={v3MapId ? <Tag color="cyan">v3 格子地图 · {v3MapId}</Tag> : draft ? <Tag>W2 规则模板</Tag> : undefined}
       className="experiment-card"
     >
-      <Space wrap size={12}>
-        <Button type="primary" data-testid="new-v3-town25-experiment" onClick={() => void openTemplate('v3-town25')} disabled={locked}>
-          打开 25 人校园小镇预设（town25）
+      <div className="experiment-toolbar">
+        <Button
+          type="primary"
+          data-testid="new-tsinghua17-hybrid-experiment"
+          onClick={() => void openTemplate('tsinghua17_hybrid')}
+          disabled={locked}
+        >
+          新建清华园 17 人混合
         </Button>
-        <Button data-testid="new-v3-hybrid-experiment" onClick={() => void openTemplate('v3-hybrid')} disabled={locked}>
-          打开 v3 智能体混合预设（8人）
+        <Button
+          data-testid="new-tsinghua17-experiment"
+          onClick={() => void openTemplate('tsinghua17')}
+          disabled={locked}
+        >
+          清华园 17 人纯规则
         </Button>
-        <Button data-testid="new-v3-experiment" onClick={() => void openTemplate('v3')} disabled={locked}>
-          打开 v3 格子地图模板
-        </Button>
-        <Button data-testid="new-experiment" onClick={() => void openTemplate('w2')} disabled={locked}>
-          打开 W2 校园模板
-        </Button>
-        <Select id="experiment-select" aria-label="选择实验" placeholder="打开已保存的实验" value={selectedId} virtual={false}
-          style={{ minWidth: 220 }} disabled={locked} loading={experiments.isPending}
-          onChange={(id) => void openExperiment(id)} options={experiments.data?.items.map((experiment) => ({
-            value: experiment.experiment_id, label: experiment.name,
-          }))} />
-      </Space>
+        <Dropdown
+          disabled={locked}
+          trigger={['click']}
+          menu={{
+            items: morePresetItems,
+            onClick: ({ key }) => {
+              if (key === 'v3-town25' || key === 'v3-hybrid' || key === 'v3' || key === 'w2') {
+                void openTemplate(key);
+              }
+            },
+          }}
+        >
+          <Button data-testid="more-presets-dropdown" disabled={locked}>
+            更多地图与预设 ▾
+          </Button>
+        </Dropdown>
+        <Select
+          id="experiment-select"
+          aria-label="选择实验"
+          placeholder="打开已保存的实验"
+          value={selectedId}
+          virtual={false}
+          className="experiment-saved-select"
+          disabled={locked}
+          loading={experiments.isPending}
+          onChange={(id) => void openExperiment(id)}
+          options={experiments.data?.items.map((experiment) => ({
+            value: experiment.experiment_id,
+            label: experiment.name,
+          }))}
+        />
+      </div>
       {experiments.isError && <Alert className="editor-feedback" type="error" title="无法读取实验列表" description={experiments.error.message}
         action={<Button onClick={() => void experiments.refetch()}>重新获取</Button>} />}
       {message && <Alert className="editor-feedback" data-testid="experiment-feedback" showIcon type={message.type} title={message.text}

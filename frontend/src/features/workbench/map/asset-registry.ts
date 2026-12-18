@@ -1,5 +1,53 @@
 import type { FacingDirection } from './types.ts';
 
+export interface LandmarkOverlaySpec {
+  id: string;
+  tile_x: number;
+  tile_y: number;
+  width_tiles: number;
+  height_tiles: number;
+  base_url: string;
+  foreground_url: string | null;
+  foreground_depth_y: number | null;
+}
+
+export interface ExternalMapSkinConfig {
+  base_url: string;
+  foreground_url: string | null;
+  water_frames_url: string;
+  water_frame_count: number;
+  water_fps: number;
+  water_tiles: Array<[number, number]>;
+  waterfall_frames_url?: string | null;
+  waterfall_frame_count?: number;
+  waterfall_frame_width?: number;
+  waterfall_frame_height?: number;
+  waterfall_fps?: number;
+  waterfall_tile?: [number, number] | null;
+  landmarks?: LandmarkOverlaySpec[];
+}
+
+export interface ExternalSkinManifest {
+  skin_id: string;
+  version: number;
+  maps: Record<string, ExternalMapSkinConfig>;
+  sprites: {
+    frame_width: number;
+    frame_height: number;
+    columns: number;
+    idle_column: number;
+    fps: number;
+    keys: Record<string, string>;
+  };
+}
+
+export type ActiveSkinMode = 'hana' | 'default';
+
+export interface SkinResolveOptions {
+  search?: string;
+  manifest?: ExternalSkinManifest | null;
+}
+
 export interface MapAssetSpec {
   mapId: string;
   tilesetName: string;
@@ -10,6 +58,7 @@ export interface MapAssetSpec {
   tilesetColumns: number;
   tileCount: number;
   renderLayers: readonly string[];
+  landmarks?: readonly LandmarkOverlaySpec[];
 }
 
 export interface SpriteSheetSpec {
@@ -60,6 +109,39 @@ const STANDARD_WALK_LAYOUT = {
   frameRate: 8,
 };
 
+const TSINGHUA_DEFAULT_LANDMARKS: readonly LandmarkOverlaySpec[] = [
+  {
+    id: 'second-gate',
+    tile_x: 37,
+    tile_y: 45,
+    width_tiles: 10,
+    height_tiles: 6,
+    base_url: '/maps/tsinghua-grid-v1/landmarks/second-gate-base.png',
+    foreground_url: '/maps/tsinghua-grid-v1/landmarks/second-gate-lintel.png',
+    foreground_depth_y: 1606.4,
+  },
+  {
+    id: 'auditorium-dome',
+    tile_x: 35,
+    tile_y: 0,
+    width_tiles: 14,
+    height_tiles: 8,
+    base_url: '/maps/tsinghua-grid-v1/landmarks/auditorium-dome.png',
+    foreground_url: null,
+    foreground_depth_y: null,
+  },
+  {
+    id: 'lotus-pavilion',
+    tile_x: 11,
+    tile_y: 25,
+    width_tiles: 7,
+    height_tiles: 6,
+    base_url: '/maps/tsinghua-grid-v1/landmarks/lotus-pavilion-base.png',
+    foreground_url: '/maps/tsinghua-grid-v1/landmarks/lotus-pavilion-roof.png',
+    foreground_depth_y: 985.6,
+  },
+];
+
 export const MAP_ASSET_REGISTRY: Readonly<Record<string, MapAssetSpec>> = {
   'campus-grid-v1': {
     mapId: 'campus-grid-v1',
@@ -70,6 +152,17 @@ export const MAP_ASSET_REGISTRY: Readonly<Record<string, MapAssetSpec>> = {
     tilesetColumns: 8,
     tileCount: 8,
     renderLayers: ['ground', 'walls', 'furniture'],
+  },
+  'tsinghua-grid-v1': {
+    mapId: 'tsinghua-grid-v1',
+    tilesetName: 'tsinghua-procedural-v1',
+    tilesetImageUrl: '/maps/tsinghua-grid-v1/tileset.png',
+    tileWidth: 32,
+    tileHeight: 32,
+    tilesetColumns: 10,
+    tileCount: 30,
+    renderLayers: ['ground', 'walls', 'furniture'],
+    landmarks: TSINGHUA_DEFAULT_LANDMARKS,
   },
 };
 
@@ -132,11 +225,84 @@ export function resolveMapAssetSpec(mapId: string): MapAssetSpec {
   };
 }
 
-export function resolveSpriteSheetSpec(spriteKey: string | null | undefined): SpriteSheetSpec {
-  if (spriteKey && Object.hasOwn(SPRITE_SHEET_REGISTRY, spriteKey)) {
-    return SPRITE_SHEET_REGISTRY[spriteKey];
+export function getInjectedHanaSkinManifest(): ExternalSkinManifest | null {
+  if (typeof __HANA_SKIN_MANIFEST__ === 'undefined' || !__HANA_SKIN_MANIFEST__) {
+    return null;
   }
-  return SPRITE_SHEET_REGISTRY.default;
+  return __HANA_SKIN_MANIFEST__;
+}
+
+export function resolveActiveSkin(
+  options?: SkinResolveOptions,
+): { mode: ActiveSkinMode; manifest: ExternalSkinManifest | null } {
+  const search = options?.search ?? (typeof window !== 'undefined' ? window.location.search : '');
+  const params = new URLSearchParams(search);
+  if (params.get('skin') === 'default') {
+    return { mode: 'default', manifest: null };
+  }
+  const manifest = options && 'manifest' in options
+    ? (options.manifest ?? null)
+    : getInjectedHanaSkinManifest();
+  if (manifest && manifest.skin_id === 'hana') {
+    return { mode: 'hana', manifest };
+  }
+  return { mode: 'default', manifest: null };
+}
+
+export function resolveMapSkinConfig(
+  mapId: string,
+  options?: SkinResolveOptions,
+): ExternalMapSkinConfig | null {
+  const { mode, manifest } = resolveActiveSkin(options);
+  if (mode !== 'hana' || !manifest?.maps) return null;
+  return manifest.maps[mapId] ?? null;
+}
+
+export function resolveSpriteSheetSpec(
+  spriteKey: string | null | undefined,
+  options?: SkinResolveOptions,
+): SpriteSheetSpec {
+  const resolvedKey = spriteKey && Object.hasOwn(SPRITE_SHEET_REGISTRY, spriteKey)
+    ? spriteKey
+    : 'default';
+  const fallback = SPRITE_SHEET_REGISTRY[resolvedKey];
+  const { mode, manifest } = resolveActiveSkin(options);
+  if (mode === 'hana' && manifest?.sprites?.keys?.[resolvedKey]) {
+    const columns = manifest.sprites.columns || 8;
+    const walkColumnOrder = Array.from({ length: columns }, (_, i) => i);
+    return {
+      key: resolvedKey,
+      label: fallback.label,
+      url: manifest.sprites.keys[resolvedKey],
+      frameWidth: manifest.sprites.frame_width || 40,
+      frameHeight: manifest.sprites.frame_height || 40,
+      columns,
+      directions: { down: 0, left: 1, right: 2, up: 3 },
+      idleColumn: manifest.sprites.idle_column ?? 0,
+      walkColumnOrder,
+      frameRate: manifest.sprites.fps || 10,
+    };
+  }
+  return fallback;
+}
+
+export function resolveAllSpriteSheetSpecs(options?: SkinResolveOptions): SpriteSheetSpec[] {
+  return SPRITE_ENTRIES.map(({ key }) => resolveSpriteSheetSpec(key, options));
+}
+
+export function spritePortraitStyle(spec: SpriteSheetSpec): {
+  backgroundImage: string;
+  backgroundSize: string;
+  backgroundPosition: string;
+} {
+  const cols = Math.max(1, spec.columns);
+  const rows = 4;
+  const xPct = cols > 1 ? (spec.idleColumn / (cols - 1)) * 100 : 0;
+  return {
+    backgroundImage: `url("${spec.url}")`,
+    backgroundSize: `${cols * 100}% ${rows * 100}%`,
+    backgroundPosition: `${xPct}% 0%`,
+  };
 }
 
 export function spriteIdleFrame(spec: SpriteSheetSpec, direction: FacingDirection): number {

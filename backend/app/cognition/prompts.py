@@ -167,15 +167,15 @@ def build_plan_prompts(context: DecisionContext) -> tuple[str, str]:
                 f"{_format_sim_time(act.starts_at_ms)}~{_format_sim_time(act.ends_at_ms)}"
             )
 
-    open_locations = [loc for loc in context.known_locations if loc.is_open]
-    if open_locations:
-        loc_entries = [f"{loc.location_id}({loc.name})" for loc in open_locations]
-        lines.append(f"\n【可前往地点】{', '.join(loc_entries)}")
-
     if context.retrieved_memories:
         lines.append("\n【近期关键记忆】")
         for mem in context.retrieved_memories[:6]:
             lines.append(f"  - [重要度:{mem.importance}/10] {mem.content}")
+
+    open_locations = [loc for loc in context.known_locations if loc.is_open]
+    if open_locations:
+        loc_entries = [f"{loc.location_id}({loc.name})" for loc in open_locations]
+        lines.append(f"\n【可前往地点】{', '.join(loc_entries)}")
 
     user_prompt = "\n".join(lines)
     if len(user_prompt) > user_budget:
@@ -263,6 +263,11 @@ def build_decision_prompts(context: DecisionContext) -> tuple[str, str]:
     else:
         lines.append("\n【周边可见角色】无")
 
+    if context.arena_environment_info:
+        lines.append("\n【当前区域环境概况（只读）】")
+        for info in context.arena_environment_info:
+            lines.append(f"  - {info}")
+
     if context.nearby_notes:
         lines.append("\n【当前区域公开环境便签】")
         for note in context.nearby_notes[-6:]:
@@ -280,6 +285,14 @@ def build_decision_prompts(context: DecisionContext) -> tuple[str, str]:
                 f"{_format_sim_time(act.starts_at_ms)}~{_format_sim_time(act.ends_at_ms)}"
             )
 
+    if context.retrieved_memories:
+        lines.append("\n【相关记忆（Top-K）】")
+        for mem in context.retrieved_memories:
+            tag = "[新记忆]" if mem.is_new else ""
+            lines.append(
+                f"  - {mem.memory_id}{tag} [重要度:{mem.importance}/10, t={mem.sim_time_ms}ms] {mem.content}"
+            )
+
     open_locations = [loc for loc in context.known_locations if loc.is_open]
     if open_locations:
         loc_entries = [
@@ -288,14 +301,6 @@ def build_decision_prompts(context: DecisionContext) -> tuple[str, str]:
             if loc.location_id != context.location_id or context.current_action is not None
         ]
         lines.append(f"\n【可前往地点】{', '.join(loc_entries)}")
-
-    if context.retrieved_memories:
-        lines.append("\n【相关记忆（Top-K）】")
-        for mem in context.retrieved_memories:
-            tag = "[新记忆]" if mem.is_new else ""
-            lines.append(
-                f"  - {mem.memory_id}{tag} [重要度:{mem.importance}/10, t={mem.sim_time_ms}ms] {mem.content}"
-            )
 
     user_prompt = "\n".join(lines)
     if len(user_prompt) > user_budget:

@@ -19,16 +19,21 @@
   font-size: 12px; letter-spacing: 1px; padding: 3px 9px; border: 1px solid #f5d990;
   background: #123d3df7; color: #fff8d6; box-shadow: 0 2px 0 #153e3988;
 }
-.campus-map-card .pixel-emoji-badge { top: -52px; }
-.campus-map-card .map-dom-overlay[data-zoom-tier="compact"] .pixel-emoji-badge { top: -43px; }
+.campus-map-card .pixel-emoji-badge { top: max(-52px, var(--badge-min-top, -100px)); }
+.campus-map-card .map-dom-overlay[data-zoom-tier="compact"] .pixel-emoji-badge { top: max(-43px, var(--badge-min-top, -100px)); }
 .campus-map-card .map-dom-overlay[data-zoom-tier="compact"] .pixel-emoji-badge.is-activity-only { display: none; }
 .campus-map-card .pixel-nameplate.is-selected { color: #fff; background: #135746; border-color: #ffdc78; }
 .campus-map-card .pixel-nameplate.is-core:not(.is-selected) { background: #fff5cd; border-color: #645837; }
+.campus-map-card .map-dom-overlay[data-sprite-height="40"] .pixel-emoji-badge { top: max(-54px, var(--badge-min-top, -100px)); }
+.campus-map-card .map-dom-overlay[data-sprite-height="40"][data-zoom-tier="compact"] .pixel-emoji-badge { top: max(-45px, var(--badge-min-top, -100px)); }
 .pixel-agent-anchor[data-shared-count]::after {
-  content: attr(data-shared-count); position: absolute; top: -27px; left: 7px;
+  content: attr(data-shared-count); position: absolute; top: max(-27px, var(--badge-min-top, -100px)); left: 7px;
   background: #1d4f47; color: #fff6cb; border: 1px solid #ffe4a2;
   border-radius: 10px; font: 700 10px/14px system-ui; min-width: 16px;
   padding-inline: 2px; text-align: center; box-shadow: 0 1px 0 #133e39;
+}
+.map-dom-overlay[data-sprite-height="40"] .pixel-agent-anchor[data-shared-count]::after {
+  top: max(-36px, var(--badge-min-top, -100px));
 }
 .campus-map-card .map-dom-overlay[data-zoom-tier="compact"] .pixel-nameplate { font-size: 11px; }
 .campus-atlas {
@@ -36,7 +41,7 @@
   color: var(--pine); background: #edf3ed;
   min-height: 100dvh; font-family: 'Microsoft YaHei', system-ui, sans-serif;
 }
-.campus-atlas.atlas-modal { position: fixed; inset: 0; z-index: 1100; overflow: auto; }
+.campus-atlas.atlas-modal { position: fixed; inset: 0; z-index: var(--z-focus-atlas, 900); overflow: auto; }
 .campus-atlas button:focus-visible { outline: 2px solid #d6a244; outline-offset: -2px; }
 .atlas-header, .atlas-brand, .atlas-live, .atlas-playback {
   display: flex; align-items: center; gap: 15px;
@@ -115,7 +120,12 @@
 .atlas-current small { color: #256153; }
 .atlas-avatar {
   display: block; flex: 0 0 auto; width: 36px; height: 36px; image-rendering: pixelated;
-  background: #f1f3ed center top / 300% 400%; border-radius: 7px;
+  background-color: #f1f3ed; background-repeat: no-repeat; border-radius: 7px;
+}
+.atlas-place-info {
+  margin-top: 4px !important; padding: 6px 8px; border-radius: 6px;
+  background: #f4faf6; border: 1px solid #cde2d6; color: #274f46 !important;
+  line-height: 1.5;
 }
 .atlas-current .atlas-avatar { width: 50px; height: 50px; background-color: #d3e9da; }
 .atlas-list {

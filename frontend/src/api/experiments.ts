@@ -86,9 +86,11 @@ const data = (method: 'POST' | 'PUT', payload: object) => ({
   method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload),
 });
 
+export type V3PresetName = 'demo8' | 'demo8_hybrid' | 'town25' | 'tsinghua17' | 'tsinghua17_hybrid';
+
 export const getTemplate = () =>
   jsonRequest<{ template_id: 'campus-w2'; name: string; config: CampusConfigV2 }>('/templates/campus-w2');
-export const getV3Template = (preset: 'demo8' | 'demo8_hybrid' | 'town25' = 'demo8') =>
+export const getV3Template = (preset: V3PresetName = 'demo8') =>
   jsonRequest<{ template_id: 'campus-v3'; name: string; config: CampusConfigV3 }>(
     `/templates/campus-v3?preset=${encodeURIComponent(preset)}`,
   );

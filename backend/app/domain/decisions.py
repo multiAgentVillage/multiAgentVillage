@@ -151,6 +151,7 @@ class DecisionContext(ContractModel):
     tile: tuple[int, int] | None = None
     nearby_agents: tuple[NearbyAgentView, ...] = ()
     nearby_notes: tuple[StrictStr, ...] = ()
+    arena_environment_info: tuple[StrictStr, ...] = ()
     known_activities: tuple[KnownActivityView, ...] = ()
     active_conversation: ActiveConversationView | None = None
     retrieved_memories: tuple[MemoryRefView, ...] = ()
