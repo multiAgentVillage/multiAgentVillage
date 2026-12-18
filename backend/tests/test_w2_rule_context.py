@@ -2,8 +2,8 @@
 import pytest
 from pydantic import ValidationError
 
-from app.domain.decisions import DecisionContext
-from app.domain.rule_context import CurrentMoveAction, W2RuleContext
+from app.simulation.decisions import DecisionContext
+from app.simulation.rule_context import CurrentMoveAction, W2RuleContext
 
 
 def base_context():

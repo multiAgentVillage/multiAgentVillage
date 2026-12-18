@@ -3,17 +3,17 @@ from copy import deepcopy
 
 import pytest
 
-from app.domain.campus_world import CampusWorld
-from app.domain.commands import (
+from app.simulation.campus_world import CampusWorld
+from app.simulation.commands import (
     CompleteActionCommand, PauseRunCommand, ProposeActionCommand, ResumeRunCommand,
     StartRunCommand, StopRunCommand, ValidateConfigCommand,
 )
-from app.domain.configuration import default_config
-from app.domain.errors import CommandRejected
-from app.domain.events import EventType
-from app.domain.movement import action_position, shortest_route
-from app.domain.run_states import Disposition, RunStatus
-from app.domain.world import AgentRuntime, ExecutionContext, LocationRuntime
+from app.experiments.configuration import default_config
+from app.simulation.errors import CommandRejected
+from app.simulation.events import EventType
+from app.simulation.movement import action_position, shortest_route
+from app.simulation.run_states import Disposition, RunStatus
+from app.simulation.world import AgentRuntime, ExecutionContext, LocationRuntime
 
 
 def world(status=RunStatus.RUNNING):

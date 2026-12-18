@@ -6,13 +6,17 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 from app.config import Settings
-from app.infrastructure.postgres.rule_jobs import PostgresRuleJobStore
+from app.cognition.rule_jobs_store import PostgresRuleJobStore
+from app.simulation.repositories import PostgresTransactionalCommandWriter
 
 
 async def retry(job_id: str) -> bool:
     engine = create_async_engine(Settings().sqlalchemy_url)
     try:
-        store = PostgresRuleJobStore(async_sessionmaker(engine, expire_on_commit=False))
+        store = PostgresRuleJobStore(
+            async_sessionmaker(engine, expire_on_commit=False),
+            command_writer_factory=lambda s: PostgresTransactionalCommandWriter(s),
+        )
         try:
             return await store.retry_failed(job_id)
         except IntegrityError as error:

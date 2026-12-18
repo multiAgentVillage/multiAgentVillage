@@ -3,17 +3,17 @@ from copy import deepcopy
 
 import pytest
 
-from app.domain.campus_world import CONVERSATION_REPLY_GRACE_MS, CampusWorld
-from app.domain.commands import (
+from app.simulation.campus_world import CONVERSATION_REPLY_GRACE_MS, CampusWorld
+from app.simulation.commands import (
     CompleteActionCommand, PauseRunCommand, ProposeActionCommand, ResumeRunCommand,
     StopRunCommand, ValidateConfigCommand,
 )
-from app.domain.configuration import default_v3_config
-from app.domain.errors import CommandRejected
-from app.domain.events import EventType
-from app.domain.maps import load_map_manifest
-from app.domain.run_states import RunStatus
-from app.domain.world import AgentRuntime, LocationRuntime
+from app.experiments.configuration import default_v3_config
+from app.simulation.errors import CommandRejected
+from app.simulation.events import EventType
+from app.maps.maps import load_map_manifest
+from app.simulation.run_states import RunStatus
+from app.simulation.world import AgentRuntime, LocationRuntime
 
 
 def make_v3_world(status: RunStatus = RunStatus.RUNNING) -> CampusWorld:

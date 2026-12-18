@@ -9,27 +9,27 @@ from alembic.script import ScriptDirectory
 import httpx
 
 from app.api.main import app
-from app.application.decision_service import DecisionService
-from app.application.experiments import ExperimentService
-from app.application.rule_jobs import JobClaim, RuleJobWorker
-from app.application.workbench import (
+from app.cognition.decision_service import DecisionService
+from app.experiments.service import ExperimentService
+from app.cognition.rule_jobs import JobClaim, RuleJobWorker
+from app.realtime.queries import (
     DecisionMetricsView, ModelCallMetricsView, RunBudgetView, RunMetricsView, StreamGroupMetricsView,
 )
 from app.cognition.llm_strategy import LLMDecisionStrategy
 from app.config import Settings
-from app.domain.campus_world import CampusWorld
-from app.domain.commands import (
+from app.simulation.campus_world import CampusWorld
+from app.simulation.commands import (
     CompleteActionCommand, PauseRunCommand, ProposeActionCommand, PublishNoticeCommand,
     StartRunCommand, StopRunCommand,
 )
-from app.domain.configuration import default_v3_config
-from app.domain.decisions import ActionProposal, ActionType, DecisionContext, KnownLocation
-from app.domain.events import EventType
-from app.domain.maps import load_map_manifest
-from app.domain.run_states import RunStatus
-from app.domain.world import AgentRuntime, ExecutionContext, LocationRuntime
-from app.infrastructure.postgres.rule_context import _should_allow_model, is_broadcast_notice
-from app.ports.model_gateway import ModelRequest, ModelResponse
+from app.experiments.configuration import default_v3_config
+from app.simulation.decisions import ActionProposal, ActionType, DecisionContext, KnownLocation
+from app.simulation.events import EventType
+from app.maps.maps import load_map_manifest
+from app.simulation.run_states import RunStatus
+from app.simulation.world import AgentRuntime, ExecutionContext, LocationRuntime
+from app.cognition.rule_context_store import _should_allow_model, is_broadcast_notice
+from app.cognition.model_gateway import ModelRequest, ModelResponse
 
 
 def _make_town25_world(status: RunStatus = RunStatus.RUNNING) -> CampusWorld:
@@ -407,7 +407,7 @@ async def test_town25_preset_completeness_settings_and_http_endpoint(monkeypatch
         assert len(bg["schedule"]) >= 8
         assert bg["schedule"][-1]["at_sim_time_ms"] >= 800000
 
-    from app.api.experiments import experiments as dep_experiments
+    from app.experiments.api import experiments as dep_experiments
 
     app.dependency_overrides[dep_experiments] = lambda: ExperimentService(SimpleNamespace())
     try:
@@ -424,16 +424,19 @@ async def test_town25_preset_completeness_settings_and_http_endpoint(monkeypatch
 
 
 async def test_metrics_http_endpoint_contract_and_zero_migrations_domain_purity():
-    # 1. Zero migrations: Alembic head remains 0005_memory_embeddings
+    # 1. Alembic head is 0006_memory_vectors (pgvector semantic pre-filter migration)
     backend_dir = Path(__file__).resolve().parents[1]
     cfg = Config(str(backend_dir / "alembic.ini"))
     cfg.set_main_option("script_location", str(backend_dir / "alembic"))
-    assert ScriptDirectory.from_config(cfg).get_heads() == ["0005_memory_embeddings"]
+    assert ScriptDirectory.from_config(cfg).get_heads() == ["0006_memory_vectors"]
 
     # 2. Domain layer AST purity audit
-    forbidden = ("fastapi", "sqlalchemy", "redis", "asyncpg", "openai", "anthropic", "app.infrastructure")
-    domain_dir = backend_dir / "app" / "domain"
-    for py_file in domain_dir.glob("*.py"):
+    forbidden = ("fastapi", "sqlalchemy", "redis", "asyncpg", "openai", "anthropic", "app.platform")
+    adapter_files = {"repositories.py", "runs_store.py", "scheduler_store.py", "api.py", "projection.py", "archive_store.py", "snapshots_store.py"}
+    sim_dir = backend_dir / "app" / "simulation"
+    for py_file in sim_dir.glob("*.py"):
+        if py_file.name in adapter_files:
+            continue
         tree = ast.parse(py_file.read_text(encoding="utf-8"), filename=str(py_file))
         for node in ast.walk(tree):
             if isinstance(node, ast.Import):
@@ -443,7 +446,7 @@ async def test_metrics_http_endpoint_contract_and_zero_migrations_domain_purity(
                 assert not node.module.startswith(forbidden), f"{py_file.name} imports from {node.module}"
 
     # 3. GET /runs/{run_id}/metrics HTTP contract
-    from app.api.workbench import queries as dep_queries
+    from app.realtime.workbench_api import queries as dep_queries
 
     sample = RunMetricsView(
         run_id="run-25",
@@ -500,9 +503,9 @@ async def test_metrics_http_endpoint_contract_and_zero_migrations_domain_purity(
 
 async def test_outbox_dispatcher_drain_preserves_order_and_clears_single_run_burst():
     from datetime import datetime, timezone
-    from app.application.outbox_dispatcher import OutboxDispatcher
-    from app.domain.events import DomainEvent
-    from app.ports.dispatch import DispatchItem
+    from app.platform.outbox_dispatcher import OutboxDispatcher
+    from app.simulation.events import DomainEvent
+    from app.platform.dispatch_port import DispatchItem
 
     now = datetime.now(timezone.utc)
     events = [

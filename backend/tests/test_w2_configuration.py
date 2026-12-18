@@ -3,8 +3,8 @@ from copy import deepcopy
 
 import pytest
 
-from app.domain.configuration import ConfigurationError, default_config, normalize_config, preserve_schedule_ids, validate_config
-from app.infrastructure.postgres.experiments import creation_intent_hash
+from app.experiments.configuration import ConfigurationError, default_config, normalize_config, preserve_schedule_ids, validate_config
+from app.experiments.store import creation_intent_hash
 
 
 def test_fixed_template_is_detached_and_has_the_frozen_daily_schedule():

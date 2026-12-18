@@ -11,19 +11,19 @@ from sqlalchemy import delete, func, select, update
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 from sqlalchemy.pool import NullPool
 
-from app.application.command_processor import CommandProcessor, ProcessStatus
+from app.simulation.command_processor import CommandProcessor, ProcessStatus
 from app.config import Settings
-from app.domain.commands import CommandEnvelope
-from app.domain.configuration import default_config
-from app.infrastructure.postgres.experiments import build_experiment_service
-from app.infrastructure.postgres.models import AgentState, Base, CommandRecord, EventRecord, OutboxRecord, Run
-from app.infrastructure.postgres.repositories import (
+from app.simulation.commands import CommandEnvelope
+from app.experiments.configuration import default_config
+from app.experiments.store import build_experiment_service
+from app.kernel.models import AgentState, Base, CommandRecord, EventRecord, OutboxRecord, Run
+from app.simulation.repositories import (
     PostgresCommandInbox, PostgresOutboxStore, PostgresReadService,
     PostgresTransactionalCommandWriter, PostgresUnitOfWork, RuntimeCommandCodec,
     receipt_from_record,
 )
-from app.infrastructure.postgres.runs import build_run_creation_service
-from app.infrastructure.postgres.scheduler import PostgresSchedulerSource
+from app.simulation.runs_store import build_run_creation_service
+from app.simulation.scheduler_store import PostgresSchedulerSource
 
 if os.getenv("RUN_POSTGRES_TESTS") != "1":
     pytest.skip("requires RUN_POSTGRES_TESTS=1 and an independent test DB", allow_module_level=True)

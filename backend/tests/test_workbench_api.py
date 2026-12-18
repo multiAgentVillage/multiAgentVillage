@@ -6,15 +6,16 @@ import pytest
 import pytest_asyncio
 
 from app.api.main import create_app
-from app.api.experiments import experiments, runs
-from app.api.workbench import facade, queries
-from app.application.experiments import CreateExperimentResult, ExperimentService, ExperimentView
-from app.application.runs import CreateRunResult, CreationRunSummary, RunCreationService
-from app.application.workbench import EventPage, RunList, RunSummary, RunView
-from app.domain.commands import CommandReceipt
-from app.domain.configuration import validate_config
-from app.domain.events import DomainEvent
-from app.infrastructure.postgres.repositories import RequestConflict, RunNotFound
+from app.experiments.api import experiments
+from app.simulation.api import runs
+from app.realtime.workbench_api import facade, queries
+from app.experiments.service import CreateExperimentResult, ExperimentService, ExperimentView
+from app.simulation.runs import CreateRunResult, CreationRunSummary, RunCreationService
+from app.realtime.queries import EventPage, RunList, RunSummary, RunView
+from app.simulation.commands import CommandReceipt
+from app.experiments.configuration import validate_config
+from app.simulation.events import DomainEvent
+from app.simulation.repositories import RequestConflict, RunNotFound
 
 
 class Queries:

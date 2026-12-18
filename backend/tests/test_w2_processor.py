@@ -5,14 +5,14 @@ from uuid import uuid4
 
 import pytest
 
-from app.application.command_processor import CommandProcessor
-from app.domain.campus_world import CampusWorld
-from app.domain.commands import CommandEnvelope
-from app.domain.configuration import default_config
-from app.domain.events import DomainEvent
-from app.domain.run_states import RunStatus
-from app.domain.world import AgentRuntime, ExecutionContext, LocationRuntime
-from app.infrastructure.postgres.repositories import RuntimeCommandCodec
+from app.simulation.command_processor import CommandProcessor
+from app.simulation.campus_world import CampusWorld
+from app.simulation.commands import CommandEnvelope
+from app.experiments.configuration import default_config
+from app.simulation.events import DomainEvent
+from app.simulation.run_states import RunStatus
+from app.simulation.world import AgentRuntime, ExecutionContext, LocationRuntime
+from app.simulation.repositories import RuntimeCommandCodec
 
 
 class Store:

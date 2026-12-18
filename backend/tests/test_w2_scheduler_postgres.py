@@ -12,12 +12,12 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_asyn
 from sqlalchemy.pool import NullPool
 
 from app.config import Settings
-from app.domain.configuration import default_config
-from app.infrastructure.postgres.models import (
+from app.experiments.configuration import default_config
+from app.kernel.models import (
     AgentState, Base, CommandRecord, EventRecord, Experiment, LocationState, Memory, Run,
 )
-from app.infrastructure.postgres.rule_context import PostgresRuleContextReader, RuleActorNotFound
-from app.infrastructure.postgres.scheduler import PostgresSchedulerSource
+from app.cognition.rule_context_store import PostgresRuleContextReader, RuleActorNotFound
+from app.simulation.scheduler_store import PostgresSchedulerSource
 
 if os.getenv("RUN_POSTGRES_TESTS") != "1":
     pytest.skip("requires RUN_POSTGRES_TESTS=1 and an independent migrated test DB", allow_module_level=True)

@@ -7,11 +7,15 @@ from fastapi import FastAPI
 from fastapi.responses import JSONResponse
 from sqlalchemy.exc import SQLAlchemyError
 
-from app.api.experiments import router as experiments_router
+from app.experiments.api import router as experiments_router
 from app.api.health import router
-from app.api.maps import router as maps_router
-from app.api.workbench import router as workbench_router
-from app.bootstrap import build_resources
+from app.maps.api import router as maps_router
+from app.simulation.api import router as runs_router
+from app.realtime.workbench_api import router as workbench_router
+from app.bootstrap import (
+    build_experiment_service, build_facade, build_queries, build_run_creation_service,
+)
+from app.platform.runtime import build_resources
 from app.config import Settings
 
 
@@ -22,12 +26,16 @@ def create_app(settings: Settings | None = None, *, start_consumers: bool = True
     async def lifespan(app: FastAPI):
         resources = build_resources(settings)
         app.state.resources = resources
-        from app.infrastructure.realtime import ConnectionManager
+        app.state.experiments = build_experiment_service(resources)
+        app.state.run_creation = build_run_creation_service(resources)
+        app.state.facade = build_facade(resources)
+        app.state.queries = build_queries(resources)
+        from app.realtime.realtime import ConnectionManager
         app.state.connections = ConnectionManager()
         stop = asyncio.Event()
         consumer_task = None
         if start_consumers:
-            from app.workers.consumers import run_display
+            from app.platform.consumers import run_display
             consumer_task = asyncio.create_task(run_display(resources, app.state.connections, stop))
         try:
             yield
@@ -49,16 +57,15 @@ def create_app(settings: Settings | None = None, *, start_consumers: bool = True
     app.include_router(router)
     app.include_router(maps_router)
     app.include_router(experiments_router)
+    app.include_router(runs_router)
     app.include_router(workbench_router)
 
-    from app.application.replay_service import ReplayAgentNotFound
-    from app.domain.configuration import ConfigurationError
-    from app.domain.maps import MapNotFoundError
-    from app.infrastructure.postgres.experiments import ExperimentNotFound
-    from app.infrastructure.postgres.repositories import (
-        RequestConflict, RunNotFound, RunRunningDeleteForbidden,
-    )
-    from app.infrastructure.postgres.workbench import ResourceNotFound
+    from app.replay.replay_service import ReplayAgentNotFound
+    from app.experiments.configuration import ConfigurationError, ExperimentNotFound
+    from app.maps.maps import MapNotFoundError
+    from app.kernel.errors import RequestConflict
+    from app.simulation.errors import RunNotFound, RunRunningDeleteForbidden
+    from app.realtime.workbench_store import ResourceNotFound
 
     @app.exception_handler(RequestConflict)
     async def conflict(request, exc):

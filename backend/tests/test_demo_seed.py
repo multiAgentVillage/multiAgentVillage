@@ -9,9 +9,9 @@ from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 from sqlalchemy.pool import NullPool
 
 from app.config import Settings
-from app.infrastructure.postgres.demo import initialize_demo
-from app.infrastructure.postgres.models import AgentState, Base, LocationState, Run
-from app.infrastructure.postgres.workbench import PostgresWorkbenchQueries
+from app.platform.demo import initialize_demo
+from app.kernel.models import AgentState, Base, LocationState, Run
+from app.realtime.workbench_store import PostgresWorkbenchQueries
 
 if os.getenv("RUN_POSTGRES_TESTS") != "1":
     pytest.skip("requires explicit RUN_POSTGRES_TESTS=1 and an independent test DB", allow_module_level=True)

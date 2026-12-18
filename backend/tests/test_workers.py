@@ -1,7 +1,7 @@
 """Idle lifecycle must respond promptly to shutdown, without doing business work."""
 import asyncio
 
-from app.workers.base import idle_loop, repeat
+from app.platform.base import idle_loop, repeat
 
 
 async def test_idle_loop_exits_when_stopped():

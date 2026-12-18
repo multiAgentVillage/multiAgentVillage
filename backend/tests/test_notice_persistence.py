@@ -15,14 +15,14 @@ from sqlalchemy import delete, func, select, update
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 from sqlalchemy.pool import NullPool
 
-from app.application.command_processor import CommandProcessor, ProcessStatus
-from app.application.simulation_facade import SimulationFacade
+from app.simulation.command_processor import CommandProcessor, ProcessStatus
+from app.simulation.facade import SimulationFacade
 from app.config import Settings
-from app.domain.commands import CommandEnvelope, CommandStatus
-from app.infrastructure.postgres.models import (
+from app.simulation.commands import CommandEnvelope, CommandStatus
+from app.kernel.models import (
     AgentState, Base, CommandRecord, EventRecord, Experiment, OutboxRecord, Run,
 )
-from app.infrastructure.postgres.repositories import (
+from app.simulation.repositories import (
     PostgresCommandInbox, PostgresOutboxStore, PostgresReadService,
     PostgresUnitOfWork, PublishNoticeCodec, RequestConflict, RunNotFound,
 )

@@ -16,7 +16,7 @@ from sqlalchemy.ext.asyncio import AsyncConnection, create_async_engine
 from sqlalchemy.pool import NullPool
 
 from app.config import Settings
-from app.infrastructure.postgres.models import (
+from app.kernel.models import (
     Activity, AgentProfile, AgentState, Base, CommandRecord, ConsumerReceipt,
     DecisionJob, EventRecord, Experiment, LocationState, Memory, ModelCall,
     OutboxRecord, Run, Snapshot,

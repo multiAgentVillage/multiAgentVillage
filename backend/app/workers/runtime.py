@@ -1,11 +1,12 @@
 """Runtime entry point: owns Scheduler/CommandProcessor and OutboxDispatcher loops."""
 import asyncio
 
-from app.application.scheduler import Scheduler
-from app.bootstrap import Resources, build_processor
-from app.infrastructure.postgres.scheduler import PostgresSchedulerSource
-from app.workers.base import run_process
-from app.workers.outbox import run as outbox_loop
+from app.simulation.scheduler import Scheduler
+from app.platform.runtime import Resources
+from app.bootstrap import build_processor
+from app.simulation.scheduler_store import PostgresSchedulerSource
+from app.platform.base import run_process
+from app.platform.outbox import run as outbox_loop
 
 
 async def scheduler_loop(resources: Resources, stop: asyncio.Event) -> None:

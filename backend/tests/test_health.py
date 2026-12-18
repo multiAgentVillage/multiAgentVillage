@@ -1,5 +1,6 @@
 """Verify the public readiness contract and lifecycle without external services."""
 from fastapi.testclient import TestClient
+from types import SimpleNamespace
 
 from app.api import main
 from app.config import Settings
@@ -9,6 +10,9 @@ class FakeResources:
     def __init__(self, dependencies: dict[str, str]):
         self.dependencies = dependencies
         self.closed = False
+        self.sessions = None
+        self.redis = None
+        self.settings = SimpleNamespace(event_stream="campus:events")
 
     async def readiness(self) -> dict[str, str]:
         return self.dependencies

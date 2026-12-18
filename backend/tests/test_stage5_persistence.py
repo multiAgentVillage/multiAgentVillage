@@ -16,16 +16,16 @@ from sqlalchemy import delete, func, select
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 from sqlalchemy.pool import NullPool
 
-from app.application.command_processor import CommandProcessor, ProcessStatus
-from app.application.replay_service import ReplayService
+from app.simulation.command_processor import CommandProcessor, ProcessStatus
+from app.replay.replay_service import ReplayService
 from app.cognition.observers import CognitionObserver, RuleDecisionObserver
 from app.config import Settings
-from app.domain.commands import CommandEnvelope, CommandKind
-from app.domain.configuration import default_v3_config
-from app.domain.events import DomainEvent, EventType
-from app.infrastructure.postgres.archive import PostgresRunArchiveStore
-from app.infrastructure.postgres.experiments import build_experiment_service
-from app.infrastructure.postgres.models import (
+from app.simulation.commands import CommandEnvelope, CommandKind
+from app.experiments.configuration import default_v3_config
+from app.simulation.events import DomainEvent, EventType
+from app.simulation.archive_store import PostgresRunArchiveStore
+from app.experiments.store import build_experiment_service
+from app.kernel.models import (
     Activity,
     AgentProfile,
     AgentState,
@@ -41,20 +41,21 @@ from app.infrastructure.postgres.models import (
     Run,
     Snapshot,
 )
-from app.infrastructure.postgres.observations import PostgresObservationStore
-from app.infrastructure.postgres.replay import PostgresReplayStore
-from app.infrastructure.postgres.repositories import (
+from app.cognition.observations_store import PostgresObservationStore
+from app.replay.replay_store import PostgresReplayStore
+from app.simulation.snapshots_store import PostgresSnapshotStore
+from app.simulation.repositories import (
     PostgresCommandInbox,
+    PostgresTransactionalCommandWriter,
     PostgresUnitOfWork,
-    RunNotFound,
-    RunRunningDeleteForbidden,
     RuntimeCommandCodec,
 )
-from app.infrastructure.postgres.rule_jobs import PostgresRuleJobStore
-from app.infrastructure.postgres.runs import build_run_creation_service
-from app.infrastructure.postgres.workbench import PostgresWorkbenchQueries
-from app.infrastructure.realtime import ConnectionManager, RealtimeObserver
-from app.infrastructure.redis.transport import EventHub, RedisStreamTransport
+from app.simulation.errors import RunNotFound, RunRunningDeleteForbidden
+from app.cognition.rule_jobs_store import PostgresRuleJobStore
+from app.simulation.runs_store import build_run_creation_service
+from app.realtime.workbench_store import PostgresWorkbenchQueries
+from app.realtime.realtime import ConnectionManager, RealtimeObserver
+from app.platform.transport import EventHub, RedisStreamTransport
 
 if os.getenv("RUN_POSTGRES_TESTS") != "1":
     pytest.skip("requires RUN_POSTGRES_TESTS=1 and an independent migrated test DB", allow_module_level=True)
@@ -122,7 +123,7 @@ async def test_snapshots_replay_parity_spoiler_free_and_zero_llm_calls(stage5_sa
         snapshot_interval=2,
     )
     obs_store = PostgresObservationStore(sessions)
-    replay = ReplayService.from_source(PostgresReplayStore(sessions))
+    replay = ReplayService.from_source(PostgresReplayStore(sessions, snapshot_store_factory=lambda s: PostgresSnapshotStore(s)))
     queries = PostgresWorkbenchQueries(sessions)
 
     async def send(kind: CommandKind, payload: dict | None = None):
@@ -342,7 +343,7 @@ async def test_safe_cascade_delete_protects_running_and_preserves_experiment_and
         with pytest.raises(ValueError):
             await PostgresObservationStore(sessions).record(bad_event, ())
         with pytest.raises(ValueError):
-            await PostgresRuleJobStore(sessions).observe(bad_event)
+            await PostgresRuleJobStore(sessions, command_writer_factory=lambda s: PostgresTransactionalCommandWriter(s)).observe(bad_event)
 
     # Pause then delete -> allowed!
     assert (await send(CommandKind.PAUSE)).status == ProcessStatus.APPLIED
@@ -369,7 +370,7 @@ async def test_safe_cascade_delete_protects_running_and_preserves_experiment_and
     # Consumer poison-pill hardening: stale event for deleted run skips cleanly without raising
     await RealtimeObserver(sessions, ConnectionManager()).on_event(stale_event)
     assert await PostgresObservationStore(sessions).record(stale_event, ()) is False
-    assert await PostgresRuleJobStore(sessions).observe(stale_event) is False
+    assert await PostgresRuleJobStore(sessions, command_writer_factory=lambda s: PostgresTransactionalCommandWriter(s)).observe(stale_event) is False
 
     # If Redis tests are enabled, verify Redis Stream XACK clears pending to 0
     if redis_client is not None:
@@ -380,7 +381,7 @@ async def test_safe_cascade_delete_protects_running_and_preserves_experiment_and
         hub = EventHub()
         hub.subscribe(EventType.NOTICE_PUBLISHED, RealtimeObserver(sessions, ConnectionManager()))
         hub.subscribe(EventType.NOTICE_PUBLISHED, CognitionObserver(PostgresObservationStore(sessions)))
-        hub.subscribe(EventType.NOTICE_PUBLISHED, RuleDecisionObserver(PostgresRuleJobStore(sessions)))
+        hub.subscribe(EventType.NOTICE_PUBLISHED, RuleDecisionObserver(PostgresRuleJobStore(sessions, command_writer_factory=lambda s: PostgresTransactionalCommandWriter(s))))
         acked = await transport.consume_once(group_name, "consumer-1", hub, count=10)
         assert acked == 1
         groups = await redis_client.xinfo_groups(stream_name)

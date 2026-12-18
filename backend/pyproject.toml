@@ -6,13 +6,14 @@ build-backend = "setuptools.build_meta"
 name = "campus-emergence-backend"
 version = "0.1.0"
 description = "Phase-one infrastructure skeleton for the EDA campus sandbox"
-requires-python = ">=3.12,<3.13"
+requires-python = ">=3.12"
 dependencies = [
   "fastapi==0.115.12",
   "pydantic==2.11.3",
   "pydantic-settings==2.8.1",
   "SQLAlchemy[asyncio]==2.0.40",
   "asyncpg==0.30.0",
+  "pgvector==0.5.1",
   "alembic==1.15.2",
   "redis==5.2.1",
   "uvicorn[standard]==0.34.2",
@@ -20,7 +21,7 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-dev = ["pytest==8.3.5", "pytest-asyncio==0.26.0"]
+dev = ["pytest==8.3.5", "pytest-asyncio==0.26.0", "import-linter>=2.0,<3.0"]
 
 [tool.setuptools.packages.find]
 where = ["."]
@@ -33,3 +34,26 @@ include = ["app*"]
 testpaths = ["tests"]
 asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"
+
+# 模块化单体的依赖方向守卫，与 tests/test_architecture.py 一一对应。
+# 运行方式：pip install import-linter && lint-imports
+[tool.import-linter]
+root_packages = ["app"]
+
+[[tool.import-linter.contracts]]
+name = "kernel 只依赖自身"
+type = "forbidden"
+source_modules = ["app.kernel"]
+forbidden_modules = ["app.simulation", "app.experiments", "app.cognition", "app.realtime", "app.replay", "app.maps", "app.platform", "app.api", "app.workers", "app.config", "app.bootstrap"]
+
+[[tool.import-linter.contracts]]
+name = "maps 只依赖 kernel"
+type = "forbidden"
+source_modules = ["app.maps"]
+forbidden_modules = ["app.simulation", "app.experiments", "app.cognition", "app.realtime", "app.replay", "app.platform", "app.api", "app.workers", "app.config", "app.bootstrap"]
+
+[[tool.import-linter.contracts]]
+name = "业务模块不得依赖 api/workers"
+type = "forbidden"
+source_modules = ["app.simulation", "app.experiments", "app.cognition", "app.realtime", "app.replay", "app.platform"]
+forbidden_modules = ["app.api", "app.workers"]

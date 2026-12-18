@@ -8,9 +8,9 @@ from app.cognition.memory import (
     recency_decay, tokenize_terms, topic_overlap,
 )
 from app.cognition.perception import PerceptionService
-from app.domain.events import DomainEvent, EventType
-from app.infrastructure.providers.model import FakeEmbeddingGateway
-from app.ports.model_gateway import EmbeddingRequest, EmbeddingResponse, EmbeddingUnavailable
+from app.simulation.events import DomainEvent, EventType
+from app.cognition.model_provider import FakeEmbeddingGateway
+from app.cognition.model_gateway import EmbeddingRequest, EmbeddingResponse, EmbeddingUnavailable
 
 
 def _event(kind: EventType, payload: dict) -> DomainEvent:
@@ -174,3 +174,37 @@ async def test_retriever_always_includes_trigger_event_new_memory_and_reembeds_o
     assert any(m.memory_id == "mem-new" and m.is_new for m in res)
     # Stale embed-v1 entries were eligible for re-embedding, capped at batch_max_texts=4 (+1 query = 5)
     assert embedded_batches == [5]
+
+
+async def test_retriever_reuses_provided_query_vector_without_embedding_query():
+    embedded_texts: list[list[str]] = []
+
+    def handler(req: EmbeddingRequest) -> EmbeddingResponse:
+        embedded_texts.append(list(req.texts))
+        return EmbeddingResponse(vectors=tuple((0.0, 1.0) for _ in req.texts), model=req.model)
+
+    gateway = FakeEmbeddingGateway(handler=handler)
+    retriever = MemoryRetriever(
+        embedding_gateway=gateway,
+        embedding_enabled=True,
+        embedding_model="embed-v1",
+        batch_max_texts=16,
+        top_k=2,
+    )
+    query_vec = (1.0, 0.0)
+    candidates = [
+        CandidateMemory("mem-missing", "evt-1", 1000, 1, "新建的篮球场已开放", 5, ("sports",)),
+        CandidateMemory("mem-cached", "evt-2", 1000, 2, "图书馆闭馆时间调整", 5, ("library",), embedding=(1.0, 0.0), embedding_model="embed-v1"),
+    ]
+    res = await retriever.retrieve(
+        run_id="run-1",
+        agent_id="a1",
+        sim_time_ms=2000,
+        query_text="这条查询不应被再次嵌入",
+        candidates=candidates,
+        model_allowed=True,
+        query_vec=query_vec,
+    )
+    # Only the one missing candidate was embedded; the query text was NOT re-embedded.
+    assert embedded_texts == [["新建的篮球场已开放"]]
+    assert len(res) == 2

@@ -8,32 +8,32 @@ from alembic.config import Config
 from alembic.script import ScriptDirectory
 import pytest
 
-from app.application.decision_service import DecisionService
+from app.cognition.decision_service import DecisionService
 from app.cognition.llm_strategy import LLMDecisionStrategy
 from app.cognition.prompts import (
     PLAN_PROMPT_VERSION, PROMPT_VERSION, build_decision_prompts, build_plan_prompts,
     parse_llm_decision, parse_llm_plan,
 )
-from app.domain.campus_world import (
+from app.simulation.campus_world import (
     CONVERSATION_REPLY_GRACE_MS, CampusWorld, MAX_DYNAMIC_SCHEDULE_ITEMS,
     MAX_SCHEDULE_HORIZON_MS, MIN_SCHEDULE_LEAD_MS, apply_schedule_updates_to_items,
 )
-from app.domain.commands import CommandKind, CompleteActionCommand, ProposeActionCommand
-from app.domain.configuration import default_v3_config
-from app.domain.decisions import (
+from app.simulation.commands import CommandKind, CompleteActionCommand, ProposeActionCommand
+from app.experiments.configuration import default_v3_config
+from app.simulation.decisions import (
     ActionProposal, ActionType, ActiveConversationView, DecisionContext,
     KnownActivityView, KnownLocation, MemoryRefView, NearbyAgentView,
     OngoingStationaryAction, RuleScheduleItem, ScheduleUpdate,
 )
-from app.domain.events import EventType
-from app.domain.maps import load_map_manifest
-from app.domain.run_states import RunStatus
-from app.domain.world import AgentRuntime, ExecutionContext, LocationRuntime
-from app.infrastructure.postgres.models import COMMAND_TYPES, EVENT_TYPES
-from app.infrastructure.postgres.rule_context import _build_trigger_summary
-from app.infrastructure.postgres.workbench import _pending_schedule_views, agent_view
-from app.infrastructure.providers.model import FakeModelGateway
-from app.ports.model_gateway import ModelResponse, ModelTimeout
+from app.simulation.events import EventType
+from app.maps.maps import load_map_manifest
+from app.simulation.run_states import RunStatus
+from app.simulation.world import AgentRuntime, ExecutionContext, LocationRuntime
+from app.kernel.models import COMMAND_TYPES, EVENT_TYPES
+from app.cognition.rule_context_store import _build_trigger_summary
+from app.realtime.workbench_store import _pending_schedule_views, agent_view
+from app.cognition.model_provider import FakeModelGateway
+from app.cognition.model_gateway import ModelResponse, ModelTimeout
 
 
 def _make_hybrid_world(*, mode: str = "hybrid") -> CampusWorld:
@@ -628,11 +628,11 @@ def test_stage35_rule_fallback_with_stage1_plan_updates_join_activity_replace_an
 
 
 def test_stage35_invariants_zero_migrations_zero_new_enums_and_domain_purity():
-    # 1. Alembic head remains 0005_memory_embeddings (zero new migrations)
+    # 1. Alembic head is 0006_memory_vectors (pgvector semantic pre-filter migration)
     backend_dir = Path(__file__).resolve().parents[1]
     cfg = Config(str(backend_dir / "alembic.ini"))
     cfg.set_main_option("script_location", str(backend_dir / "alembic"))
-    assert ScriptDirectory.from_config(cfg).get_heads() == ["0005_memory_embeddings"]
+    assert ScriptDirectory.from_config(cfg).get_heads() == ["0006_memory_vectors"]
 
     # 2. EventType & CommandKind enums remain identical to frozen DB CHECK constraints
     assert set(EVENT_TYPES) == {e.value for e in EventType}
@@ -640,14 +640,17 @@ def test_stage35_invariants_zero_migrations_zero_new_enums_and_domain_purity():
 
     # 3. Domain layer purity preserved
     forbidden = {"fastapi", "sqlalchemy", "redis", "asyncpg", "httpx", "openai", "anthropic"}
-    domain_dir = backend_dir / "app" / "domain"
-    for py_file in domain_dir.glob("*.py"):
+    adapter_files = {"repositories.py", "runs_store.py", "scheduler_store.py", "api.py", "projection.py", "archive_store.py", "snapshots_store.py"}
+    sim_dir = backend_dir / "app" / "simulation"
+    for py_file in sim_dir.glob("*.py"):
+        if py_file.name in adapter_files:
+            continue
         tree = ast.parse(py_file.read_text(encoding="utf-8"))
         for node in ast.walk(tree):
             if isinstance(node, ast.Import):
                 for alias in node.names:
                     assert alias.name.split(".")[0] not in forbidden
-                    assert not alias.name.startswith("app.infrastructure")
+                    assert not alias.name.startswith("app.platform")
             elif isinstance(node, ast.ImportFrom) and node.module:
                 assert node.module.split(".")[0] not in forbidden
-                assert not node.module.startswith("app.infrastructure")
+                assert not node.module.startswith("app.platform")

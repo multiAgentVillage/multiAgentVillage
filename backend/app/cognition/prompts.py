@@ -4,10 +4,10 @@ import json
 import re
 from uuid import uuid4
 
-from app.domain.decisions import (
+from app.simulation.decisions import (
     ActionProposal, ActionType, DecisionContext, MemoryImportanceUpdate, ScheduleUpdate,
 )
-from app.ports.model_gateway import InvalidModelOutput, ModelRequest
+from app.cognition.model_gateway import InvalidModelOutput, ModelRequest
 
 PROMPT_VERSION = "campus-v3-unified-2"
 PLAN_PROMPT_VERSION = "campus-v3-plan-1"
