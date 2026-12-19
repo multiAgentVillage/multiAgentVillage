@@ -4,12 +4,13 @@ Static map assets live outside runs.config_snapshot and RunView.
 """
 from __future__ import annotations
 
+from collections import deque
 from collections.abc import Mapping, Sequence
-from functools import lru_cache
+from functools import cached_property, lru_cache
 import json
 from math import floor
 from pathlib import Path
-from typing import Annotated, Any
+from typing import Annotated, Any, Literal
 
 from pydantic import Field, StrictBool, StrictInt, StrictStr, model_validator
 
@@ -26,6 +27,15 @@ class MapNotFoundError(LookupError):
 class TileCoord(ContractModel):
     x: NonNegativeInt
     y: NonNegativeInt
+
+
+class MapSlot(TileCoord):
+    kind: Literal["bed", "chair", "auditorium_seat", "sofa", "bench", "standing", "free"] | None = None
+    facing: Literal["up", "down", "left", "right"] | None = None
+
+    @property
+    def endpoint_only(self) -> bool:
+        return self.kind not in (None, "standing", "free")
 
 
 class PixelPoint(ContractModel):
@@ -55,7 +65,7 @@ class MapSpot(ContractModel):
     position: PixelPoint
     capacity: NonNegativeInt | None = None
     default_tags: tuple[StrictStr, ...] = ()
-    slots: tuple[TileCoord, ...] = ()
+    slots: tuple[MapSlot, ...] = ()
     info_text: Annotated[StrictStr, Field(min_length=1, max_length=200)] | None = None
 
     def effective_slots(self) -> tuple[TileCoord, ...]:
@@ -93,6 +103,12 @@ class GridMapManifest(MapPublicView):
     collision_grid: tuple[tuple[StrictInt, ...], ...]
     arena_grid: tuple[tuple[StrictStr | None, ...], ...]
 
+    @cached_property
+    def furniture_tiles(self) -> frozenset[tuple[int, int]]:
+        return frozenset(
+            (slot.x, slot.y) for spot in self.spots for slot in spot.slots if slot.endpoint_only
+        )
+
     @model_validator(mode="after")
     def validate_invariants(self) -> GridMapManifest:
         sector_ids = {sector.sector_id for sector in self.sectors}
@@ -120,6 +136,7 @@ class GridMapManifest(MapPublicView):
                 if cell is not None and cell not in arena_ids:
                     raise ValueError(f"arena_grid references unknown arena_id {cell}")
         spot_ids: set[str] = set()
+        seen_slots: set[tuple[int, int]] = set()
         for spot in self.spots:
             if spot.location_id in spot_ids:
                 raise ValueError(f"Duplicate spot location_id {spot.location_id}")
@@ -139,7 +156,6 @@ class GridMapManifest(MapPublicView):
             expected_y = (ty + 0.5) * self.tile_size_px
             if abs(spot.position.x - expected_x) > 1e-6 or abs(spot.position.y - expected_y) > 1e-6:
                 raise ValueError(f"Spot {spot.location_id} pixel position does not match tile center")
-            seen_slots: set[tuple[int, int]] = set()
             for slot in spot.slots:
                 sx, sy = slot.x, slot.y
                 if (sx, sy) in seen_slots:
@@ -151,7 +167,33 @@ class GridMapManifest(MapPublicView):
                     raise ValueError(f"Spot {spot.location_id} slot ({sx}, {sy}) is blocked")
                 if self.arena_grid[sy][sx] != spot.arena_id:
                     raise ValueError(f"Spot {spot.location_id} slot ({sx}, {sy}) arena_id does not match arena_grid")
+        if self.furniture_tiles:
+            self._validate_access(seen_slots)
         return self
+
+    def _validate_access(self, slots: set[tuple[int, int]]) -> None:
+        # A reachable seat cannot provide access to the next seat.
+        ordinary = slots - self.furniture_tiles
+        if ordinary:
+            origin = min(ordinary)
+        else:
+            x, y = min(slots)
+            origin = next((p for p in ((x-1, y), (x+1, y), (x, y-1), (x, y+1))
+                           if self.is_walkable(*p) and p not in slots), None)
+            if origin is None:
+                raise ValueError("Furniture has no accessible aisle")
+        queue = deque([origin])
+        reached = {origin}
+        while queue:
+            x, y = queue.popleft()
+            for tile in ((x-1, y), (x+1, y), (x, y-1), (x, y+1)):
+                if tile in reached or not self.is_walkable(*tile):
+                    continue
+                reached.add(tile)
+                if tile not in self.furniture_tiles:
+                    queue.append(tile)
+        if slots - reached:
+            raise ValueError(f"Unreachable without crossing furniture: {sorted(slots - reached)}")
 
     def spot_map(self) -> dict[str, MapSpot]:
         return {spot.location_id: spot for spot in self.spots}

@@ -1,3 +1,4 @@
+import type { MapPublicView } from '../../../api/maps.ts';
 import type { AgentSummary, DomainEvent, RunState } from '../../../api/simulation.ts';
 import {
   advanceDisplayClock,
@@ -102,11 +103,51 @@ export class CampusMotionEngine {
   private frame: MotionFrame | null = null;
   private clock: DisplayClock | null = null;
   private lastDirections = new Map<string, FacingDirection>();
+  private mapId?: string;
+  private furniture = new Map<string, FacingDirection>();
   private replayTimeMs = 0;
   private replayLastNowMs: number | null = null;
   private replayLastSeekVersion = -1;
   private replayLastReportedNowMs = 0;
   private replayRunId: string | null = null;
+
+  setMap(map: MapPublicView | null): void {
+    this.mapId = map?.map_id;
+    this.furniture.clear();
+    if (!map) return;
+    for (const spot of map.spots) {
+      for (const slot of spot.slots ?? []) {
+        if (!slot.facing || !slot.kind || slot.kind === 'standing' || slot.kind === 'free') continue;
+        const x = (slot.x + 0.5) * map.tile_size_px;
+        const y = (slot.y + 0.5) * map.tile_size_px;
+        this.furniture.set(`${spot.location_id}:${x}:${y}`, slot.facing);
+      }
+    }
+  }
+
+  private resolveFacing(
+    poses: ResolvedAgentPose[], agents: AgentSummary[], mapId: RunState['map_id'], disconnected = false,
+  ): void {
+    const byId = new Map(agents.map(agent => [agent.agent_id, agent]));
+    const positions = new Map(poses.map(pose => [pose.agentId, pose]));
+    for (const pose of poses) {
+      const agent = byId.get(pose.agentId)!;
+      const frozen = disconnected && this.lastDirections.get(pose.agentId);
+      if (frozen) {
+        pose.direction = frozen;
+      } else if (!pose.moving && !agent.action) {
+        if (agent.location_id && agent.position && mapId === this.mapId) {
+          const key = `${agent.location_id}:${pose.x}:${pose.y}`;
+          pose.direction = this.furniture.get(key) ?? pose.direction;
+        }
+        const partner = pose.chattingWith && positions.get(pose.chattingWith);
+        if (partner) {
+          pose.direction = resolveDirection(partner.x - pose.x, partner.y - pose.y, pose.direction);
+        }
+      }
+      this.lastDirections.set(pose.agentId, pose.direction);
+    }
+  }
 
   syncSnapshot(run: RunState, connected: boolean, nowMs: number, selectedAgentId?: string): void {
     const runChanged = this.run?.run_id !== run.run_id;
@@ -189,8 +230,7 @@ export class CampusMotionEngine {
     const activeFrame = this.frame!;
     const timeMs = activeFrame.timeMs;
     const locationsById = new Map(run.locations.map((loc) => [loc.location_id, loc.position]));
-    const unresolvedPoses: ResolvedAgentPose[] = [];
-    const positionByAgentId = new Map<string, { x: number; y: number }>();
+    const poses: ResolvedAgentPose[] = [];
 
     for (const agent of activeFrame.agents) {
       const motion = activeFrame.motions.get(agent.agent_id);
@@ -212,22 +252,18 @@ export class CampusMotionEngine {
       if (x === undefined || y === undefined) continue;
 
       let direction = trackedPose?.direction ?? fallbackDir;
-      if (trackedPose) {
-        this.lastDirections.set(agent.agent_id, direction);
-      } else if (run.status !== 'RUNNING') {
+      if (!trackedPose && run.status !== 'RUNNING') {
         // Restore 4-way facing from the active paused/stopped move leg without overwriting authoritative (x, y).
         const pausedAction = action?.action ?? agent.action;
         if (pausedAction) {
           const inferredPose = movePose(pausedAction, timeMs, fallbackDir);
           if (inferredPose) {
             direction = inferredPose.direction;
-            this.lastDirections.set(agent.agent_id, direction);
           }
         }
       }
 
-      positionByAgentId.set(agent.agent_id, { x, y });
-      unresolvedPoses.push({
+      poses.push({
         agentId: agent.agent_id,
         name: agent.name,
         spriteKey: agent.sprite_key ?? 'default',
@@ -245,15 +281,7 @@ export class CampusMotionEngine {
       });
     }
 
-    // Face conversation partner gently while idle and chatting.
-    const poses = unresolvedPoses.map((pose) => {
-      if (pose.moving || !pose.chattingWith) return pose;
-      const partner = positionByAgentId.get(pose.chattingWith);
-      if (!partner) return pose;
-      const facing = resolveDirection(partner.x - pose.x, partner.y - pose.y, pose.direction);
-      this.lastDirections.set(pose.agentId, facing);
-      return { ...pose, direction: facing };
-    });
+    this.resolveFacing(poses, activeFrame.agents, run.map_id, !this.connected);
 
     return {
       displayTimeMs: timeMs,
@@ -303,8 +331,7 @@ export class CampusMotionEngine {
 
     const frozen = !drive.playing || ended;
     const locationsById = new Map(activeRun.locations.map((loc) => [loc.location_id, loc.position]));
-    const unresolvedPoses: ResolvedAgentPose[] = [];
-    const positionByAgentId = new Map<string, { x: number; y: number }>();
+    const poses: ResolvedAgentPose[] = [];
     let anyMoving = false;
 
     for (const agent of activeRun.agents) {
@@ -319,9 +346,6 @@ export class CampusMotionEngine {
       if (x === undefined || y === undefined) continue;
 
       const direction = trackedPose?.direction ?? fallbackDir;
-      if (trackedPose) {
-        this.lastDirections.set(agent.agent_id, direction);
-      }
 
       const phase: SpritePhase = activeRun.status === 'FINISHED' && !agent.location_id && !moving
         ? 'stopped'
@@ -329,8 +353,7 @@ export class CampusMotionEngine {
           ? (frozen ? 'paused' : 'moving')
           : 'idle';
 
-      positionByAgentId.set(agent.agent_id, { x, y });
-      unresolvedPoses.push({
+      poses.push({
         agentId: agent.agent_id,
         name: agent.name,
         spriteKey: agent.sprite_key ?? 'default',
@@ -348,14 +371,7 @@ export class CampusMotionEngine {
       });
     }
 
-    const poses = unresolvedPoses.map((pose) => {
-      if (pose.moving || !pose.chattingWith) return pose;
-      const partner = positionByAgentId.get(pose.chattingWith);
-      if (!partner) return pose;
-      const facing = resolveDirection(partner.x - pose.x, partner.y - pose.y, pose.direction);
-      this.lastDirections.set(pose.agentId, facing);
-      return { ...pose, direction: facing };
-    });
+    this.resolveFacing(poses, activeRun.agents, activeRun.map_id);
 
     return {
       displayTimeMs: timeMs,

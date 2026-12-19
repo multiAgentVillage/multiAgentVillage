@@ -21,6 +21,13 @@ export interface ArenaSpec {
   indoor: boolean;
 }
 
+export interface MapSlot {
+  x: number;
+  y: number;
+  kind?: 'bed' | 'chair' | 'auditorium_seat' | 'sofa' | 'bench' | 'standing' | 'free' | null;
+  facing?: 'up' | 'down' | 'left' | 'right' | null;
+}
+
 export interface MapSpot {
   location_id: string;
   name: string;
@@ -31,7 +38,7 @@ export interface MapSpot {
   position: { x: number; y: number };
   capacity: number | null;
   default_tags: string[];
-  slots?: Array<{ x: number; y: number }>;
+  slots?: MapSlot[];
   info_text?: string | null;
 }
 

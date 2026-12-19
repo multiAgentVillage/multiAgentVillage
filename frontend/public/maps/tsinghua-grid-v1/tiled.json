@@ -9759,8 +9759,8 @@
         20,
         0,
         0,
-        19,
-        19,
+        0,
+        0,
         0,
         0,
         20,
@@ -9927,8 +9927,8 @@
         0,
         0,
         0,
-        28,
-        28,
+        19,
+        19,
         0,
         0,
         0,
@@ -10011,8 +10011,8 @@
         20,
         0,
         0,
-        0,
-        0,
+        28,
+        28,
         0,
         0,
         20,
@@ -10577,16 +10577,16 @@
         0,
         0,
         0,
-        19,
-        19,
-        19,
         0,
         0,
         0,
         0,
-        19,
-        19,
-        19,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
         0,
         0,
         0,
@@ -10745,16 +10745,16 @@
         0,
         0,
         0,
-        19,
-        19,
-        19,
         0,
         0,
         0,
         0,
-        19,
-        19,
-        19,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
         0,
         0,
         0,
@@ -11281,7 +11281,7 @@
         0,
         0,
         0,
-        0,
+        19,
         22,
         22,
         0,
@@ -11889,6 +11889,36 @@
         0,
         0,
         30,
+        30,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
         0,
         0,
         0,
@@ -11987,36 +12017,6 @@
         0,
         0,
         0,
-        0,
-        0,
-        0,
-        0,
-        0,
-        0,
-        0,
-        0,
-        0,
-        0,
-        0,
-        0,
-        0,
-        0,
-        0,
-        30,
-        30,
-        0,
-        0,
-        0,
-        0,
-        0,
-        0,
-        0,
-        0,
-        0,
-        0,
-        0,
-        0,
-        0,
         30,
         30,
         0,
@@ -12056,7 +12056,7 @@
         0,
         0,
         0,
-        0,
+        30,
         30,
         0,
         0,
@@ -12126,7 +12126,7 @@
         0,
         0,
         0,
-        22,
+        19,
         0,
         0,
         0,
@@ -12209,13 +12209,14 @@
         0,
         0,
         0,
+        19,
         0,
+        19,
+        19,
+        19,
+        19,
+        19,
         0,
-        22,
-        22,
-        22,
-        22,
-        22,
         0,
         0,
         0,
@@ -12298,8 +12299,7 @@
         0,
         0,
         0,
-        0,
-        22,
+        19,
         0,
         0,
         0,
@@ -12549,7 +12549,7 @@
         22,
         22,
         0,
-        22,
+        19,
         0,
         0,
         0,
@@ -12635,7 +12635,7 @@
         0,
         0,
         0,
-        22,
+        19,
         0,
         0,
         0,
@@ -13215,7 +13215,7 @@
         0,
         0,
         0,
-        0,
+        19,
         0,
         0,
         0,
@@ -14476,8 +14476,8 @@
         27,
         0,
         0,
-        27,
-        27,
+        0,
+        0,
         0,
         0,
         27,
@@ -14644,8 +14644,8 @@
         0,
         0,
         0,
-        0,
-        0,
+        27,
+        27,
         0,
         0,
         0,
@@ -15294,21 +15294,21 @@
         0,
         0,
         0,
-        27,
-        27,
-        27,
         0,
         0,
         0,
         0,
-        27,
-        27,
-        27,
+        0,
+        0,
+        0,
+        0,
+        0,
         0,
         0,
         0,
         0,
         0,
+        0,
         27,
         0,
         0,
@@ -15462,21 +15462,21 @@
         0,
         0,
         0,
-        27,
-        27,
-        27,
         0,
         0,
         0,
         0,
-        27,
-        27,
-        27,
+        0,
+        0,
         0,
         0,
         0,
         0,
         0,
+        0,
+        0,
+        0,
+        0,
         27,
         0,
         0,
@@ -15993,12 +15993,12 @@
         0,
         0,
         27,
-        0,
         0,
         0,
         0,
         0,
         0,
+        27,
         0,
         0,
         0,
@@ -16926,7 +16926,7 @@
         0,
         0,
         27,
-        0,
+        27,
         0,
         27,
         27,
@@ -17932,7 +17932,7 @@
         0,
         0,
         0,
-        0,
+        27,
         27,
         27,
         27,
@@ -18922,6 +18922,11 @@
               "name": "tile_y",
               "type": "int",
               "value": 5
+            },
+            {
+              "name": "slots",
+              "type": "string",
+              "value": "[{\"x\":4,\"y\":5,\"kind\":\"standing\",\"facing\":null},{\"x\":3,\"y\":5,\"kind\":\"standing\",\"facing\":null},{\"x\":9,\"y\":5,\"kind\":\"standing\",\"facing\":null},{\"x\":15,\"y\":5,\"kind\":\"standing\",\"facing\":null},{\"x\":18,\"y\":5,\"kind\":\"standing\",\"facing\":null},{\"x\":19,\"y\":5,\"kind\":\"standing\",\"facing\":null},{\"x\":7,\"y\":11,\"kind\":\"standing\",\"facing\":null},{\"x\":16,\"y\":11,\"kind\":\"standing\",\"facing\":null}]"
             }
           ]
         },
@@ -18966,6 +18971,11 @@
               "name": "tile_y",
               "type": "int",
               "value": 7
+            },
+            {
+              "name": "slots",
+              "type": "string",
+              "value": "[{\"x\":7,\"y\":7,\"kind\":\"chair\",\"facing\":\"up\"},{\"x\":8,\"y\":7,\"kind\":\"chair\",\"facing\":\"up\"},{\"x\":7,\"y\":5,\"kind\":\"chair\",\"facing\":\"down\"},{\"x\":8,\"y\":5,\"kind\":\"chair\",\"facing\":\"down\"},{\"x\":13,\"y\":7,\"kind\":\"chair\",\"facing\":\"up\"},{\"x\":14,\"y\":7,\"kind\":\"chair\",\"facing\":\"up\"},{\"x\":13,\"y\":5,\"kind\":\"chair\",\"facing\":\"down\"},{\"x\":14,\"y\":5,\"kind\":\"chair\",\"facing\":\"down\"},{\"x\":8,\"y\":13,\"kind\":\"chair\",\"facing\":\"up\"},{\"x\":9,\"y\":13,\"kind\":\"chair\",\"facing\":\"up\"},{\"x\":8,\"y\":11,\"kind\":\"chair\",\"facing\":\"down\"},{\"x\":9,\"y\":11,\"kind\":\"chair\",\"facing\":\"down\"},{\"x\":14,\"y\":13,\"kind\":\"chair\",\"facing\":\"up\"},{\"x\":15,\"y\":13,\"kind\":\"chair\",\"facing\":\"up\"},{\"x\":14,\"y\":11,\"kind\":\"chair\",\"facing\":\"down\"},{\"x\":15,\"y\":11,\"kind\":\"chair\",\"facing\":\"down\"},{\"x\":14,\"y\":16,\"kind\":\"chair\",\"facing\":\"up\"},{\"x\":15,\"y\":16,\"kind\":\"chair\",\"facing\":\"up\"},{\"x\":14,\"y\":14,\"kind\":\"chair\",\"facing\":\"down\"},{\"x\":15,\"y\":14,\"kind\":\"chair\",\"facing\":\"down\"}]"
             }
           ]
         },
@@ -19010,6 +19020,11 @@
               "name": "tile_y",
               "type": "int",
               "value": 15
+            },
+            {
+              "name": "slots",
+              "type": "string",
+              "value": "[{\"x\":4,\"y\":15,\"kind\":\"sofa\",\"facing\":\"right\"},{\"x\":4,\"y\":14,\"kind\":\"sofa\",\"facing\":\"right\"},{\"x\":5,\"y\":15,\"kind\":\"standing\",\"facing\":null},{\"x\":6,\"y\":15,\"kind\":\"standing\",\"facing\":null}]"
             }
           ]
         },
@@ -19054,6 +19069,11 @@
               "name": "tile_y",
               "type": "int",
               "value": 8
+            },
+            {
+              "name": "slots",
+              "type": "string",
+              "value": "[{\"x\":23,\"y\":8,\"kind\":\"chair\",\"facing\":\"up\"},{\"x\":23,\"y\":12,\"kind\":\"chair\",\"facing\":\"up\"},{\"x\":23,\"y\":15,\"kind\":\"chair\",\"facing\":\"up\"},{\"x\":22,\"y\":8,\"kind\":\"chair\",\"facing\":\"up\"},{\"x\":22,\"y\":12,\"kind\":\"chair\",\"facing\":\"up\"},{\"x\":22,\"y\":15,\"kind\":\"chair\",\"facing\":\"up\"}]"
             }
           ]
         },
@@ -19098,6 +19118,11 @@
               "name": "tile_y",
               "type": "int",
               "value": 9
+            },
+            {
+              "name": "slots",
+              "type": "string",
+              "value": "[{\"x\":24,\"y\":9,\"kind\":\"standing\",\"facing\":null},{\"x\":24,\"y\":10,\"kind\":\"standing\",\"facing\":null},{\"x\":21,\"y\":7,\"kind\":\"standing\",\"facing\":null}]"
             }
           ]
         },
@@ -19142,6 +19167,11 @@
               "name": "tile_y",
               "type": "int",
               "value": 11
+            },
+            {
+              "name": "slots",
+              "type": "string",
+              "value": "[{\"x\":41,\"y\":11,\"kind\":\"standing\",\"facing\":null},{\"x\":42,\"y\":11,\"kind\":\"standing\",\"facing\":null},{\"x\":40,\"y\":11,\"kind\":\"standing\",\"facing\":null},{\"x\":43,\"y\":11,\"kind\":\"standing\",\"facing\":null}]"
             }
           ]
         },
@@ -19186,6 +19216,11 @@
               "name": "tile_y",
               "type": "int",
               "value": 14
+            },
+            {
+              "name": "slots",
+              "type": "string",
+              "value": "[{\"x\":37,\"y\":14,\"kind\":\"auditorium_seat\",\"facing\":\"up\"},{\"x\":38,\"y\":14,\"kind\":\"auditorium_seat\",\"facing\":\"up\"},{\"x\":44,\"y\":14,\"kind\":\"auditorium_seat\",\"facing\":\"up\"},{\"x\":45,\"y\":14,\"kind\":\"auditorium_seat\",\"facing\":\"up\"},{\"x\":37,\"y\":16,\"kind\":\"auditorium_seat\",\"facing\":\"up\"},{\"x\":38,\"y\":16,\"kind\":\"auditorium_seat\",\"facing\":\"up\"},{\"x\":44,\"y\":16,\"kind\":\"auditorium_seat\",\"facing\":\"up\"},{\"x\":45,\"y\":16,\"kind\":\"auditorium_seat\",\"facing\":\"up\"},{\"x\":39,\"y\":14,\"kind\":\"auditorium_seat\",\"facing\":\"up\"},{\"x\":46,\"y\":14,\"kind\":\"auditorium_seat\",\"facing\":\"up\"},{\"x\":39,\"y\":16,\"kind\":\"auditorium_seat\",\"facing\":\"up\"},{\"x\":46,\"y\":16,\"kind\":\"auditorium_seat\",\"facing\":\"up\"}]"
             }
           ]
         },
@@ -19230,6 +19265,11 @@
               "name": "tile_y",
               "type": "int",
               "value": 15
+            },
+            {
+              "name": "slots",
+              "type": "string",
+              "value": "[{\"x\":32,\"y\":15,\"kind\":\"sofa\",\"facing\":\"down\"},{\"x\":33,\"y\":15,\"kind\":\"sofa\",\"facing\":\"down\"},{\"x\":32,\"y\":13,\"kind\":\"standing\",\"facing\":null},{\"x\":33,\"y\":13,\"kind\":\"standing\",\"facing\":null}]"
             }
           ]
         },
@@ -19274,6 +19314,11 @@
               "name": "tile_y",
               "type": "int",
               "value": 20
+            },
+            {
+              "name": "slots",
+              "type": "string",
+              "value": "[{\"x\":68,\"y\":20,\"kind\":\"standing\",\"facing\":null},{\"x\":69,\"y\":20,\"kind\":\"standing\",\"facing\":null},{\"x\":67,\"y\":20,\"kind\":\"standing\",\"facing\":null}]"
             }
           ]
         },
@@ -19318,6 +19363,11 @@
               "name": "tile_y",
               "type": "int",
               "value": 21
+            },
+            {
+              "name": "slots",
+              "type": "string",
+              "value": "[{\"x\":70,\"y\":21,\"kind\":\"sofa\",\"facing\":\"down\"},{\"x\":71,\"y\":21,\"kind\":\"sofa\",\"facing\":\"down\"},{\"x\":69,\"y\":22,\"kind\":\"standing\",\"facing\":null},{\"x\":70,\"y\":22,\"kind\":\"standing\",\"facing\":null},{\"x\":68,\"y\":22,\"kind\":\"standing\",\"facing\":null},{\"x\":65,\"y\":23,\"kind\":\"standing\",\"facing\":null}]"
             }
           ]
         },
@@ -19362,6 +19412,11 @@
               "name": "tile_y",
               "type": "int",
               "value": 15
+            },
+            {
+              "name": "slots",
+              "type": "string",
+              "value": "[{\"x\":74,\"y\":15,\"kind\":\"standing\",\"facing\":null},{\"x\":75,\"y\":15,\"kind\":\"standing\",\"facing\":null},{\"x\":79,\"y\":15,\"kind\":\"standing\",\"facing\":null},{\"x\":80,\"y\":15,\"kind\":\"standing\",\"facing\":null}]"
             }
           ]
         },
@@ -19406,6 +19461,11 @@
               "name": "tile_y",
               "type": "int",
               "value": 16
+            },
+            {
+              "name": "slots",
+              "type": "string",
+              "value": "[{\"x\":76,\"y\":16,\"kind\":\"standing\",\"facing\":null},{\"x\":76,\"y\":17,\"kind\":\"standing\",\"facing\":null},{\"x\":79,\"y\":16,\"kind\":\"standing\",\"facing\":null},{\"x\":79,\"y\":17,\"kind\":\"standing\",\"facing\":null}]"
             }
           ]
         },
@@ -19450,6 +19510,11 @@
               "name": "tile_y",
               "type": "int",
               "value": 4
+            },
+            {
+              "name": "slots",
+              "type": "string",
+              "value": "[{\"x\":56,\"y\":4,\"kind\":\"bed\",\"facing\":\"down\"},{\"x\":56,\"y\":7,\"kind\":\"bed\",\"facing\":\"down\"},{\"x\":63,\"y\":4,\"kind\":\"bed\",\"facing\":\"down\"},{\"x\":63,\"y\":7,\"kind\":\"bed\",\"facing\":\"down\"}]"
             }
           ]
         },
@@ -19494,6 +19559,11 @@
               "name": "tile_y",
               "type": "int",
               "value": 4
+            },
+            {
+              "name": "slots",
+              "type": "string",
+              "value": "[{\"x\":59,\"y\":4,\"kind\":\"chair\",\"facing\":\"down\"},{\"x\":60,\"y\":4,\"kind\":\"chair\",\"facing\":\"down\"},{\"x\":59,\"y\":6,\"kind\":\"chair\",\"facing\":\"up\"},{\"x\":60,\"y\":6,\"kind\":\"chair\",\"facing\":\"up\"}]"
             }
           ]
         },
@@ -19538,6 +19608,11 @@
               "name": "tile_y",
               "type": "int",
               "value": 4
+            },
+            {
+              "name": "slots",
+              "type": "string",
+              "value": "[{\"x\":65,\"y\":4,\"kind\":\"bed\",\"facing\":\"down\"},{\"x\":72,\"y\":4,\"kind\":\"bed\",\"facing\":\"down\"},{\"x\":66,\"y\":7,\"kind\":\"bed\",\"facing\":\"down\"},{\"x\":71,\"y\":7,\"kind\":\"bed\",\"facing\":\"down\"}]"
             }
           ]
         },
@@ -19582,6 +19657,11 @@
               "name": "tile_y",
               "type": "int",
               "value": 3
+            },
+            {
+              "name": "slots",
+              "type": "string",
+              "value": "[{\"x\":68,\"y\":3,\"kind\":\"chair\",\"facing\":\"down\"},{\"x\":69,\"y\":5,\"kind\":\"chair\",\"facing\":\"up\"},{\"x\":68,\"y\":5,\"kind\":\"chair\",\"facing\":\"up\"},{\"x\":69,\"y\":3,\"kind\":\"chair\",\"facing\":\"down\"}]"
             }
           ]
         },
@@ -19626,6 +19706,11 @@
               "name": "tile_y",
               "type": "int",
               "value": 4
+            },
+            {
+              "name": "slots",
+              "type": "string",
+              "value": "[{\"x\":74,\"y\":4,\"kind\":\"bed\",\"facing\":\"down\"},{\"x\":76,\"y\":4,\"kind\":\"bed\",\"facing\":\"down\"},{\"x\":80,\"y\":4,\"kind\":\"bed\",\"facing\":\"down\"},{\"x\":80,\"y\":7,\"kind\":\"bed\",\"facing\":\"down\"}]"
             }
           ]
         },
@@ -19670,6 +19755,11 @@
               "name": "tile_y",
               "type": "int",
               "value": 6
+            },
+            {
+              "name": "slots",
+              "type": "string",
+              "value": "[{\"x\":74,\"y\":6,\"kind\":\"chair\",\"facing\":\"down\"},{\"x\":75,\"y\":6,\"kind\":\"chair\",\"facing\":\"down\"},{\"x\":76,\"y\":7,\"kind\":\"chair\",\"facing\":\"left\"}]"
             }
           ]
         },
@@ -19714,6 +19804,11 @@
               "name": "tile_y",
               "type": "int",
               "value": 15
+            },
+            {
+              "name": "slots",
+              "type": "string",
+              "value": "[{\"x\":56,\"y\":15,\"kind\":\"bed\",\"facing\":\"down\"}]"
             }
           ]
         },
@@ -19758,6 +19853,11 @@
               "name": "tile_y",
               "type": "int",
               "value": 16
+            },
+            {
+              "name": "slots",
+              "type": "string",
+              "value": "[{\"x\":59,\"y\":16,\"kind\":\"chair\",\"facing\":\"right\"},{\"x\":60,\"y\":15,\"kind\":\"standing\",\"facing\":null},{\"x\":61,\"y\":15,\"kind\":\"standing\",\"facing\":null},{\"x\":60,\"y\":14,\"kind\":\"standing\",\"facing\":null}]"
             }
           ]
         },
@@ -19802,6 +19902,11 @@
               "name": "tile_y",
               "type": "int",
               "value": 15
+            },
+            {
+              "name": "slots",
+              "type": "string",
+              "value": "[{\"x\":72,\"y\":15,\"kind\":\"bed\",\"facing\":\"down\"}]"
             }
           ]
         },
@@ -19846,6 +19951,11 @@
               "name": "tile_y",
               "type": "int",
               "value": 15
+            },
+            {
+              "name": "slots",
+              "type": "string",
+              "value": "[{\"x\":69,\"y\":15,\"kind\":\"chair\",\"facing\":\"down\"},{\"x\":68,\"y\":15,\"kind\":\"standing\",\"facing\":null},{\"x\":70,\"y\":16,\"kind\":\"standing\",\"facing\":null}]"
             }
           ]
         },
@@ -19890,6 +20000,11 @@
               "name": "tile_y",
               "type": "int",
               "value": 21
+            },
+            {
+              "name": "slots",
+              "type": "string",
+              "value": "[{\"x\":80,\"y\":21,\"kind\":\"bed\",\"facing\":\"down\"}]"
             }
           ]
         },
@@ -19934,6 +20049,11 @@
               "name": "tile_y",
               "type": "int",
               "value": 22
+            },
+            {
+              "name": "slots",
+              "type": "string",
+              "value": "[{\"x\":76,\"y\":22,\"kind\":\"chair\",\"facing\":\"down\"},{\"x\":75,\"y\":22,\"kind\":\"standing\",\"facing\":null},{\"x\":75,\"y\":20,\"kind\":\"standing\",\"facing\":null},{\"x\":74,\"y\":21,\"kind\":\"standing\",\"facing\":null}]"
             }
           ]
         },
@@ -19978,6 +20098,11 @@
               "name": "tile_y",
               "type": "int",
               "value": 21
+            },
+            {
+              "name": "slots",
+              "type": "string",
+              "value": "[{\"x\":56,\"y\":21,\"kind\":\"bed\",\"facing\":\"down\"}]"
             }
           ]
         },
@@ -20022,6 +20147,11 @@
               "name": "tile_y",
               "type": "int",
               "value": 23
+            },
+            {
+              "name": "slots",
+              "type": "string",
+              "value": "[{\"x\":59,\"y\":23,\"kind\":\"chair\",\"facing\":\"down\"},{\"x\":60,\"y\":21,\"kind\":\"sofa\",\"facing\":\"down\"},{\"x\":61,\"y\":21,\"kind\":\"sofa\",\"facing\":\"down\"},{\"x\":58,\"y\":23,\"kind\":\"standing\",\"facing\":null},{\"x\":59,\"y\":20,\"kind\":\"standing\",\"facing\":null},{\"x\":58,\"y\":20,\"kind\":\"standing\",\"facing\":null}]"
             }
           ]
         },
@@ -20066,6 +20196,11 @@
               "name": "tile_y",
               "type": "int",
               "value": 30
+            },
+            {
+              "name": "slots",
+              "type": "string",
+              "value": "[{\"x\":14,\"y\":30,\"kind\":\"free\",\"facing\":null},{\"x\":13,\"y\":30,\"kind\":\"free\",\"facing\":null},{\"x\":15,\"y\":30,\"kind\":\"free\",\"facing\":null},{\"x\":13,\"y\":29,\"kind\":\"free\",\"facing\":null},{\"x\":15,\"y\":29,\"kind\":\"free\",\"facing\":null},{\"x\":14,\"y\":31,\"kind\":\"free\",\"facing\":null}]"
             }
           ]
         },
@@ -20110,6 +20245,11 @@
               "name": "tile_y",
               "type": "int",
               "value": 29
+            },
+            {
+              "name": "slots",
+              "type": "string",
+              "value": "[{\"x\":21,\"y\":29,\"kind\":\"free\",\"facing\":null},{\"x\":21,\"y\":30,\"kind\":\"free\",\"facing\":null},{\"x\":19,\"y\":29,\"kind\":\"free\",\"facing\":null},{\"x\":23,\"y\":29,\"kind\":\"free\",\"facing\":null},{\"x\":19,\"y\":30,\"kind\":\"free\",\"facing\":null},{\"x\":23,\"y\":30,\"kind\":\"free\",\"facing\":null}]"
             }
           ]
         },
@@ -20154,6 +20294,11 @@
               "name": "tile_y",
               "type": "int",
               "value": 35
+            },
+            {
+              "name": "slots",
+              "type": "string",
+              "value": "[{\"x\":13,\"y\":35,\"kind\":\"free\",\"facing\":null},{\"x\":14,\"y\":35,\"kind\":\"free\",\"facing\":null},{\"x\":13,\"y\":33,\"kind\":\"free\",\"facing\":null},{\"x\":14,\"y\":37,\"kind\":\"free\",\"facing\":null},{\"x\":13,\"y\":23,\"kind\":\"free\",\"facing\":null},{\"x\":14,\"y\":24,\"kind\":\"free\",\"facing\":null}]"
             }
           ]
         },
@@ -20198,6 +20343,11 @@
               "name": "tile_y",
               "type": "int",
               "value": 23
+            },
+            {
+              "name": "slots",
+              "type": "string",
+              "value": "[{\"x\":4,\"y\":23,\"kind\":\"free\",\"facing\":null},{\"x\":5,\"y\":23,\"kind\":\"free\",\"facing\":null},{\"x\":4,\"y\":24,\"kind\":\"free\",\"facing\":null},{\"x\":5,\"y\":24,\"kind\":\"free\",\"facing\":null}]"
             }
           ]
         },
@@ -20207,7 +20357,7 @@
           "type": "shuimu-lotus-pond",
           "point": true,
           "x": 176.0,
-          "y": 976.0,
+          "y": 944.0,
           "width": 0,
           "height": 0,
           "rotation": 0,
@@ -20241,7 +20391,12 @@
             {
               "name": "tile_y",
               "type": "int",
-              "value": 30
+              "value": 29
+            },
+            {
+              "name": "slots",
+              "type": "string",
+              "value": "[{\"x\":5,\"y\":29,\"kind\":\"bench\",\"facing\":\"down\"},{\"x\":4,\"y\":31,\"kind\":\"bench\",\"facing\":\"up\"},{\"x\":5,\"y\":31,\"kind\":\"bench\",\"facing\":\"up\"},{\"x\":4,\"y\":29,\"kind\":\"bench\",\"facing\":\"down\"}]"
             }
           ]
         },
@@ -20286,6 +20441,11 @@
               "name": "tile_y",
               "type": "int",
               "value": 30
+            },
+            {
+              "name": "slots",
+              "type": "string",
+              "value": "[{\"x\":41,\"y\":30,\"kind\":\"free\",\"facing\":null},{\"x\":42,\"y\":30,\"kind\":\"free\",\"facing\":null},{\"x\":41,\"y\":29,\"kind\":\"free\",\"facing\":null},{\"x\":42,\"y\":29,\"kind\":\"free\",\"facing\":null},{\"x\":40,\"y\":30,\"kind\":\"free\",\"facing\":null},{\"x\":43,\"y\":30,\"kind\":\"free\",\"facing\":null}]"
             }
           ]
         },
@@ -20330,6 +20490,11 @@
               "name": "tile_y",
               "type": "int",
               "value": 25
+            },
+            {
+              "name": "slots",
+              "type": "string",
+              "value": "[{\"x\":47,\"y\":25,\"kind\":\"standing\",\"facing\":null},{\"x\":48,\"y\":25,\"kind\":\"standing\",\"facing\":null},{\"x\":47,\"y\":26,\"kind\":\"standing\",\"facing\":null},{\"x\":48,\"y\":26,\"kind\":\"standing\",\"facing\":null}]"
             }
           ]
         },
@@ -20374,6 +20539,11 @@
               "name": "tile_y",
               "type": "int",
               "value": 30
+            },
+            {
+              "name": "slots",
+              "type": "string",
+              "value": "[{\"x\":34,\"y\":30,\"kind\":\"bench\",\"facing\":\"down\"},{\"x\":35,\"y\":30,\"kind\":\"bench\",\"facing\":\"down\"},{\"x\":49,\"y\":30,\"kind\":\"bench\",\"facing\":\"down\"},{\"x\":50,\"y\":30,\"kind\":\"bench\",\"facing\":\"down\"},{\"x\":34,\"y\":32,\"kind\":\"bench\",\"facing\":\"up\"},{\"x\":35,\"y\":32,\"kind\":\"bench\",\"facing\":\"up\"},{\"x\":49,\"y\":32,\"kind\":\"bench\",\"facing\":\"up\"},{\"x\":50,\"y\":32,\"kind\":\"bench\",\"facing\":\"up\"}]"
             }
           ]
         },
@@ -20418,6 +20588,11 @@
               "name": "tile_y",
               "type": "int",
               "value": 49
+            },
+            {
+              "name": "slots",
+              "type": "string",
+              "value": "[{\"x\":41,\"y\":49,\"kind\":\"free\",\"facing\":null},{\"x\":42,\"y\":49,\"kind\":\"free\",\"facing\":null},{\"x\":41,\"y\":51,\"kind\":\"free\",\"facing\":null},{\"x\":42,\"y\":51,\"kind\":\"free\",\"facing\":null},{\"x\":41,\"y\":47,\"kind\":\"free\",\"facing\":null},{\"x\":42,\"y\":47,\"kind\":\"free\",\"facing\":null}]"
             }
           ]
         },
@@ -20462,6 +20637,11 @@
               "name": "tile_y",
               "type": "int",
               "value": 47
+            },
+            {
+              "name": "slots",
+              "type": "string",
+              "value": "[{\"x\":27,\"y\":47,\"kind\":\"free\",\"facing\":null},{\"x\":31,\"y\":47,\"kind\":\"free\",\"facing\":null},{\"x\":34,\"y\":47,\"kind\":\"free\",\"facing\":null},{\"x\":51,\"y\":47,\"kind\":\"free\",\"facing\":null},{\"x\":49,\"y\":47,\"kind\":\"free\",\"facing\":null},{\"x\":24,\"y\":47,\"kind\":\"free\",\"facing\":null}]"
             }
           ]
         },
@@ -20506,6 +20686,11 @@
               "name": "tile_y",
               "type": "int",
               "value": 33
+            },
+            {
+              "name": "slots",
+              "type": "string",
+              "value": "[{\"x\":64,\"y\":33,\"kind\":\"standing\",\"facing\":null},{\"x\":60,\"y\":33,\"kind\":\"standing\",\"facing\":null},{\"x\":62,\"y\":33,\"kind\":\"standing\",\"facing\":null},{\"x\":66,\"y\":33,\"kind\":\"standing\",\"facing\":null},{\"x\":68,\"y\":33,\"kind\":\"standing\",\"facing\":null},{\"x\":59,\"y\":33,\"kind\":\"standing\",\"facing\":null}]"
             }
           ]
         },
@@ -20550,6 +20735,11 @@
               "name": "tile_y",
               "type": "int",
               "value": 31
+            },
+            {
+              "name": "slots",
+              "type": "string",
+              "value": "[{\"x\":64,\"y\":31,\"kind\":\"standing\",\"facing\":null},{\"x\":59,\"y\":31,\"kind\":\"standing\",\"facing\":null},{\"x\":61,\"y\":31,\"kind\":\"standing\",\"facing\":null},{\"x\":66,\"y\":31,\"kind\":\"standing\",\"facing\":null},{\"x\":69,\"y\":31,\"kind\":\"standing\",\"facing\":null}]"
             }
           ]
         },
@@ -20594,6 +20784,11 @@
               "name": "tile_y",
               "type": "int",
               "value": 36
+            },
+            {
+              "name": "slots",
+              "type": "string",
+              "value": "[{\"x\":59,\"y\":36,\"kind\":\"chair\",\"facing\":\"right\"},{\"x\":63,\"y\":36,\"kind\":\"chair\",\"facing\":\"left\"},{\"x\":61,\"y\":37,\"kind\":\"chair\",\"facing\":\"up\"},{\"x\":67,\"y\":37,\"kind\":\"chair\",\"facing\":\"up\"},{\"x\":69,\"y\":37,\"kind\":\"chair\",\"facing\":\"up\"},{\"x\":66,\"y\":36,\"kind\":\"chair\",\"facing\":\"right\"},{\"x\":60,\"y\":34,\"kind\":\"chair\",\"facing\":\"down\"},{\"x\":62,\"y\":34,\"kind\":\"chair\",\"facing\":\"down\"},{\"x\":60,\"y\":37,\"kind\":\"chair\",\"facing\":\"up\"},{\"x\":67,\"y\":34,\"kind\":\"chair\",\"facing\":\"down\"},{\"x\":69,\"y\":34,\"kind\":\"chair\",\"facing\":\"down\"},{\"x\":70,\"y\":36,\"kind\":\"chair\",\"facing\":\"left\"}]"
             }
           ]
         },
@@ -20638,6 +20833,11 @@
               "name": "tile_y",
               "type": "int",
               "value": 33
+            },
+            {
+              "name": "slots",
+              "type": "string",
+              "value": "[{\"x\":75,\"y\":33,\"kind\":\"standing\",\"facing\":null},{\"x\":77,\"y\":33,\"kind\":\"standing\",\"facing\":null},{\"x\":76,\"y\":33,\"kind\":\"standing\",\"facing\":null},{\"x\":78,\"y\":33,\"kind\":\"standing\",\"facing\":null}]"
             }
           ]
         },
@@ -20682,6 +20882,11 @@
               "name": "tile_y",
               "type": "int",
               "value": 36
+            },
+            {
+              "name": "slots",
+              "type": "string",
+              "value": "[{\"x\":74,\"y\":36,\"kind\":\"sofa\",\"facing\":\"down\"},{\"x\":75,\"y\":36,\"kind\":\"sofa\",\"facing\":\"down\"},{\"x\":79,\"y\":35,\"kind\":\"sofa\",\"facing\":\"left\"},{\"x\":76,\"y\":36,\"kind\":\"standing\",\"facing\":null},{\"x\":77,\"y\":35,\"kind\":\"standing\",\"facing\":null},{\"x\":78,\"y\":37,\"kind\":\"standing\",\"facing\":null}]"
             }
           ]
         },
@@ -20726,6 +20931,11 @@
               "name": "tile_y",
               "type": "int",
               "value": 45
+            },
+            {
+              "name": "slots",
+              "type": "string",
+              "value": "[{\"x\":64,\"y\":45,\"kind\":\"standing\",\"facing\":null},{\"x\":63,\"y\":45,\"kind\":\"standing\",\"facing\":null},{\"x\":65,\"y\":45,\"kind\":\"standing\",\"facing\":null}]"
             }
           ]
         },
@@ -20770,6 +20980,11 @@
               "name": "tile_y",
               "type": "int",
               "value": 44
+            },
+            {
+              "name": "slots",
+              "type": "string",
+              "value": "[{\"x\":59,\"y\":44,\"kind\":\"standing\",\"facing\":null},{\"x\":60,\"y\":44,\"kind\":\"standing\",\"facing\":null}]"
             }
           ]
         },
@@ -20814,6 +21029,11 @@
               "name": "tile_y",
               "type": "int",
               "value": 45
+            },
+            {
+              "name": "slots",
+              "type": "string",
+              "value": "[{\"x\":58,\"y\":45,\"kind\":\"standing\",\"facing\":null},{\"x\":58,\"y\":44,\"kind\":\"standing\",\"facing\":null}]"
             }
           ]
         },
@@ -20858,6 +21078,11 @@
               "name": "tile_y",
               "type": "int",
               "value": 47
+            },
+            {
+              "name": "slots",
+              "type": "string",
+              "value": "[{\"x\":59,\"y\":47,\"kind\":\"chair\",\"facing\":\"up\"},{\"x\":60,\"y\":47,\"kind\":\"chair\",\"facing\":\"up\"},{\"x\":63,\"y\":47,\"kind\":\"chair\",\"facing\":\"up\"},{\"x\":64,\"y\":47,\"kind\":\"chair\",\"facing\":\"up\"},{\"x\":67,\"y\":47,\"kind\":\"chair\",\"facing\":\"up\"},{\"x\":68,\"y\":47,\"kind\":\"chair\",\"facing\":\"up\"},{\"x\":59,\"y\":50,\"kind\":\"chair\",\"facing\":\"up\"},{\"x\":60,\"y\":50,\"kind\":\"chair\",\"facing\":\"up\"},{\"x\":63,\"y\":50,\"kind\":\"chair\",\"facing\":\"up\"},{\"x\":64,\"y\":50,\"kind\":\"chair\",\"facing\":\"up\"},{\"x\":67,\"y\":50,\"kind\":\"chair\",\"facing\":\"up\"},{\"x\":68,\"y\":50,\"kind\":\"chair\",\"facing\":\"up\"}]"
             }
           ]
         },
@@ -20902,6 +21127,11 @@
               "name": "tile_y",
               "type": "int",
               "value": 46
+            },
+            {
+              "name": "slots",
+              "type": "string",
+              "value": "[{\"x\":75,\"y\":46,\"kind\":\"chair\",\"facing\":\"down\"},{\"x\":77,\"y\":46,\"kind\":\"chair\",\"facing\":\"down\"},{\"x\":74,\"y\":48,\"kind\":\"chair\",\"facing\":\"right\"},{\"x\":78,\"y\":48,\"kind\":\"chair\",\"facing\":\"left\"},{\"x\":75,\"y\":49,\"kind\":\"chair\",\"facing\":\"up\"},{\"x\":77,\"y\":49,\"kind\":\"chair\",\"facing\":\"up\"}]"
             }
           ]
         },
@@ -20946,6 +21176,11 @@
               "name": "tile_y",
               "type": "int",
               "value": 46
+            },
+            {
+              "name": "slots",
+              "type": "string",
+              "value": "[{\"x\":78,\"y\":46,\"kind\":\"standing\",\"facing\":null},{\"x\":79,\"y\":46,\"kind\":\"standing\",\"facing\":null},{\"x\":73,\"y\":46,\"kind\":\"standing\",\"facing\":null},{\"x\":74,\"y\":45,\"kind\":\"standing\",\"facing\":null}]"
             }
           ]
         },
@@ -20990,6 +21225,11 @@
               "name": "tile_y",
               "type": "int",
               "value": 50
+            },
+            {
+              "name": "slots",
+              "type": "string",
+              "value": "[{\"x\":11,\"y\":50,\"kind\":\"chair\",\"facing\":\"down\"},{\"x\":10,\"y\":51,\"kind\":\"standing\",\"facing\":null},{\"x\":12,\"y\":51,\"kind\":\"standing\",\"facing\":null}]"
             }
           ]
         },
@@ -21034,6 +21274,11 @@
               "name": "tile_y",
               "type": "int",
               "value": 51
+            },
+            {
+              "name": "slots",
+              "type": "string",
+              "value": "[{\"x\":3,\"y\":51,\"kind\":\"bed\",\"facing\":\"down\"}]"
             }
           ]
         },
@@ -21078,6 +21323,11 @@
               "name": "tile_y",
               "type": "int",
               "value": 47
+            },
+            {
+              "name": "slots",
+              "type": "string",
+              "value": "[{\"x\":6,\"y\":47,\"kind\":\"chair\",\"facing\":\"up\"},{\"x\":6,\"y\":50,\"kind\":\"chair\",\"facing\":\"down\"},{\"x\":8,\"y\":46,\"kind\":\"standing\",\"facing\":null},{\"x\":7,\"y\":47,\"kind\":\"standing\",\"facing\":null},{\"x\":7,\"y\":50,\"kind\":\"standing\",\"facing\":null}]"
             }
           ]
         },
@@ -21122,6 +21372,11 @@
               "name": "tile_y",
               "type": "int",
               "value": 45
+            },
+            {
+              "name": "slots",
+              "type": "string",
+              "value": "[{\"x\":4,\"y\":45,\"kind\":\"standing\",\"facing\":null},{\"x\":4,\"y\":46,\"kind\":\"standing\",\"facing\":null}]"
             }
           ]
         },
@@ -21166,6 +21421,11 @@
               "name": "tile_y",
               "type": "int",
               "value": 51
+            },
+            {
+              "name": "slots",
+              "type": "string",
+              "value": "[{\"x\":19,\"y\":51,\"kind\":\"bed\",\"facing\":\"down\"}]"
             }
           ]
         },
@@ -21210,6 +21470,11 @@
               "name": "tile_y",
               "type": "int",
               "value": 47
+            },
+            {
+              "name": "slots",
+              "type": "string",
+              "value": "[{\"x\":16,\"y\":47,\"kind\":\"chair\",\"facing\":\"up\"},{\"x\":15,\"y\":50,\"kind\":\"chair\",\"facing\":\"down\"},{\"x\":14,\"y\":46,\"kind\":\"standing\",\"facing\":null},{\"x\":15,\"y\":47,\"kind\":\"standing\",\"facing\":null},{\"x\":16,\"y\":50,\"kind\":\"standing\",\"facing\":null}]"
             }
           ]
         },
@@ -21254,6 +21519,11 @@
               "name": "tile_y",
               "type": "int",
               "value": 45
+            },
+            {
+              "name": "slots",
+              "type": "string",
+              "value": "[{\"x\":18,\"y\":45,\"kind\":\"standing\",\"facing\":null},{\"x\":18,\"y\":46,\"kind\":\"standing\",\"facing\":null}]"
             }
           ]
         }

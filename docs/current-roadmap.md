@@ -70,17 +70,57 @@
 
 ## 5. v4 演进目标与分阶段实施顺序（Stage 5 → Stage 10）
 
-在已完成 Stage 0 → Stage 4（25 人并发稳定底座）的基础上，团队通过 [GitHub Roadmap #8](https://github.com/multiAgentVillage/multiAgentVillage/issues/8) 确立了下一代 **v4 演进方向**（将沙盒升级为具备**零 LLM 存档回放、清华园可爱像素地图、24h 昼夜天色与真实作息、动态世界物体、第一人称玩家扮演及强推理悬疑剧场**的互动校园世界）。
+在已完成 Stage 0 → Stage 4（25 人并发稳定底座）的基础上，团队通过 [GitHub Roadmap #8](https://github.com/multiAgentVillage/multiAgentVillage/issues/8) 确立了下一代 **v4 演进方向**（将沙盒升级为具备**零 LLM 存档回放、清华园可爱像素地图、24 小时作息与群体知识传播、昼夜光影、动态世界物体、第一人称玩家扮演及强推理悬疑剧场**的互动校园世界）。
 
-每个阶段开工前须先通过 `/grill-me` → `/plan` 冻结 [v4-contracts.md](v4-contracts.md) 对应章节，严格按以下 6 个阶段顺序推进，每阶段通过对应 DoD 后合并回 `main`：
+按 **Stage 5 → 6 → 6.1 → 7 → 7.1 → 8 → 9 → 10** 推进。每个阶段开工前须先通过 `/grill-me` → `/plan` 冻结 [v4-contracts.md](v4-contracts.md) 对应章节，通过该阶段 DoD 后合并回 `main`。
+
+原 [#4](https://github.com/multiAgentVillage/multiAgentVillage/issues/4) 分两次独立验收。Stage 7 先验证校园时间、角色作息和公共活动，Stage 7.1 再接入昼夜视觉与交互。两阶段均通过后再关闭 #4、进入 Stage 8。下表列出拟验收场景，具体参数、接口与量化门槛留待各自施工窗口确认。
 
 | 阶段 | 状态 | 对应 Issue | 推荐协作/编排模式 | 核心交付物 | 量化过关门槛（DoD） |
 | --- | --- | --- | --- | --- | --- |
 | **Stage 5** | ✅ 已完成 | [#2](https://github.com/multiAgentVillage/multiAgentVillage/issues/2) | Orchestrator + `/plan` | **零迁移 / 零新枚举（head 维持 `0005_memory_embeddings`）**：① `GET /runs` 扩展筛选/分页与元信息、`DELETE /runs/{run_id}`（禁删 `RUNNING` 返回 `409`、持行锁事务级联清理 11 张子表且不破坏关联实验模板）及 `display`/`cognition` 消费者已删 Run 防毒丸加固；② 领域层 `WorldMemento` 与按事件类型可扩展投影器 `replay_projector.py`（含 `location_note_id` 权威等价透传与动态日程参考口径边界）、`CommandProcessor` 事务内定期自动快照（`SNAPSHOT_EVENT_INTERVAL=500` + `RunStopped`）、纯只读零写锁零 LLM `ReplayService` 及 4 个只读回放接口（`/replay/meta`、`/replay/state`、`/replay/events`、`/replay/agents/{id}` 防剧透历史记忆）；③ 前端「历史存档管理」宽抽屉（关键词/状态/模式/`map_id` 地图筛选）、「实时监控 / 零 LLM 回放」模式切换器、同构可扩展 TypeScript 投影器（每 250 事件内存关键帧 0ms 拖拽 + 超 20,000 事件自动回退后端寻址）与复用 Phaser 3 的确定性虚拟回放时钟播放器（`0.5x/1x/2x/4x/8x`、±5s、点击时间线含同毫秒事件精确 `seq` 跳点、空格快捷键）；④ 优化 `backend/Dockerfile` 依赖层仅绑定 `pyproject.toml` 避免改业务代码重复下载依赖 | **2026-12-15 四层验收与独立复核收口全绿（零新增迁移/枚举，head 维持 `0005_memory_embeddings`）**：① 后端本地全量 `302 passed, 18 skipped, 0 failed`（含 Stage 5 领域纯净性/零迁移/零新枚举审计、`WorldMemento` 完整性与只读守卫、`v1/v2/v3` 与带 `location_note` 的 `WAIT`/`JOIN_ACTIVITY` 有无快照逐字段等价、未来事件透传、定期快照、存档筛选与 `200/404/409` 删除契约）；② 远端独立 `campus_test` 库 `docker compose config -q`、`backend/Dockerfile` 缓存重建（`20.7s`）、`alembic upgrade head && alembic check` 零差异通过，`RUN_POSTGRES_TESTS=1 RUN_REDIS_TESTS=1` 容器内全量 `379 passed, 1 skipped, 1 deselected, 0 failed`（宿主机本地均已通过，完整去重口径 `381/381`；含真实 PG 带 `location_note` 有/无快照回放逐字段一致且 `0` 次 `model_calls`、防剧透记忆、`map_id` 筛选、11 表级联清理保实验模板、Redis Streams 已删 Run 防毒丸跳过与存在 Run 伪造/篡改事件 `ValueError` 反向断言），容器日志密钥扫描 `0` 命中；③ 前端 `npm run typecheck && npm test && npm run build` 全绿（`38 passed, 0 failed`，含 `location_note_id` 与同毫秒多事件 `projectAtSeq` 单测，`phaser` 独立分包 `318.49 kB gzip`）；④ 真实 Chromium（1440×900）验收通过历史存档 `map_id` 筛选联动 `GET /runs?map_id=` 且 Phaser 画布零卸载、`PAUSED` 态安全删除、Stage 4 留存 25 人 `3,069` 事件混合运行零 LLM `4x` 回放/暂停冻结/同毫秒多事件（`628280ms` `#3058` vs `#3061`）精确跳点联动与防剧透记忆（`484/1100` 消耗不变、零 WebSocket）、以及 `v2` 兼容视图回放（`0` 控制台报错、`0` HTTP ≥ 400） |
 | **Stage 6** | ✅ 已完成 | [#3](https://github.com/multiAgentVillage/multiAgentVillage/issues/3) | `/plan` + `/browser` 验收 | **零迁移 / 零新枚举（head 维持 `0005_memory_embeddings`）**：① 浓缩版清华园静态格子地图 `tsinghua-grid-v1`（`84×56`，8 分区 / 22 独立 `arena_id` 区域含照澜园教授独栋与紫荆宿舍单人间/301–303 四人间 / 54 语义 `location_id` / 259 互不重叠可通行物理 `slots`，座位与床位落点位于家具正上方且床头保持碰撞阻挡）与同源开源 `tiled.json`/`tileset.png` + 3 组 2.5D 清华地标（二校门/大礼堂/荷塘八角亭，含穿门/入亭遮挡分层）；② 「语义 `location_id` + 后端软 `slots`」单写锁分配器（空闲优先、满员软降级永不拒 `MOVE`、同目标防抖、旧地图无缝退化）及开局/Stage 5 回放确定性错开落位等价；③ 极简两层环境信息（静态只读 `info_text` 注入 Prompt 且零写入 `notes`/`memories` + 动态 `location_note` 全开放无白名单）与 Prompt 排版校准（移除两级折叠、`【相关记忆】` 位于 `【可前往地点】` 之前、`max_input_tokens_per_call=8000`）；④ 17 全核心预设 `tsinghua17_hybrid` / `tsinghua17`（2 教授 + 1 辅导员 + 3 研博 + 11 本科，303 宿舍预留 `(80, 7)` 淡青空床给 Stage 9 玩家化身）；⑤ 双轨合规皮肤引擎（本地 `.gitignore` 屏蔽的 Hana Caraka v3 精拼底图/前景/8 帧水波/4 帧 `64×128` 瀑布与 26 套 `8×4` `40×40` 精灵，缺失或 `?skin=default` 时零 404 回退 100% 开源默认皮肤）与 Phaser `PHASER_DEPTH` 深度分段（预留 Stage 7 `5000..5999`、Stage 8 `70..89`）及暂停/断线同帧冻结；⑥ 实验编辑器单行紧凑工具栏、动态像素头像裁切（`spritePortraitStyle`）、CSS `--z-*` 分层令牌（`--z-focus-atlas: 900 < 1000`）与 `1280×720` / `1440×900` / 宽屏 / 专注地图防遮挡治理 | **2026-12-19 修复复验**。本地后端 `309 passed, 19 skipped, 0 failed`，前端类型检查、49 项单测、带和不带 Hana 的构建均通过。远端复用依赖清单相同的后端镜像离线构建，在独立 PostgreSQL 与 Redis 上只读挂载地图及 `scripts/soak_test_25.py`，`389 passed, 0 skipped, 0 failed`，`alembic check` 无差异，迁移头仍为 `0005_memory_embeddings`。四个应用服务更新后，两个清华园模板接口均返回 8000，三个后端服务 `LLM_ENABLED=false`，`RUNNING=0`。Chromium 使用真实领域事件构造的本地接口响应，在四种视图和三种皮肤模式下复验，303 对话样本中气泡与名牌重叠数为 0。新建清华园预设默认上限 8000，满载样本的决策与规划分别保留 12、6 条记忆及全部 54 个地点。既有运行与手动上限不变，同一决策样本在 4000、3000 上限下分别仅保留 4、0 条完整记忆。<br>**2026-12-18 Phase A 视觉定稿（v11）+ Phase B 本地/远端四层全绿验收收口（零新增迁移/枚举，head 维持 `0005_memory_embeddings`，零商业素材入库）**：① 本地自动化层：后端全量 `308 passed, 19 skipped, 0 failed`（含 Stage 6 地图/软槽位/回放/Prompt/领域纯净与零迁移/零新枚举审计），前端 `npm run typecheck`、`47 passed, 0 failed` 单测与 `npm run build` 全绿（`phaser` 独立分包 `318.49 kB gzip`）；② 远端六服务 Docker Compose 与真实 PG/Redis 验收：`docker compose config -q`、`api`/`frontend` 重建与六服务健康检查全通过；独立 `campus_test` 库 `alembic upgrade head && alembic check` 通过（`0005_memory_embeddings (head)`，`No new upgrade operations detected`）；挂载 `/frontend` 开启 `RUN_POSTGRES_TESTS=1 RUN_REDIS_TESTS=1` 的容器全量后端套件 **`387 passed, 1 skipped, 0 failed`**（含新增真实 PG 用例 `test_stage6_persistence.py` 验证开局床位错位、食堂软槽位分座、只读 `info_text` 零库污染与零 LLM 回放等价，及全部 Stage 1–5 持久化与 `tiled.json` 同步回归）；③ 远端线上六服务冒烟与密钥审计：API 契约（54 语义地点/259 slots/17 全核心预设）、Nginx 开源与 Hana v3 皮肤资源全 HTTP 200、`tsinghua17` 零 LLM 实时闭环（真实 `runtime`/`cognition` 推进 `3913ms` / `20` 事件 + 303 空床 `(80,7)` + Stage 5 回放一致 + 清理复原）、前端构建包与容器日志密钥扫描 `0` 命中、近 15 分钟 `0` 未捕获异常；④ 真实 Chromium 多分辨率验收（`1440×900`、`1280×720`、宽屏展开与「专注地图」）：单行紧凑编辑器、Hana `40×40` 精灵与 303 空床位、水波/瀑布与角色暂停冻结（`maxDelta=0`）、`--z-focus-atlas: 900` 与 `CampusDirectory` 只读 `info_text`、零横向滚动条、`?skin=default` 开源降级、`campus-grid-v1` 兼容及 Stage 5 零 LLM 回放（`0` 运行时控制台报错、`0` HTTP ≥ 400） |
-| **Stage 7** | ⏳ 待开始 | [#4](https://github.com/multiAgentVillage/multiAgentVillage/issues/4) | Orchestrator + `/plan` | `sim_time_ms` → 24 小时现实时间映射（Prompt 注入零广播开销）、Phaser 3 随时间平滑变化的昼夜天色滤镜与夜晚暖光晕、人类真实作息（睡眠/起床/洗漱/进食）与 `is_sleeping` 睡眠免打扰护栏 | 昼夜天色与夜晚光影平滑自然且 `PAUSED`/刷新零跳变、Stage 5 回放同步昼夜变化、角色按作息规律睡眠且不被路过误唤醒烧预算 |
+| **Stage 6.1** | ✅ 已完成 | Stage 6 专项 | 已确认计划 | [家具落点、端点寻路与朝向](v4-contracts.md#36-stage-61-家具落点与通行已批准)，Hana v4 | [验收记录](#stage61) · 129 个使用位，66,822 条有向路径，零中途穿越，零不可达 |
+| **Stage 7** | ⏳ 待开始，未冻结 | [#4](https://github.com/multiAgentVillage/multiAgentVillage/issues/4) | `/grill-me` → `/plan` → 后端分模块实施 | [24 小时校园时间、日常作息、公共活动与群体知识传播](v4-contracts.md#stage7)。主持人与听众分别选址，区域感知开讲，主持人保持参与并有限次续讲，按发言时的接收人写入记忆。提供实时与回放数据，前端仅做必要兼容。 | 验证 17 人跨日作息、睡眠免打扰、教授迟到与正常开讲、续讲不重复唤醒全场、迟到和离场听众的记忆边界、预算降级及零 LLM 回放。可独立于昼夜画面验收。 |
+| **Stage 7.1** | ⏳ 待 Stage 7 验收，未冻结 | [#4](https://github.com/multiAgentVillage/multiAgentVillage/issues/4) | `/grill-me` → `/plan` → 浏览器验收 | [前端昼夜视觉与时间交互](v4-contracts.md#stage71)。校园时钟与倍率、Phaser 天色与局部灯光、睡眠和活动状态、公开发言及回放展示。 | 核对全天光影过渡、夜间可读性、暂停/断线冻结、刷新与倍速回放同步。覆盖双皮肤、多分辨率、专注地图和 17/25 人场景。 |
 | **Stage 8** | ⏳ 待开始 | [#5](https://github.com/multiAgentVillage/multiAgentVillage/issues/5) | Orchestrator + `/plan` | 增量迁移 `0006_world_objects`、`PlaceObject` 上帝模式实时投放/移除物体、角色 `PICK_UP` / `PLACE` 动作（硬编码禁销毁）、房间局部 `ObjectObserved` 感知写入记忆与前端物体图标渲染 | 用户运行中可向指定房间投放自定义物体、AI 进屋触发 `ObjectObserved` 并在对话/行动中引用、AI 可拾取藏匿但无法销毁、回放兼容物体轨迹、`alembic check` 通过 |
 | **Stage 9** | ⏳ 待开始 | [#6](https://github.com/multiAgentVillage/multiAgentVillage/issues/6) | Orchestrator + `/plan` + `/browser` 验收 | 复用 `AgentState` 扩展 `tier="player"` + `source="human"`、`MOVE` 任意可通行格 `target_tile` A\* 寻路、`RuleJobWorker` 跳过玩家不抢控、含玩家对话租约放宽（60–90s）、前端第一人称点地行走/实时聊天回复栏/身边拿放物体 | 玩家在清华园自由走动、被 AI 主动发现搭话并实现多轮真实打字交流、身边拿放物体可被进入房间的 AI 感知、整局互动可由 Stage 5 零 LLM 回放且零 XSS/锁冲突 |
 | **Stage 10** | ⏳ 待开始 | [#7](https://github.com/multiAgentVillage/multiAgentVillage/issues/7) | `/plan` + `/boost` + 实盘调优 | 核心角色认知升级为有界多轮 `messages[]` 对话线程 + 反思式定时 `/compact` 压缩（含规则回退同步补写）、私密目标/记忆隔离、权威物证校验 `ACCUSE` 定罪动作、`tsinghua_mystery` 悬疑破案与栽赃剧本预设 | 多轮 DeepSeek 实盘稳定跑通「初始犯错藏匿 → 对话排查时间线 → 进屋触发 `ObjectObserved` → 凭权威物证定罪」及「用户投放伪证栽赃 / 亲身探案」闭环，无幻觉物证定罪，并沉淀可零 LLM 离线回放的示范存档 |
 
-> **阶段安全里程碑与后续预留**：Stage 5–7（存档回放 + 清华园昼夜作息）、Stage 8–9（世界物体 + 第一人称玩家扮演）、Stage 10（多轮反思推理与破案剧场）构成三个可独立演示的安全里程碑。地点动态关闭（`CloseLocation`）与活动改期（`ChangeActivityTime`）仍保留为按需扩展契约，兼容当前空间与动作底座。
+> **阶段安全里程碑与后续预留**：Stage 5–7.1（存档回放、清华园昼夜作息与群体活动）、Stage 8–9（世界物体 + 第一人称玩家扮演）、Stage 10（多轮反思推理与破案剧场）构成三个可独立演示的安全里程碑。地点动态关闭（`CloseLocation`）与活动改期（`ChangeActivityTime`）仍保留为按需扩展契约，兼容当前空间与动作底座。
+
+<a id="stage61"></a>
+
+### 5.1 Stage 6.1 清华园家具专项验收记录
+
+基线为 `bf7f83e`。地图和 Hana 过去各自维护坐标，逻辑可达也不能保证座位画在同一位置。现在地图生成源定义家具类型、格心、使用方向、桌面中心与占地，生成 manifest 和 Tiled。Hana 按格心与人物参考点反推贴图起点。保留 8 分区、22 区域、54 地点、259 槽、18 个阻挡床头及 303 预留床 (80,7)。无数据库迁移、新命令、新动作或新事件。静态地图仍用原 ID，旧运行未改写，旧路径与新布局可能不吻合。
+
+| 复核项 | 旧基线 | 修复后 |
+| --- | --- | --- |
+| 按地点和指定家具类型核算的缺口 | 32 位，含未配置长椅的 12 位，草坪 4 把散椅不计为长椅 | 0。18 床、76 椅及餐凳、12 礼堂席、12 长椅位、11 沙发位均有实际使用区 |
+| A* 有向非自环路径中途经过家具 | 39,984 / 66,822，涉及 113 个不同家具格 | 0 / 66,822，含压缩折线逐格展开校验 |
+| 仅允许家具作端点时无法从公共通道到达 | 3 格，礼堂 (38,14)、(45,14) 及湖畔 (5,30) | 0 / 259 |
+| 静止方向 | 到达时沿用行走方向 | 行走优先，其次对话对象、家具预设、原方向。90 个站位和 40 个自由位无家具朝向 |
+
+旧路线对照使用基线 manifest 的原始坐标及无端点限制的四邻域 A*，以同地点同序号的使用类型标记经过的家具。旧图不可达数字是单独套用新禁穿规则的结果。家具缺口按原绘制数量统计，未将已画出但偏位的座椅重复计为缺失。
+
+| 区域 | 施工与独立目验重点 |
+| --- | --- |
+| 301–303 | 每间分别补 2 把椅子，形成 4、4、3 个书桌位。301 四人隔桌对坐，302 两横床床头向外。检查唐墨从 303 床位去书桌时绕开宋琪。 |
+| 研博、辅导员、起居厅 | 201 侧向椅对桌，202、203 与 101 办公椅按坐垫重定位。访客和书架前保留站位。两组双人沙发各自对齐，起居厅茶几让开 (69,22)。 |
+| 照澜园 | 教授床和书案椅、会客椅按格心摆放。移开床边通行处的小柜，校准落地钟，门厅茶座独立。 |
+| 图书馆 | 20 阅览位双侧相向。研习桌补 3 椅共 6 位。阅读角单人家具换双人侧沙发，补 1 位。 |
+| 大礼堂 | 补 4 席至 12 席，朝北看台，拆除座席前阻断出入的桌子。壁炉沙发保留 2 位。 |
+| 食堂、咖啡角 | 补 6 个餐凳至 12 位，桌面避开上侧走道。咖啡角 3 个沙发位，吧台 4 站位，取消 2 把装饰凳，木桶占地阻挡。 |
+| 清华学堂 | 12 把课椅朝讲台，圆桌 6 位朝桌心，落地钟占地阻挡。讲台、书架、公告牌等继续使用站位。 |
+| 室外 | 草坪 4 组双人长椅，湖畔 2 组双人长椅，中间留通道。观景点、道路仍可通行。 |
+
+仅 4 个槽位移动一格，按原槽位顺序列出。301 书桌第 3、4 位分别为 (59,5) → (59,6)、(60,5) → (60,6)。荷塘湖畔第 1、2 位分别为 (5,30) → (5,29)、(4,30) → (4,31)，地点代表格随首槽更新。碰撞共变更 19 格。301 桌面从 y=3 移至 y=5，礼堂 y=13 和 15 的 x=37–39、44–46 开放，(69,21)、(73,32)、(71,44) 改为阻挡。
+
+**本地自动化证据**
+
+- 按顺序执行 `python -B backend/scripts/generate_tsinghua_grid_v1.py`、`python -B scripts/build_hana_skin.py --full` 和 `python -B scripts/check_tsinghua_furniture.py --full`。无授权素材时省略 Hana 构建，检查器明确跳过像素项。几何验证检查真实图层和人物表、绘制记录与使用区，按 Alpha ≥ 128 取 26 套人物、104 个四向静止帧，另检 728 个行走帧的脚底基线。座位最大绝对误差 X 2.0、Y 1.1 世界像素，横床与纵床均为 X 2.0、Y 2.6。普通椅 X 限 3，其余限 5。无角色显示补偿。
+- 后端 319 通过，19 跳过。未启用独立 PostgreSQL / Redis 集成测试，含真实存档持久化。301、礼堂与食堂满员后再加一人仍能按负载落位。离开、进入、相邻座位间、到期未结算时改道及同目标重复移动均通过。
+- 前端类型检查、50 项测试与生产构建通过。用 15 条本地领域事件对照后端投影、暂停刷新和前端零 LLM 回放，17 人 × 12 时点共 204 条样本，最大坐标差 0，地点、朝向差异 0。新运行有无快照的可见状态等价回归通过。默认皮肤验证降级入口，像素验收限 Hana。
+- Chrome 本地加载真实 CampusMap 和 Phaser，使用拦截的静态地图响应、规则开局、领域事件及分批构造的全槽位场景。覆盖 1280×720、1440×900、宽屏与专注地图，核对画布尺寸、DOM 锚点、朝向、满座、进出及改道、对话、暂停刷新、断线与回放跳转。修正容器切换时 Phaser 沿用旧画布尺寸的问题。40 个不同请求路径，零资源或控制台错误。未连接远端、真实模型或在线服务。
+- 项目负责人确认本阶段收官。后续视觉回归重点检查 302 横床枕头方向、双人侧沙发分座、桌沿与坐垫透视、湖畔长椅和满座进出，以及暂停刷新、回放跳转后四种视图中的人物、名牌和气泡位置。商业原图和派生画面仅限授权环境。

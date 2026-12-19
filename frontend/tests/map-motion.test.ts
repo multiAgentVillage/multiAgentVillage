@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type { MoveAction, RunState } from '../src/api/simulation.ts';
+import type { MapPublicView } from '../src/api/maps.ts';
 import {
   advanceDisplayClock, displayTurnPose, displayTurnPosition, movePose, movePosition, moveTime, prepareDisplayTurn,
   resolveDirection, startDisplayClock, syncDisplayClock, unfinishedArrival,
@@ -242,4 +243,52 @@ test('fresh CampusMotionEngine restores 4-way direction on PAUSED reload while s
     assert.equal(later.displayTimeMs, tc.simTimeMs);
     assert.equal(first.poses[0].activityDescription, '赶去食堂吃午饭');
   }
+});
+
+test('idle furniture requires exact authoritative location and yields to movement and conversation', () => {
+  const map = {
+    map_id: 'tsinghua-grid-v1', tile_size_px: 32,
+    spots: [{ location_id: 'desk', slots: [
+      { x: 59, y: 6, kind: 'chair', facing: 'up' }, { x: 60, y: 6 },
+    ] }],
+  } as MapPublicView;
+  const seated = { agent_id: 'a', position: { x: 1904, y: 208 }, location_id: 'desk', action: null };
+  const partner = { ...seated, agent_id: 'b', position: { x: 1936, y: 208 } };
+  const sample = (agent = seated, status = 'PAUSED', time = 0) => ({
+    run_id: 'r', map_id: map.map_id, status, sim_time_ms: time, sim_speed: 1,
+    locations: [], agents: [{ ...agent }, partner],
+  } as unknown as RunState);
+  const engine = new CampusMotionEngine();
+  engine.setMap(map);
+  for (const invalid of [{ ...seated, location_id: 'other' }, { ...seated, position: { x: 1904.1, y: 208 } }]) {
+    engine.syncSnapshot(sample(invalid), true, 0);
+    assert.equal(engine.step(0).poses[0].direction, 'down');
+  }
+  engine.syncSnapshot(sample(), true, 0);
+  assert.deepEqual(engine.step(0).poses.map(p => p.direction), ['up', 'down']);
+  const chatting = { ...seated, chatting_with: 'b' };
+  engine.syncSnapshot(sample(chatting, 'RUNNING'), true, 1);
+  assert.equal(engine.step(1).poses[0].direction, 'right');
+  engine.syncSnapshot(sample(seated, 'RUNNING'), false, 2);
+  engine.setMap(null);
+  assert.equal(engine.step(1000).poses[0].direction, 'right');
+  engine.syncSnapshot(sample(), true, 1001);
+  engine.setMap(map);
+  assert.equal(engine.step(1001).poses[0].direction, 'up');
+
+  const action = {
+    ...move, started_at_ms: 0, ends_at_ms: 280, to_location_id: 'desk',
+    segments: [{ route_id: 'grid', duration_ms: 280, path: [{ x: 1872, y: 208 }, seated.position] }],
+  };
+  const arriving = sample(seated, 'RUNNING');
+  arriving.agents[0].action = action;
+  arriving.agents[0].location_id = null;
+  engine.syncSnapshot(arriving, true, 1100);
+  engine.step(1200);
+  engine.syncSnapshot(sample(seated, 'RUNNING', 280), true, 1201);
+  const finishing = engine.step(1201).poses[0];
+  assert.equal(finishing.moving, true);
+  assert.equal(finishing.direction, 'right');
+  const arrived = engine.step(1500).poses[0];
+  assert.deepEqual([arrived.x, arrived.y, arrived.direction], [1904, 208, 'up']);
 });

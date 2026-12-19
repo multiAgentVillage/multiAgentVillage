@@ -110,6 +110,10 @@ export function PhaserCampusStage({
   bridge.onZoomChange = onZoomChange;
 
   useEffect(() => {
+    bridgeRef.current?.motionEngine.setMap(mapInfo);
+  }, [mapInfo]);
+
+  useEffect(() => {
     bridgeRef.current?.motionEngine.syncSnapshot(run, connected, performance.now(), selectedAgentId);
   }, [run, connected, selectedAgentId]);
 
@@ -164,7 +168,9 @@ export function PhaserCampusStage({
         if (!rect) return;
         const w = Math.max(200, Math.round(rect.width));
         const h = Math.max(200, Math.round(rect.height));
-        game.scale.resize(w, h);
+        // RESIZE derives the canvas from parentSize, even when only the
+        // focus panel changed and no window resize event was dispatched.
+        game.scale.setParentSize(w, h);
       });
       observer.observe(host);
     }).catch((err: unknown) => {

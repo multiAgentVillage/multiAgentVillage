@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type { DomainEvent, ReplayMeta, RunState } from '../src/api/simulation.ts';
+import type { MapPublicView } from '../src/api/maps.ts';
 import { CampusMotionEngine } from '../src/features/workbench/map/motion-engine.ts';
 import type { ReplayDrive } from '../src/features/workbench/map/types.ts';
 import {
@@ -356,6 +357,16 @@ test('CampusMotionEngine replay mode interpolates deterministically across speed
   const sDone = engine.step(1700, undefined, undefined, makeDrive(true, 8, 3900, 3));
   assert.equal(sDone.displayTimeMs, 4000);
   assert.equal(lastTick.ended, true);
+  engine.setMap({
+    map_id: 'campus-grid-v1', tile_size_px: 8,
+    spots: [{ location_id: 'loc-b', slots: [{ x: 37, y: 12, kind: 'chair', facing: 'up' }] }],
+  } as MapPublicView);
+  for (const seek of [4, 6]) {
+    const paused = engine.step(1800, undefined, undefined, makeDrive(false, 1, 4000, seek));
+    assert.deepEqual([paused.poses[0].x, paused.poses[0].y, paused.poses[0].direction], [300, 100, 'up']);
+    const midway = engine.step(1900, undefined, undefined, makeDrive(false, 1, 2000, seek + 1));
+    assert.equal(midway.poses[0].direction, 'right');
+  }
 });
 
 test('preserves authoritative location_note_id across instant/timed WAIT without duplication and falls back for legacy notes', () => {

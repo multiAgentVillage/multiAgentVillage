@@ -198,35 +198,51 @@
       "slots": [
         {
           "x": 4,
-          "y": 5
+          "y": 5,
+          "kind": "standing",
+          "facing": null
         },
         {
           "x": 3,
-          "y": 5
+          "y": 5,
+          "kind": "standing",
+          "facing": null
         },
         {
           "x": 9,
-          "y": 5
+          "y": 5,
+          "kind": "standing",
+          "facing": null
         },
         {
           "x": 15,
-          "y": 5
+          "y": 5,
+          "kind": "standing",
+          "facing": null
         },
         {
           "x": 18,
-          "y": 5
+          "y": 5,
+          "kind": "standing",
+          "facing": null
         },
         {
           "x": 19,
-          "y": 5
+          "y": 5,
+          "kind": "standing",
+          "facing": null
         },
         {
           "x": 7,
-          "y": 11
+          "y": 11,
+          "kind": "standing",
+          "facing": null
         },
         {
           "x": 16,
-          "y": 11
+          "y": 11,
+          "kind": "standing",
+          "facing": null
         }
       ],
       "info_text": "老馆藏书架陈列建筑史、人工智能、人文社科与清华校史文献，二层夹层安静宜查资料。"
@@ -253,83 +269,123 @@
       "slots": [
         {
           "x": 7,
-          "y": 7
+          "y": 7,
+          "kind": "chair",
+          "facing": "up"
         },
         {
           "x": 8,
-          "y": 7
+          "y": 7,
+          "kind": "chair",
+          "facing": "up"
         },
         {
           "x": 7,
-          "y": 5
+          "y": 5,
+          "kind": "chair",
+          "facing": "down"
         },
         {
           "x": 8,
-          "y": 5
+          "y": 5,
+          "kind": "chair",
+          "facing": "down"
         },
         {
           "x": 13,
-          "y": 7
+          "y": 7,
+          "kind": "chair",
+          "facing": "up"
         },
         {
           "x": 14,
-          "y": 7
+          "y": 7,
+          "kind": "chair",
+          "facing": "up"
         },
         {
           "x": 13,
-          "y": 5
+          "y": 5,
+          "kind": "chair",
+          "facing": "down"
         },
         {
           "x": 14,
-          "y": 5
+          "y": 5,
+          "kind": "chair",
+          "facing": "down"
         },
         {
           "x": 8,
-          "y": 13
+          "y": 13,
+          "kind": "chair",
+          "facing": "up"
         },
         {
           "x": 9,
-          "y": 13
+          "y": 13,
+          "kind": "chair",
+          "facing": "up"
         },
         {
           "x": 8,
-          "y": 11
+          "y": 11,
+          "kind": "chair",
+          "facing": "down"
         },
         {
           "x": 9,
-          "y": 11
+          "y": 11,
+          "kind": "chair",
+          "facing": "down"
         },
         {
           "x": 14,
-          "y": 13
+          "y": 13,
+          "kind": "chair",
+          "facing": "up"
         },
         {
           "x": 15,
-          "y": 13
+          "y": 13,
+          "kind": "chair",
+          "facing": "up"
         },
         {
           "x": 14,
-          "y": 11
+          "y": 11,
+          "kind": "chair",
+          "facing": "down"
         },
         {
           "x": 15,
-          "y": 11
+          "y": 11,
+          "kind": "chair",
+          "facing": "down"
         },
         {
           "x": 14,
-          "y": 16
+          "y": 16,
+          "kind": "chair",
+          "facing": "up"
         },
         {
           "x": 15,
-          "y": 16
+          "y": 16,
+          "kind": "chair",
+          "facing": "up"
         },
         {
           "x": 14,
-          "y": 14
+          "y": 14,
+          "kind": "chair",
+          "facing": "down"
         },
         {
           "x": 15,
-          "y": 14
+          "y": 14,
+          "kind": "chair",
+          "facing": "down"
         }
       ]
     },
@@ -355,19 +411,27 @@
       "slots": [
         {
           "x": 4,
-          "y": 15
+          "y": 15,
+          "kind": "sofa",
+          "facing": "right"
         },
         {
           "x": 4,
-          "y": 14
+          "y": 14,
+          "kind": "sofa",
+          "facing": "right"
         },
         {
           "x": 5,
-          "y": 15
+          "y": 15,
+          "kind": "standing",
+          "facing": null
         },
         {
           "x": 6,
-          "y": 15
+          "y": 15,
+          "kind": "standing",
+          "facing": null
         }
       ]
     },
@@ -393,27 +457,39 @@
       "slots": [
         {
           "x": 23,
-          "y": 8
+          "y": 8,
+          "kind": "chair",
+          "facing": "up"
         },
         {
           "x": 23,
-          "y": 12
+          "y": 12,
+          "kind": "chair",
+          "facing": "up"
         },
         {
           "x": 23,
-          "y": 15
+          "y": 15,
+          "kind": "chair",
+          "facing": "up"
         },
         {
           "x": 22,
-          "y": 8
+          "y": 8,
+          "kind": "chair",
+          "facing": "up"
         },
         {
           "x": 22,
-          "y": 12
+          "y": 12,
+          "kind": "chair",
+          "facing": "up"
         },
         {
           "x": 22,
-          "y": 15
+          "y": 15,
+          "kind": "chair",
+          "facing": "up"
         }
       ]
     },
@@ -439,15 +515,21 @@
       "slots": [
         {
           "x": 24,
-          "y": 9
+          "y": 9,
+          "kind": "standing",
+          "facing": null
         },
         {
           "x": 24,
-          "y": 10
+          "y": 10,
+          "kind": "standing",
+          "facing": null
         },
         {
           "x": 21,
-          "y": 7
+          "y": 7,
+          "kind": "standing",
+          "facing": null
         }
       ],
       "info_text": "研习间专题书架收有社团读书会参考书单、哲学史与最新科技评论期刊。"
@@ -474,19 +556,27 @@
       "slots": [
         {
           "x": 41,
-          "y": 11
+          "y": 11,
+          "kind": "standing",
+          "facing": null
         },
         {
           "x": 42,
-          "y": 11
+          "y": 11,
+          "kind": "standing",
+          "facing": null
         },
         {
           "x": 40,
-          "y": 11
+          "y": 11,
+          "kind": "standing",
+          "facing": null
         },
         {
           "x": 43,
-          "y": 11
+          "y": 11,
+          "kind": "standing",
+          "facing": null
         }
       ],
       "info_text": "大礼堂讲台备有立式话筒与讲稿夹，今日预告将举行跨学科主题学术讲座。"
@@ -513,51 +603,75 @@
       "slots": [
         {
           "x": 37,
-          "y": 14
+          "y": 14,
+          "kind": "auditorium_seat",
+          "facing": "up"
         },
         {
           "x": 38,
-          "y": 14
+          "y": 14,
+          "kind": "auditorium_seat",
+          "facing": "up"
         },
         {
           "x": 44,
-          "y": 14
+          "y": 14,
+          "kind": "auditorium_seat",
+          "facing": "up"
         },
         {
           "x": 45,
-          "y": 14
+          "y": 14,
+          "kind": "auditorium_seat",
+          "facing": "up"
         },
         {
           "x": 37,
-          "y": 16
+          "y": 16,
+          "kind": "auditorium_seat",
+          "facing": "up"
         },
         {
           "x": 38,
-          "y": 16
+          "y": 16,
+          "kind": "auditorium_seat",
+          "facing": "up"
         },
         {
           "x": 44,
-          "y": 16
+          "y": 16,
+          "kind": "auditorium_seat",
+          "facing": "up"
         },
         {
           "x": 45,
-          "y": 16
+          "y": 16,
+          "kind": "auditorium_seat",
+          "facing": "up"
         },
         {
           "x": 39,
-          "y": 14
+          "y": 14,
+          "kind": "auditorium_seat",
+          "facing": "up"
         },
         {
           "x": 46,
-          "y": 14
+          "y": 14,
+          "kind": "auditorium_seat",
+          "facing": "up"
         },
         {
           "x": 39,
-          "y": 16
+          "y": 16,
+          "kind": "auditorium_seat",
+          "facing": "up"
         },
         {
           "x": 46,
-          "y": 16
+          "y": 16,
+          "kind": "auditorium_seat",
+          "facing": "up"
         }
       ]
     },
@@ -583,19 +697,27 @@
       "slots": [
         {
           "x": 32,
-          "y": 15
+          "y": 15,
+          "kind": "sofa",
+          "facing": "down"
         },
         {
           "x": 33,
-          "y": 15
+          "y": 15,
+          "kind": "sofa",
+          "facing": "down"
         },
         {
           "x": 32,
-          "y": 13
+          "y": 13,
+          "kind": "standing",
+          "facing": null
         },
         {
           "x": 33,
-          "y": 13
+          "y": 13,
+          "kind": "standing",
+          "facing": null
         }
       ]
     },
@@ -621,15 +743,21 @@
       "slots": [
         {
           "x": 68,
-          "y": 20
+          "y": 20,
+          "kind": "standing",
+          "facing": null
         },
         {
           "x": 69,
-          "y": 20
+          "y": 20,
+          "kind": "standing",
+          "facing": null
         },
         {
           "x": 67,
-          "y": 20
+          "y": 20,
+          "kind": "standing",
+          "facing": null
         }
       ],
       "info_text": "宿舍公告栏贴有本周校园活动日程、作息提示与社团招新海报。"
@@ -656,27 +784,39 @@
       "slots": [
         {
           "x": 70,
-          "y": 21
+          "y": 21,
+          "kind": "sofa",
+          "facing": "down"
         },
         {
           "x": 71,
-          "y": 21
+          "y": 21,
+          "kind": "sofa",
+          "facing": "down"
         },
         {
           "x": 69,
-          "y": 22
+          "y": 22,
+          "kind": "standing",
+          "facing": null
         },
         {
           "x": 70,
-          "y": 22
+          "y": 22,
+          "kind": "standing",
+          "facing": null
         },
         {
           "x": 68,
-          "y": 22
+          "y": 22,
+          "kind": "standing",
+          "facing": null
         },
         {
           "x": 65,
-          "y": 23
+          "y": 23,
+          "kind": "standing",
+          "facing": null
         }
       ]
     },
@@ -702,19 +842,27 @@
       "slots": [
         {
           "x": 74,
-          "y": 15
+          "y": 15,
+          "kind": "standing",
+          "facing": null
         },
         {
           "x": 75,
-          "y": 15
+          "y": 15,
+          "kind": "standing",
+          "facing": null
         },
         {
           "x": 79,
-          "y": 15
+          "y": 15,
+          "kind": "standing",
+          "facing": null
         },
         {
           "x": 80,
-          "y": 15
+          "y": 15,
+          "kind": "standing",
+          "facing": null
         }
       ]
     },
@@ -740,19 +888,27 @@
       "slots": [
         {
           "x": 76,
-          "y": 16
+          "y": 16,
+          "kind": "standing",
+          "facing": null
         },
         {
           "x": 76,
-          "y": 17
+          "y": 17,
+          "kind": "standing",
+          "facing": null
         },
         {
           "x": 79,
-          "y": 16
+          "y": 16,
+          "kind": "standing",
+          "facing": null
         },
         {
           "x": 79,
-          "y": 17
+          "y": 17,
+          "kind": "standing",
+          "facing": null
         }
       ]
     },
@@ -779,19 +935,27 @@
       "slots": [
         {
           "x": 56,
-          "y": 4
+          "y": 4,
+          "kind": "bed",
+          "facing": "down"
         },
         {
           "x": 56,
-          "y": 7
+          "y": 7,
+          "kind": "bed",
+          "facing": "down"
         },
         {
           "x": 63,
-          "y": 4
+          "y": 4,
+          "kind": "bed",
+          "facing": "down"
         },
         {
           "x": 63,
-          "y": 7
+          "y": 7,
+          "kind": "bed",
+          "facing": "down"
         }
       ]
     },
@@ -817,19 +981,27 @@
       "slots": [
         {
           "x": 59,
-          "y": 4
+          "y": 4,
+          "kind": "chair",
+          "facing": "down"
         },
         {
           "x": 60,
-          "y": 4
+          "y": 4,
+          "kind": "chair",
+          "facing": "down"
         },
         {
           "x": 59,
-          "y": 5
+          "y": 6,
+          "kind": "chair",
+          "facing": "up"
         },
         {
           "x": 60,
-          "y": 5
+          "y": 6,
+          "kind": "chair",
+          "facing": "up"
         }
       ]
     },
@@ -856,19 +1028,27 @@
       "slots": [
         {
           "x": 65,
-          "y": 4
+          "y": 4,
+          "kind": "bed",
+          "facing": "down"
         },
         {
           "x": 72,
-          "y": 4
+          "y": 4,
+          "kind": "bed",
+          "facing": "down"
         },
         {
           "x": 66,
-          "y": 7
+          "y": 7,
+          "kind": "bed",
+          "facing": "down"
         },
         {
           "x": 71,
-          "y": 7
+          "y": 7,
+          "kind": "bed",
+          "facing": "down"
         }
       ]
     },
@@ -894,19 +1074,27 @@
       "slots": [
         {
           "x": 68,
-          "y": 3
+          "y": 3,
+          "kind": "chair",
+          "facing": "down"
         },
         {
           "x": 69,
-          "y": 5
+          "y": 5,
+          "kind": "chair",
+          "facing": "up"
         },
         {
           "x": 68,
-          "y": 5
+          "y": 5,
+          "kind": "chair",
+          "facing": "up"
         },
         {
           "x": 69,
-          "y": 3
+          "y": 3,
+          "kind": "chair",
+          "facing": "down"
         }
       ]
     },
@@ -934,19 +1122,27 @@
       "slots": [
         {
           "x": 74,
-          "y": 4
+          "y": 4,
+          "kind": "bed",
+          "facing": "down"
         },
         {
           "x": 76,
-          "y": 4
+          "y": 4,
+          "kind": "bed",
+          "facing": "down"
         },
         {
           "x": 80,
-          "y": 4
+          "y": 4,
+          "kind": "bed",
+          "facing": "down"
         },
         {
           "x": 80,
-          "y": 7
+          "y": 7,
+          "kind": "bed",
+          "facing": "down"
         }
       ]
     },
@@ -972,15 +1168,21 @@
       "slots": [
         {
           "x": 74,
-          "y": 6
+          "y": 6,
+          "kind": "chair",
+          "facing": "down"
         },
         {
           "x": 75,
-          "y": 6
+          "y": 6,
+          "kind": "chair",
+          "facing": "down"
         },
         {
           "x": 76,
-          "y": 7
+          "y": 7,
+          "kind": "chair",
+          "facing": "left"
         }
       ]
     },
@@ -1007,7 +1209,9 @@
       "slots": [
         {
           "x": 56,
-          "y": 15
+          "y": 15,
+          "kind": "bed",
+          "facing": "down"
         }
       ]
     },
@@ -1034,19 +1238,27 @@
       "slots": [
         {
           "x": 59,
-          "y": 16
+          "y": 16,
+          "kind": "chair",
+          "facing": "right"
         },
         {
           "x": 60,
-          "y": 15
+          "y": 15,
+          "kind": "standing",
+          "facing": null
         },
         {
           "x": 61,
-          "y": 15
+          "y": 15,
+          "kind": "standing",
+          "facing": null
         },
         {
           "x": 60,
-          "y": 14
+          "y": 14,
+          "kind": "standing",
+          "facing": null
         }
       ]
     },
@@ -1073,7 +1285,9 @@
       "slots": [
         {
           "x": 72,
-          "y": 15
+          "y": 15,
+          "kind": "bed",
+          "facing": "down"
         }
       ]
     },
@@ -1099,15 +1313,21 @@
       "slots": [
         {
           "x": 69,
-          "y": 15
+          "y": 15,
+          "kind": "chair",
+          "facing": "down"
         },
         {
           "x": 68,
-          "y": 15
+          "y": 15,
+          "kind": "standing",
+          "facing": null
         },
         {
           "x": 70,
-          "y": 16
+          "y": 16,
+          "kind": "standing",
+          "facing": null
         }
       ]
     },
@@ -1134,7 +1354,9 @@
       "slots": [
         {
           "x": 80,
-          "y": 21
+          "y": 21,
+          "kind": "bed",
+          "facing": "down"
         }
       ]
     },
@@ -1161,19 +1383,27 @@
       "slots": [
         {
           "x": 76,
-          "y": 22
+          "y": 22,
+          "kind": "chair",
+          "facing": "down"
         },
         {
           "x": 75,
-          "y": 22
+          "y": 22,
+          "kind": "standing",
+          "facing": null
         },
         {
           "x": 75,
-          "y": 20
+          "y": 20,
+          "kind": "standing",
+          "facing": null
         },
         {
           "x": 74,
-          "y": 21
+          "y": 21,
+          "kind": "standing",
+          "facing": null
         }
       ]
     },
@@ -1200,7 +1430,9 @@
       "slots": [
         {
           "x": 56,
-          "y": 21
+          "y": 21,
+          "kind": "bed",
+          "facing": "down"
         }
       ]
     },
@@ -1227,27 +1459,39 @@
       "slots": [
         {
           "x": 59,
-          "y": 23
+          "y": 23,
+          "kind": "chair",
+          "facing": "down"
         },
         {
           "x": 60,
-          "y": 21
+          "y": 21,
+          "kind": "sofa",
+          "facing": "down"
         },
         {
           "x": 61,
-          "y": 21
+          "y": 21,
+          "kind": "sofa",
+          "facing": "down"
         },
         {
           "x": 58,
-          "y": 23
+          "y": 23,
+          "kind": "standing",
+          "facing": null
         },
         {
           "x": 59,
-          "y": 20
+          "y": 20,
+          "kind": "standing",
+          "facing": null
         },
         {
           "x": 58,
-          "y": 20
+          "y": 20,
+          "kind": "standing",
+          "facing": null
         }
       ]
     },
@@ -1273,27 +1517,39 @@
       "slots": [
         {
           "x": 14,
-          "y": 30
+          "y": 30,
+          "kind": "free",
+          "facing": null
         },
         {
           "x": 13,
-          "y": 30
+          "y": 30,
+          "kind": "free",
+          "facing": null
         },
         {
           "x": 15,
-          "y": 30
+          "y": 30,
+          "kind": "free",
+          "facing": null
         },
         {
           "x": 13,
-          "y": 29
+          "y": 29,
+          "kind": "free",
+          "facing": null
         },
         {
           "x": 15,
-          "y": 29
+          "y": 29,
+          "kind": "free",
+          "facing": null
         },
         {
           "x": 14,
-          "y": 31
+          "y": 31,
+          "kind": "free",
+          "facing": null
         }
       ],
       "info_text": "荷塘八角亭四面环水、荷叶田田，正对石桥与小瀑布，是写生、摄影与静思胜地。"
@@ -1320,27 +1576,39 @@
       "slots": [
         {
           "x": 21,
-          "y": 29
+          "y": 29,
+          "kind": "free",
+          "facing": null
         },
         {
           "x": 21,
-          "y": 30
+          "y": 30,
+          "kind": "free",
+          "facing": null
         },
         {
           "x": 19,
-          "y": 29
+          "y": 29,
+          "kind": "free",
+          "facing": null
         },
         {
           "x": 23,
-          "y": 29
+          "y": 29,
+          "kind": "free",
+          "facing": null
         },
         {
           "x": 19,
-          "y": 30
+          "y": 30,
+          "kind": "free",
+          "facing": null
         },
         {
           "x": 23,
-          "y": 30
+          "y": 30,
+          "kind": "free",
+          "facing": null
         }
       ]
     },
@@ -1366,27 +1634,39 @@
       "slots": [
         {
           "x": 13,
-          "y": 35
+          "y": 35,
+          "kind": "free",
+          "facing": null
         },
         {
           "x": 14,
-          "y": 35
+          "y": 35,
+          "kind": "free",
+          "facing": null
         },
         {
           "x": 13,
-          "y": 33
+          "y": 33,
+          "kind": "free",
+          "facing": null
         },
         {
           "x": 14,
-          "y": 37
+          "y": 37,
+          "kind": "free",
+          "facing": null
         },
         {
           "x": 13,
-          "y": 23
+          "y": 23,
+          "kind": "free",
+          "facing": null
         },
         {
           "x": 14,
-          "y": 24
+          "y": 24,
+          "kind": "free",
+          "facing": null
         }
       ]
     },
@@ -1412,19 +1692,27 @@
       "slots": [
         {
           "x": 4,
-          "y": 23
+          "y": 23,
+          "kind": "free",
+          "facing": null
         },
         {
           "x": 5,
-          "y": 23
+          "y": 23,
+          "kind": "free",
+          "facing": null
         },
         {
           "x": 4,
-          "y": 24
+          "y": 24,
+          "kind": "free",
+          "facing": null
         },
         {
           "x": 5,
-          "y": 24
+          "y": 24,
+          "kind": "free",
+          "facing": null
         }
       ]
     },
@@ -1436,11 +1724,11 @@
       "object_name": "湖畔长椅",
       "tile": {
         "x": 5,
-        "y": 30
+        "y": 29
       },
       "position": {
         "x": 176.0,
-        "y": 976.0
+        "y": 944.0
       },
       "capacity": 4,
       "default_tags": [
@@ -1450,19 +1738,27 @@
       "slots": [
         {
           "x": 5,
-          "y": 30
+          "y": 29,
+          "kind": "bench",
+          "facing": "down"
         },
         {
           "x": 4,
-          "y": 30
+          "y": 31,
+          "kind": "bench",
+          "facing": "up"
         },
         {
           "x": 5,
-          "y": 31
+          "y": 31,
+          "kind": "bench",
+          "facing": "up"
         },
         {
           "x": 4,
-          "y": 29
+          "y": 29,
+          "kind": "bench",
+          "facing": "down"
         }
       ]
     },
@@ -1488,27 +1784,39 @@
       "slots": [
         {
           "x": 41,
-          "y": 30
+          "y": 30,
+          "kind": "free",
+          "facing": null
         },
         {
           "x": 42,
-          "y": 30
+          "y": 30,
+          "kind": "free",
+          "facing": null
         },
         {
           "x": 41,
-          "y": 29
+          "y": 29,
+          "kind": "free",
+          "facing": null
         },
         {
           "x": 42,
-          "y": 29
+          "y": 29,
+          "kind": "free",
+          "facing": null
         },
         {
           "x": 40,
-          "y": 30
+          "y": 30,
+          "kind": "free",
+          "facing": null
         },
         {
           "x": 43,
-          "y": 30
+          "y": 30,
+          "kind": "free",
+          "facing": null
         }
       ]
     },
@@ -1534,19 +1842,27 @@
       "slots": [
         {
           "x": 47,
-          "y": 25
+          "y": 25,
+          "kind": "standing",
+          "facing": null
         },
         {
           "x": 48,
-          "y": 25
+          "y": 25,
+          "kind": "standing",
+          "facing": null
         },
         {
           "x": 47,
-          "y": 26
+          "y": 26,
+          "kind": "standing",
+          "facing": null
         },
         {
           "x": 48,
-          "y": 26
+          "y": 26,
+          "kind": "standing",
+          "facing": null
         }
       ],
       "info_text": "大草坪主公告牌张贴今日校园活动总览：老馆读书会、大礼堂学术讲座、荷塘摄影采风与学堂研讨沙龙。"
@@ -1573,35 +1889,51 @@
       "slots": [
         {
           "x": 34,
-          "y": 30
+          "y": 30,
+          "kind": "bench",
+          "facing": "down"
         },
         {
           "x": 35,
-          "y": 30
+          "y": 30,
+          "kind": "bench",
+          "facing": "down"
         },
         {
           "x": 49,
-          "y": 30
+          "y": 30,
+          "kind": "bench",
+          "facing": "down"
         },
         {
           "x": 50,
-          "y": 30
+          "y": 30,
+          "kind": "bench",
+          "facing": "down"
         },
         {
           "x": 34,
-          "y": 32
+          "y": 32,
+          "kind": "bench",
+          "facing": "up"
         },
         {
           "x": 35,
-          "y": 32
+          "y": 32,
+          "kind": "bench",
+          "facing": "up"
         },
         {
           "x": 49,
-          "y": 32
+          "y": 32,
+          "kind": "bench",
+          "facing": "up"
         },
         {
           "x": 50,
-          "y": 32
+          "y": 32,
+          "kind": "bench",
+          "facing": "up"
         }
       ]
     },
@@ -1627,27 +1959,39 @@
       "slots": [
         {
           "x": 41,
-          "y": 49
+          "y": 49,
+          "kind": "free",
+          "facing": null
         },
         {
           "x": 42,
-          "y": 49
+          "y": 49,
+          "kind": "free",
+          "facing": null
         },
         {
           "x": 41,
-          "y": 51
+          "y": 51,
+          "kind": "free",
+          "facing": null
         },
         {
           "x": 42,
-          "y": 51
+          "y": 51,
+          "kind": "free",
+          "facing": null
         },
         {
           "x": 41,
-          "y": 47
+          "y": 47,
+          "kind": "free",
+          "facing": null
         },
         {
           "x": 42,
-          "y": 47
+          "y": 47,
+          "kind": "free",
+          "facing": null
         }
       ],
       "info_text": "清华标志性汉白玉牌坊“清华园”，南接秋色银杏大道，北直通大草坪与大礼堂中轴线。"
@@ -1674,27 +2018,39 @@
       "slots": [
         {
           "x": 27,
-          "y": 47
+          "y": 47,
+          "kind": "free",
+          "facing": null
         },
         {
           "x": 31,
-          "y": 47
+          "y": 47,
+          "kind": "free",
+          "facing": null
         },
         {
           "x": 34,
-          "y": 47
+          "y": 47,
+          "kind": "free",
+          "facing": null
         },
         {
           "x": 51,
-          "y": 47
+          "y": 47,
+          "kind": "free",
+          "facing": null
         },
         {
           "x": 49,
-          "y": 47
+          "y": 47,
+          "kind": "free",
+          "facing": null
         },
         {
           "x": 24,
-          "y": 47
+          "y": 47,
+          "kind": "free",
+          "facing": null
         }
       ]
     },
@@ -1720,27 +2076,39 @@
       "slots": [
         {
           "x": 64,
-          "y": 33
+          "y": 33,
+          "kind": "standing",
+          "facing": null
         },
         {
           "x": 60,
-          "y": 33
+          "y": 33,
+          "kind": "standing",
+          "facing": null
         },
         {
           "x": 62,
-          "y": 33
+          "y": 33,
+          "kind": "standing",
+          "facing": null
         },
         {
           "x": 66,
-          "y": 33
+          "y": 33,
+          "kind": "standing",
+          "facing": null
         },
         {
           "x": 68,
-          "y": 33
+          "y": 33,
+          "kind": "standing",
+          "facing": null
         },
         {
           "x": 59,
-          "y": 33
+          "y": 33,
+          "kind": "standing",
+          "facing": null
         }
       ],
       "info_text": "紫荆食堂打餐台供应热汤、时蔬沙拉、烘焙面包、香烤派与今日特供简餐，可按需取餐。"
@@ -1767,23 +2135,33 @@
       "slots": [
         {
           "x": 64,
-          "y": 31
+          "y": 31,
+          "kind": "standing",
+          "facing": null
         },
         {
           "x": 59,
-          "y": 31
+          "y": 31,
+          "kind": "standing",
+          "facing": null
         },
         {
           "x": 61,
-          "y": 31
+          "y": 31,
+          "kind": "standing",
+          "facing": null
         },
         {
           "x": 66,
-          "y": 31
+          "y": 31,
+          "kind": "standing",
+          "facing": null
         },
         {
           "x": 69,
-          "y": 31
+          "y": 31,
+          "kind": "standing",
+          "facing": null
         }
       ]
     },
@@ -1809,51 +2187,75 @@
       "slots": [
         {
           "x": 59,
-          "y": 36
+          "y": 36,
+          "kind": "chair",
+          "facing": "right"
         },
         {
           "x": 63,
-          "y": 36
+          "y": 36,
+          "kind": "chair",
+          "facing": "left"
         },
         {
           "x": 61,
-          "y": 37
+          "y": 37,
+          "kind": "chair",
+          "facing": "up"
         },
         {
           "x": 67,
-          "y": 37
+          "y": 37,
+          "kind": "chair",
+          "facing": "up"
         },
         {
           "x": 69,
-          "y": 37
+          "y": 37,
+          "kind": "chair",
+          "facing": "up"
         },
         {
           "x": 66,
-          "y": 36
+          "y": 36,
+          "kind": "chair",
+          "facing": "right"
         },
         {
           "x": 60,
-          "y": 34
+          "y": 34,
+          "kind": "chair",
+          "facing": "down"
         },
         {
           "x": 62,
-          "y": 34
+          "y": 34,
+          "kind": "chair",
+          "facing": "down"
         },
         {
           "x": 60,
-          "y": 37
+          "y": 37,
+          "kind": "chair",
+          "facing": "up"
         },
         {
           "x": 67,
-          "y": 34
+          "y": 34,
+          "kind": "chair",
+          "facing": "down"
         },
         {
           "x": 69,
-          "y": 34
+          "y": 34,
+          "kind": "chair",
+          "facing": "down"
         },
         {
           "x": 70,
-          "y": 36
+          "y": 36,
+          "kind": "chair",
+          "facing": "left"
         }
       ]
     },
@@ -1879,19 +2281,27 @@
       "slots": [
         {
           "x": 75,
-          "y": 33
+          "y": 33,
+          "kind": "standing",
+          "facing": null
         },
         {
           "x": 77,
-          "y": 33
+          "y": 33,
+          "kind": "standing",
+          "facing": null
         },
         {
           "x": 76,
-          "y": 33
+          "y": 33,
+          "kind": "standing",
+          "facing": null
         },
         {
           "x": 78,
-          "y": 33
+          "y": 33,
+          "kind": "standing",
+          "facing": null
         }
       ],
       "info_text": "咖啡吧台供应手冲单品咖啡、拿铁与轻食甜点，留声机旁适合轻声交流与约稿。"
@@ -1918,27 +2328,39 @@
       "slots": [
         {
           "x": 74,
-          "y": 36
+          "y": 36,
+          "kind": "sofa",
+          "facing": "down"
         },
         {
           "x": 75,
-          "y": 36
+          "y": 36,
+          "kind": "sofa",
+          "facing": "down"
         },
         {
           "x": 79,
-          "y": 35
+          "y": 35,
+          "kind": "sofa",
+          "facing": "left"
         },
         {
           "x": 76,
-          "y": 36
+          "y": 36,
+          "kind": "standing",
+          "facing": null
         },
         {
           "x": 77,
-          "y": 35
+          "y": 35,
+          "kind": "standing",
+          "facing": null
         },
         {
           "x": 78,
-          "y": 37
+          "y": 37,
+          "kind": "standing",
+          "facing": null
         }
       ]
     },
@@ -1964,15 +2386,21 @@
       "slots": [
         {
           "x": 64,
-          "y": 45
+          "y": 45,
+          "kind": "standing",
+          "facing": null
         },
         {
           "x": 63,
-          "y": 45
+          "y": 45,
+          "kind": "standing",
+          "facing": null
         },
         {
           "x": 65,
-          "y": 45
+          "y": 45,
+          "kind": "standing",
+          "facing": null
         }
       ]
     },
@@ -1998,11 +2426,15 @@
       "slots": [
         {
           "x": 59,
-          "y": 44
+          "y": 44,
+          "kind": "standing",
+          "facing": null
         },
         {
           "x": 60,
-          "y": 44
+          "y": 44,
+          "kind": "standing",
+          "facing": null
         }
       ],
       "info_text": "学堂课程公告栏公布本周公开课与算法、建筑跨学科研讨时间表。"
@@ -2029,11 +2461,15 @@
       "slots": [
         {
           "x": 58,
-          "y": 45
+          "y": 45,
+          "kind": "standing",
+          "facing": null
         },
         {
           "x": 58,
-          "y": 44
+          "y": 44,
+          "kind": "standing",
+          "facing": null
         }
       ],
       "info_text": "教室参考书架放有微积分、算法导论与建筑制图等公共讲义。"
@@ -2060,51 +2496,75 @@
       "slots": [
         {
           "x": 59,
-          "y": 47
+          "y": 47,
+          "kind": "chair",
+          "facing": "up"
         },
         {
           "x": 60,
-          "y": 47
+          "y": 47,
+          "kind": "chair",
+          "facing": "up"
         },
         {
           "x": 63,
-          "y": 47
+          "y": 47,
+          "kind": "chair",
+          "facing": "up"
         },
         {
           "x": 64,
-          "y": 47
+          "y": 47,
+          "kind": "chair",
+          "facing": "up"
         },
         {
           "x": 67,
-          "y": 47
+          "y": 47,
+          "kind": "chair",
+          "facing": "up"
         },
         {
           "x": 68,
-          "y": 47
+          "y": 47,
+          "kind": "chair",
+          "facing": "up"
         },
         {
           "x": 59,
-          "y": 50
+          "y": 50,
+          "kind": "chair",
+          "facing": "up"
         },
         {
           "x": 60,
-          "y": 50
+          "y": 50,
+          "kind": "chair",
+          "facing": "up"
         },
         {
           "x": 63,
-          "y": 50
+          "y": 50,
+          "kind": "chair",
+          "facing": "up"
         },
         {
           "x": 64,
-          "y": 50
+          "y": 50,
+          "kind": "chair",
+          "facing": "up"
         },
         {
           "x": 67,
-          "y": 50
+          "y": 50,
+          "kind": "chair",
+          "facing": "up"
         },
         {
           "x": 68,
-          "y": 50
+          "y": 50,
+          "kind": "chair",
+          "facing": "up"
         }
       ]
     },
@@ -2130,27 +2590,39 @@
       "slots": [
         {
           "x": 75,
-          "y": 46
+          "y": 46,
+          "kind": "chair",
+          "facing": "down"
         },
         {
           "x": 77,
-          "y": 46
+          "y": 46,
+          "kind": "chair",
+          "facing": "down"
         },
         {
           "x": 74,
-          "y": 48
+          "y": 48,
+          "kind": "chair",
+          "facing": "right"
         },
         {
           "x": 78,
-          "y": 48
+          "y": 48,
+          "kind": "chair",
+          "facing": "left"
         },
         {
           "x": 75,
-          "y": 49
+          "y": 49,
+          "kind": "chair",
+          "facing": "up"
         },
         {
           "x": 77,
-          "y": 49
+          "y": 49,
+          "kind": "chair",
+          "facing": "up"
         }
       ]
     },
@@ -2176,19 +2648,27 @@
       "slots": [
         {
           "x": 78,
-          "y": 46
+          "y": 46,
+          "kind": "standing",
+          "facing": null
         },
         {
           "x": 79,
-          "y": 46
+          "y": 46,
+          "kind": "standing",
+          "facing": null
         },
         {
           "x": 73,
-          "y": 46
+          "y": 46,
+          "kind": "standing",
+          "facing": null
         },
         {
           "x": 74,
-          "y": 45
+          "y": 45,
+          "kind": "standing",
+          "facing": null
         }
       ],
       "info_text": "研讨室文献架整齐收录近期论文预印本与建筑/系统设计图册。"
@@ -2215,15 +2695,21 @@
       "slots": [
         {
           "x": 11,
-          "y": 50
+          "y": 50,
+          "kind": "chair",
+          "facing": "down"
         },
         {
           "x": 10,
-          "y": 51
+          "y": 51,
+          "kind": "standing",
+          "facing": null
         },
         {
           "x": 12,
-          "y": 51
+          "y": 51,
+          "kind": "standing",
+          "facing": null
         }
       ],
       "info_text": "照澜园教师独栋门厅，备有清茶小桌，供两位教授日常品茗会客与探讨学术。"
@@ -2251,7 +2737,9 @@
       "slots": [
         {
           "x": 3,
-          "y": 51
+          "y": 51,
+          "kind": "bed",
+          "facing": "down"
         }
       ]
     },
@@ -2278,23 +2766,33 @@
       "slots": [
         {
           "x": 6,
-          "y": 47
+          "y": 47,
+          "kind": "chair",
+          "facing": "up"
         },
         {
           "x": 6,
-          "y": 50
+          "y": 50,
+          "kind": "chair",
+          "facing": "down"
         },
         {
           "x": 8,
-          "y": 46
+          "y": 46,
+          "kind": "standing",
+          "facing": null
         },
         {
           "x": 7,
-          "y": 47
+          "y": 47,
+          "kind": "standing",
+          "facing": null
         },
         {
           "x": 7,
-          "y": 50
+          "y": 50,
+          "kind": "standing",
+          "facing": null
         }
       ]
     },
@@ -2320,11 +2818,15 @@
       "slots": [
         {
           "x": 4,
-          "y": 45
+          "y": 45,
+          "kind": "standing",
+          "facing": null
         },
         {
           "x": 4,
-          "y": 46
+          "y": 46,
+          "kind": "standing",
+          "facing": null
         }
       ]
     },
@@ -2351,7 +2853,9 @@
       "slots": [
         {
           "x": 19,
-          "y": 51
+          "y": 51,
+          "kind": "bed",
+          "facing": "down"
         }
       ]
     },
@@ -2378,23 +2882,33 @@
       "slots": [
         {
           "x": 16,
-          "y": 47
+          "y": 47,
+          "kind": "chair",
+          "facing": "up"
         },
         {
           "x": 15,
-          "y": 50
+          "y": 50,
+          "kind": "chair",
+          "facing": "down"
         },
         {
           "x": 14,
-          "y": 46
+          "y": 46,
+          "kind": "standing",
+          "facing": null
         },
         {
           "x": 15,
-          "y": 47
+          "y": 47,
+          "kind": "standing",
+          "facing": null
         },
         {
           "x": 16,
-          "y": 50
+          "y": 50,
+          "kind": "standing",
+          "facing": null
         }
       ]
     },
@@ -2420,11 +2934,15 @@
       "slots": [
         {
           "x": 18,
-          "y": 45
+          "y": 45,
+          "kind": "standing",
+          "facing": null
         },
         {
           "x": 18,
-          "y": 46
+          "y": 46,
+          "kind": "standing",
+          "facing": null
         }
       ]
     }
@@ -2748,8 +3266,8 @@
       1,
       0,
       0,
-      1,
-      1,
+      0,
+      0,
       0,
       0,
       1,
@@ -2920,8 +3438,8 @@
       0,
       0,
       0,
-      0,
-      0,
+      1,
+      1,
       0,
       0,
       0,
@@ -3586,16 +4104,16 @@
       0,
       0,
       0,
-      1,
-      1,
-      1,
       0,
       0,
       0,
       0,
-      1,
-      1,
-      1,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
       0,
       0,
       0,
@@ -3758,16 +4276,16 @@
       0,
       0,
       0,
-      1,
-      1,
-      1,
       0,
       0,
       0,
       0,
-      1,
-      1,
-      1,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
       0,
       0,
       0,
@@ -4306,97 +4824,11 @@
       0,
       0,
       0,
-      0,
-      0,
-      0,
-      0,
       1,
       0,
       0,
       0,
-      0,
-      0,
-      0,
-      0,
       1,
-      0,
-      1
-    ],
-    [
-      1,
-      0,
-      0,
-      0,
-      0,
-      0,
-      1,
-      1,
-      1,
-      1,
-      1,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      1,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      1,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      1,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
       0,
       0,
       0,
@@ -4419,916 +4851,22 @@
       1,
       1,
       1,
-      0,
-      0,
-      1,
-      0,
-      0,
-      1,
-      1,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      1,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      1,
-      0,
-      0,
-      0,
-      0,
-      1,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      1,
-      1,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      1,
-      0,
-      1,
-      1,
-      0,
-      0,
-      0,
-      0,
-      1,
-      0,
-      1
-    ],
-    [
-      1,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      1,
-      1,
-      0,
-      1,
-      1,
-      1,
-      0,
-      0,
-      1,
-      1,
-      1,
-      1,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      1,
-      0,
-      0,
-      0,
-      1,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      1,
-      1,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      1,
-      0,
-      0,
-      1,
-      1,
-      0,
-      0,
-      0,
-      1,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      1,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      1,
-      0,
-      1
-    ],
-    [
-      1,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      1,
-      1,
-      1,
-      1,
-      1,
-      0,
-      0,
-      1,
-      1,
-      1,
-      1,
-      1,
-      1,
-      0,
-      0,
-      0,
-      0,
-      0,
-      1,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      1,
-      1,
-      1,
-      1,
-      1,
-      1,
-      1,
-      1,
-      1,
-      1,
-      1,
-      1,
-      0,
-      0,
-      1,
-      1,
-      1,
-      1,
-      1,
-      1,
-      1,
-      1,
-      1,
-      1,
-      1,
-      1,
-      1,
-      0,
-      1
-    ],
-    [
-      1,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      1,
-      1,
-      1,
-      1,
-      1,
-      0,
-      0,
-      0,
-      0,
-      0,
-      1,
-      1,
-      1,
-      1,
-      1,
-      1,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      1
-    ],
-    [
-      1,
-      0,
-      0,
-      0,
-      0,
-      1,
-      1,
-      1,
-      1,
-      1,
-      1,
-      0,
-      0,
-      1,
-      1,
-      1,
-      0,
-      0,
-      1,
-      1,
-      1,
-      1,
-      1,
-      1,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      1,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      1,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      1
-    ],
-    [
-      1,
-      0,
-      0,
-      0,
-      1,
-      1,
-      1,
-      1,
-      1,
-      1,
-      1,
-      0,
-      1,
-      0,
-      0,
-      0,
-      1,
-      0,
-      1,
-      1,
-      1,
-      1,
-      1,
-      1,
-      1,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      1,
-      1,
-      1,
-      1,
-      1,
-      1,
-      1,
-      1,
-      1,
-      1,
-      1,
-      1,
-      1,
-      1,
-      1,
-      1,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      1
-    ],
-    [
-      1,
-      0,
-      0,
-      0,
-      0,
-      0,
-      1,
-      1,
-      1,
-      1,
-      1,
-      0,
-      1,
-      0,
-      0,
-      0,
-      1,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      1,
-      1,
-      1,
-      1,
-      1,
-      1,
-      1,
-      1,
-      1,
-      1,
-      1,
-      1,
-      1,
-      1,
-      1,
-      1,
-      1,
-      1,
-      1,
-      1,
-      1,
-      1,
-      1,
-      1,
-      1,
-      0,
-      1
-    ],
-    [
-      1,
-      0,
-      0,
-      0,
-      0,
-      0,
-      1,
-      1,
-      1,
-      1,
-      1,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      1,
-      0,
-      1,
-      1,
-      0,
-      1,
-      1,
-      0,
-      0,
-      1,
-      1,
-      0,
-      0,
-      1,
-      0,
-      1,
-      1,
-      1,
-      1,
-      1,
-      1,
-      1,
-      1,
-      1,
-      1,
-      0,
-      1
-    ],
-    [
-      1,
-      0,
-      0,
-      0,
-      0,
-      0,
-      1,
-      1,
-      1,
-      1,
-      1,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      1,
-      1,
-      1,
-      1,
-      1,
-      1,
-      1,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      1,
-      1,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      1,
-      1,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      1,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      1,
-      0,
-      1,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      1,
-      0,
-      1
-    ],
-    [
-      1,
-      0,
-      0,
-      0,
-      1,
-      1,
-      1,
-      1,
-      1,
-      1,
-      1,
-      1,
-      0,
-      0,
-      0,
-      0,
-      0,
-      1,
-      1,
-      1,
-      1,
-      1,
-      1,
-      1,
-      1,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      1,
-      1,
-      1,
-      1,
-      1,
-      1,
-      1,
-      1,
-      1,
-      1,
-      1,
-      1,
-      1,
-      0,
-      0,
-      1,
-      0,
-      0,
-      1,
-      1,
-      1,
-      1,
       1,
       0,
-      1,
-      0,
-      1
-    ],
-    [
-      1,
       0,
       0,
       0,
       0,
-      1,
-      1,
-      1,
-      1,
-      1,
-      1,
-      1,
-      1,
       0,
       0,
-      1,
-      1,
-      1,
-      1,
-      1,
       1,
-      1,
-      1,
-      1,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
       0,
       0,
       0,
       0,
       0,
       0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
       1,
-      0,
-      0,
       0,
       0,
       0,
@@ -5341,44 +4879,16 @@
       0,
       0,
       0,
-      1,
-      0,
-      0,
-      0,
       0,
       0,
-      0,
-      1,
-      0,
-      1,
       0,
-      1
-    ],
-    [
-      1,
       0,
       0,
       0,
       0,
       0,
-      1,
-      1,
-      1,
-      1,
-      1,
-      1,
-      1,
       0,
       0,
-      1,
-      1,
-      1,
-      1,
-      1,
-      1,
-      1,
-      1,
-      1,
       0,
       0,
       0,
@@ -5387,30 +4897,6 @@
       0,
       0,
       1,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
       0,
       0,
       0,
@@ -5447,9 +4933,6 @@
       0,
       0,
       0,
-      0,
-      1,
-      1,
       1,
       1,
       1,
@@ -5457,34 +4940,10 @@
       0,
       0,
       1,
+      0,
+      0,
       1,
       1,
-      1,
-      1,
-      1,
-      1,
-      1,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
       0,
       0,
       0,
@@ -5501,20 +4960,133 @@
       0,
       0,
       0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      1,
+      0,
+      0,
+      0,
+      0,
+      1,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      1,
+      1,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      1,
+      0,
+      1,
+      1,
+      0,
+      0,
+      0,
+      0,
+      1,
+      0,
+      1
+    ],
+    [
+      1,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      1,
+      1,
+      0,
       1,
       1,
       1,
       0,
       0,
+      1,
+      1,
+      1,
+      1,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      1,
+      0,
+      0,
+      0,
+      1,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
       0,
       0,
       1,
       1,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      1,
+      0,
+      0,
+      1,
+      1,
+      0,
+      0,
+      0,
       1,
       0,
       0,
       0,
       0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      1,
       0,
       0,
       0,
@@ -5560,6 +5132,952 @@
       0,
       0,
       0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      0,
+      0,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      0,
+      1
+    ],
+    [
+      1,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      1,
+      1,
+      1,
+      1,
+      1,
+      0,
+      0,
+      0,
+      0,
+      0,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      1
+    ],
+    [
+      1,
+      0,
+      0,
+      0,
+      0,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      0,
+      0,
+      1,
+      1,
+      1,
+      0,
+      0,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      1,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      1,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      1
+    ],
+    [
+      1,
+      0,
+      0,
+      0,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      0,
+      1,
+      0,
+      0,
+      0,
+      1,
+      0,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      1
+    ],
+    [
+      1,
+      0,
+      0,
+      0,
+      0,
+      0,
+      1,
+      1,
+      1,
+      1,
+      1,
+      0,
+      1,
+      0,
+      0,
+      0,
+      1,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      0,
+      1
+    ],
+    [
+      1,
+      0,
+      0,
+      0,
+      0,
+      0,
+      1,
+      1,
+      1,
+      1,
+      1,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      1,
+      0,
+      1,
+      1,
+      0,
+      1,
+      1,
+      0,
+      0,
+      1,
+      1,
+      0,
+      0,
+      1,
+      0,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      0,
+      1
+    ],
+    [
+      1,
+      0,
+      0,
+      0,
+      0,
+      0,
+      1,
+      1,
+      1,
+      1,
+      1,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      1,
+      1,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      1,
+      1,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      1,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      1,
+      0,
+      1,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      1,
+      0,
+      1
+    ],
+    [
+      1,
+      0,
+      0,
+      0,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      0,
+      0,
+      0,
+      0,
+      0,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      0,
+      0,
+      1,
+      1,
+      0,
+      1,
+      1,
+      1,
+      1,
+      1,
+      0,
+      1,
+      0,
+      1
+    ],
+    [
+      1,
+      0,
+      0,
+      0,
+      0,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      0,
+      0,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      1,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      1,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      1,
+      0,
+      1,
+      0,
+      1
+    ],
+    [
+      1,
+      0,
+      0,
+      0,
+      0,
+      0,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      0,
+      0,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      1,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      1,
+      0,
+      1
+    ],
+    [
+      1,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      0,
+      0,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      1,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      1,
+      1,
+      1,
+      0,
+      0,
+      0,
+      0,
+      1,
+      1,
+      1,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      1,
+      0,
+      1
+    ],
+    [
+      1,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      1,
+      1,
+      1,
+      1,
+      1,
+      0,
+      0,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      0,
+      0,
+      0,
+      0,
+      0,
+      1,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
       1,
       0,
       0,
@@ -5780,92 +6298,6 @@
       0,
       0,
       0,
-      1,
-      0,
-      1
-    ],
-    [
-      1,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      1,
-      1,
-      1,
-      1,
-      1,
-      1,
-      1,
-      0,
-      0,
-      1,
-      1,
-      1,
-      1,
-      1,
-      1,
-      1,
-      1,
-      1,
-      1,
-      0,
-      1,
-      1,
-      1,
-      1,
       1,
       0,
       1
@@ -5928,31 +6360,31 @@
       0,
       0,
       0,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
       0,
       0,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
       0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
+      1,
+      1,
+      1,
+      1,
+      1,
       0,
       1
     ],
@@ -6052,6 +6484,92 @@
       0,
       0,
       0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      1
+    ],
+    [
+      1,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
       1,
       1,
       0,
@@ -6286,7 +6804,7 @@
       0,
       0,
       0,
-      0,
+      1,
       1,
       1,
       1,

@@ -1,9 +1,9 @@
-"""Deterministic Hana Caraka v2 2.5D external skin compiler & Phase A preview renderer.
+"""Deterministic Hana Caraka external skin compiler (skin v4) and preview renderer.
 
 Reads:
   - assets_external/hana_caraka/ (gitignored)
   - scripts/hana_tile_dict.json (connected-component verified coordinate dictionary)
-  - backend/scripts/generate_tsinghua_grid_v1.py (authoritative 84x56 v2 blueprint)
+  - backend/scripts/generate_tsinghua_grid_v1.py (authoritative 84x56 blueprint)
   - frontend/public/maps/tsinghua-grid-v1/landmarks/*.png (cartoonized original landmarks)
 
 Modes:
@@ -852,10 +852,167 @@ def build_waterfall_frames_strip(tile_dict: dict[str, Any]) -> Image.Image:
     return strip
 
 
+# Variant order follows the existing, deterministic bed allocation in each room.
+BED_STYLES = {
+    "dorm-301-beds": ("bed_v_1", "bed_v_2", "bed_v_3", "bed_v_4"),
+    "dorm-302-beds": ("bed_v_2", "bed_v_4", "bed_h_1", "bed_h_2"),
+    "dorm-303-beds": ("bed_v_3", "bed_v_1", "bed_v_4", "bed_v_5"),
+    "dorm-grad-201-bed": ("bed_v_1",),
+    "dorm-grad-202-bed": ("bed_v_3",),
+    "dorm-grad-203-bed": ("bed_v_4",),
+    "dorm-counselor-101-bed": ("bed_v_2",),
+    "zhaolan-prof-1-bed": ("bed_v_1",),
+    "zhaolan-prof-2-bed": ("bed_v_3",),
+}
+BED_TINTS = {
+    "bed_v_5": (182, 226, 214),  # 303 reserved bed
+    "dorm-grad-201-bed": (168, 122, 92),
+    "dorm-grad-202-bed": (114, 152, 198),
+    "dorm-grad-203-bed": (148, 186, 134),
+    "dorm-counselor-101-bed": (196, 146, 88),
+    "zhaolan-prof-1-bed": (148, 92, 74),
+    "zhaolan-prof-2-bed": (88, 118, 152),
+}
+
+
+def wooden_bench(facing: str) -> Image.Image:
+    """Two views of the same oak bench, with the seat centres at y=10 and y=7."""
+    # Keep the broad seat and bevel in the same muted wood ramp as the cafe tables.
+    palette = {
+        ".": (0, 0, 0, 0), "#": (47, 59, 61, 255), "d": (94, 68, 82, 255),
+        "s": (128, 87, 91, 255), "m": (158, 117, 101, 255),
+        "w": (186, 146, 115, 255), "h": (206, 166, 132, 255),
+    }
+    front = (
+        "...##########################...",
+        "..#hhhhhhhhhhhhhhhhhhhhhhhhhh#..",
+        "..#wwwwwwwwwwwwwwwwwwwwwwwwwm#..",
+        "..#wmwwwwwwwwwwwwwwwwwwwwwwmm#..",
+        "..#mmmmmmmmmmmmmmmmmmmmmmmmms#..",
+        "...#ss#..................#ss#...",
+        "...#sm#..................#sm#...",
+        "..##mmssssssssssssssssssssmm##..",
+        ".#hmwwwwwwwwwwwwwwwwwwwwwwwwmm#.",
+        ".#wwwwwwwwwwwwwwwwwwwwwwwwwwwm#.",
+        "#hwwwwwwwwwwwwwwwwwwwwwwwwwwwmm#",
+        "#wwwwwwwwwwwwwwwwwwwwwwwwwwwwwm#",
+        "#mmmmmmmmmmmmmmmmmmmmmmmmmmmmms#",
+        ".#ssssssssssssssssssssssssssss#.",
+        "..#ds######################ds#..",
+        "..#ms#....................#ms#..",
+        "..#ss#....................#ss#..",
+        "...##......................##...",
+    )
+    back = (
+        "................................",
+        "................................",
+        "................................",
+        "...##########################...",
+        "..#hwwwwwwwwwwwwwwwwwwwwwwwwm#..",
+        "..#wwwwwwwwwwwwwwwwwwwwwwwwwm#..",
+        ".#wwwwwwwwwwwwwwwwwwwwwwwwwwwm#.",
+        ".#wwwwwwwwwwwwwwwwwwwwwwwwwwwm#.",
+        "#mmwwwwwwwwwwwwwwwwwwwwwwwwwwmm#",
+        "#m############################m#",
+        "##hhhhhhhhhhhhhhhhhhhhhhhhhhhh##",
+        "#wmsdwwwwwwwwwwwwwwwwwwwwwwmsdm#",
+        "#mwhdmmmmmmmmmmmmmmmmmmmmmmwhdm#",
+        "#mmsdmmmmmmmmmmmmmmmmmmmmmmmsdm#",
+        ".#msdssssssssssssssssssssssmsd#.",
+        "..#ds######################ds#..",
+        "..#ss#....................#ss#..",
+        "...##......................##...",
+    )
+    rows = front if facing == "down" else back
+    im = Image.new("RGBA", (len(rows[0]), len(rows)))
+    im.putdata([palette[pixel] for row in rows for pixel in row])
+    return im
+
+
+def draw_furniture(base, manifest, tile_dict, records=None):
+    """Align native usable regions to the slots, with no runtime sprite offsets."""
+    props = tile_dict["indoor"]["props"]
+    regions = tile_dict["use_regions"]
+    for spot in manifest["spots"]:
+        loc = spot["location_id"]
+        slots = spot["slots"]
+        grouped = set()
+        for i, slot in enumerate(slots):
+            kind, face = slot["kind"], slot["facing"]
+            x, y = slot["x"], slot["y"]
+            if not face or (x, y) in grouped:
+                continue
+            flip = False
+            tint = None
+            if kind == "bed":
+                key = BED_STYLES[loc][i]
+                hx, _ = map_gen.bed_head(x, y)
+                if key.startswith("bed_h") != (hx != x):
+                    raise ValueError(f"{loc}: bed orientation disagrees with headboard at {(x, y)}")
+                flip = hx > x
+                tint = BED_TINTS.get(loc, BED_TINTS.get(key))
+            elif kind == "bench":
+                key = "bench_" + face
+            elif kind == "sofa":
+                key = {"down": "sofa_green_2", "right": "sofa_green_side", "left": "sofa_single_side"}[face]
+                flip = face == "left"
+            elif loc == "canteen-dining-tables":
+                key = "stool_blue"
+                tint = (None, (224, 158, 128), (132, 186, 152), (186, 152, 212))[i % 4]
+            elif face in ("left", "right"):
+                key = "chair_side"
+                flip = face == "left"
+            elif loc == "xuetang-seminar-table":
+                key = "chair_green_" + face
+            else:
+                key = "chair_" + face
+                if kind == "auditorium_seat":
+                    tint = (190, 62, 62)
+
+            spec = regions[key]
+            if kind == "bench":
+                image = wooden_bench(face)
+            else:
+                image = crop_spec(props[spec.get("source", key)])
+            if "size" in spec:
+                image = image.resize(tuple(spec["size"]), Image.Resampling.NEAREST)
+            if flip:
+                image = image.transpose(Image.Transpose.FLIP_LEFT_RIGHT)
+            if tint:
+                image = tint_image(image, tint)
+
+            # Rectangles are half-open native pixels, after resizing and before reflection.
+            boxes = spec["boxes"]
+            if flip:
+                boxes = [(image.width-r, t, image.width-l, b) for l, t, r, b in boxes]
+            members = [slot]
+            if len(boxes) == 2:
+                vertical = face in ("left", "right")
+                candidates = [s for s in slots if s["kind"] == kind and s["facing"] == face
+                              and (s["x"], s["y"]) not in grouped
+                              and ((s["x"] == x and abs(s["y"]-y) == 1) if vertical
+                                   else (s["y"] == y and abs(s["x"]-x) == 1))]
+                if len(candidates) != 1:
+                    raise ValueError(f"{loc}: expected a pair at {(x, y)}")
+                members = sorted([slot, *candidates], key=lambda s: (s["y"], s["x"]))
+            grouped.update((s["x"], s["y"]) for s in members)
+            # Midpoints of the 26 Hana idle silhouettes relative to origin (20, 33.6).
+            ref_y = -10.6 if kind == "bed" else -2.1
+            x0 = sum((s["x"] + .5) * NAT_TILE - (l+r)/2
+                     for s, (l, _, r, _) in zip(members, boxes, strict=True)) / len(members)
+            y0 = sum((s["y"] + .5) * NAT_TILE + ref_y/2 - (t+b)/2
+                     for s, (_, t, _, b) in zip(members, boxes, strict=True)) / len(members)
+            origin = (round(x0), round(y0))
+            base.alpha_composite(image, origin)
+            if records is not None:
+                records.append((loc, key, members, origin, boxes, image))
+
+
 def compose_hana_tsinghua_layers(
     manifest: dict[str, Any],
     blueprint: dict[str, Any],
     tile_dict: dict[str, Any],
+    *, furniture_records: list | None = None, prop_records: list | None = None,
 ) -> tuple[Image.Image, Image.Image, Image.Image, Image.Image]:
     """Compose (base_2x, foreground_2x, water_frames_strip, waterfall_frames_strip)."""
     out_d = tile_dict["outdoor"]
@@ -1855,7 +2012,11 @@ def compose_hana_tsinghua_layers(
         flip_x: bool = False,
     ) -> None:
         """Paste verified zero-clipping Otterisk prop cleanly (ZERO artificial floating oval shadows!)."""
+        if key.startswith(("chair_", "bed_", "sofa_", "stool_")):
+            raise ValueError(f"{key} must be placed through a furniture slot")
         im = crop_spec(props_d[key])
+        if key in ("food_round_1", "food_long_1", "table_big_round"):
+            im = im.resize((46, 32), Image.Resampling.NEAREST)
         if flip_x:
             im = im.transpose(Image.Transpose.FLIP_LEFT_RIGHT)
         if tint is not None:
@@ -1863,6 +2024,8 @@ def compose_hana_tsinghua_layers(
         px = int(round(tx * NAT_TILE))
         py = int(round(ty * NAT_TILE))
         target.alpha_composite(im, (px, py))
+        if prop_records is not None:
+            prop_records.append((key, (px, py), im))
 
     def paste_out(key: str, tx: float, ty: float, *, target: Image.Image = base) -> None:
         im = crop_spec(out_d[key])
@@ -1978,14 +2141,11 @@ def compose_hana_tsinghua_layers(
     paste_prop("bookshelf_small_b", 8.0, 2.98)
     paste_prop("bookshelf_tall_a", 13.0, 2.95)
     paste_prop("bookshelf_small_b", 17.8, 2.98)
-    for dx in (7.0, 13.0):
-        paste_prop("table_long_3", dx, 6.0)
-        paste_prop("open_book_1", dx + 0.3, 5.95)
-        paste_prop("book_stack_1", dx + 1.3, 6.0)
-        paste_prop("chair_down", dx + 0.3, 5.15)
-        paste_prop("chair_down", dx + 1.4, 5.15)
-        paste_prop("chair_up", dx + 0.3, 7.0)
-        paste_prop("chair_up", dx + 1.4, 7.0)
+    tables = map_gen.TABLE_CENTERS
+    for cx, cy in tables["old-lib-desks"][:2]:
+        paste_prop("table_long_3", cx - 1, cy)
+        paste_prop("open_book_1", cx - .7, cy - .05)
+        paste_prop("book_stack_1", cx + .3, cy)
 
     # 2-Level Mezzanine: ZERO-MARGIN wall-flush perspective-intruding twin stairs (x=3..5 & x=17..19) + continuous 2F guardrail (x=6..16)!
     # Exact opaque bounds measured in Multilevel.png: x=132..172 (w=40), y=10..35 (h=25 solid treads, 4px/tread!)
@@ -2038,16 +2198,12 @@ def compose_hana_tsinghua_layers(
     paste_prop("book_stack_2", 14.1, 9.0)
 
     # 1F Reading Hall
-    for tx, ty in [(8.0, 12.0), (14.0, 12.0), (14.0, 15.0)]:
+    for cx, ty in tables["old-lib-desks"][2:]:
+        tx = cx - 1
         paste_prop("table_long_3", tx, ty)
         paste_prop("open_book_1", tx + 0.25, ty - 0.05)
         paste_prop("ink_quill", tx + 1.35, ty - 0.1)
-        paste_prop("chair_down", tx + 0.3, ty - 0.85)
-        paste_prop("chair_down", tx + 1.4, ty - 0.85)
-        paste_prop("chair_up", tx + 0.3, ty + 0.95)
-        paste_prop("chair_up", tx + 1.4, ty + 0.95)
     paste_prop("grandfather_clock_tall", 3.2, 13.1)
-    paste_prop("sofa_green_1", 4.1, 14.3)
     paste_prop("table_side", 5.2, 15.8)
     paste_prop("coffee_cup_1", 5.4, 15.8)
     paste_prop("plant_tall_1", 3.0, 15.4)
@@ -2055,9 +2211,9 @@ def compose_hana_tsinghua_layers(
 
     # Stepped Quiet Carrel (y=6..17)
     paste_prop("bookshelf_small_a", 21.1, 5.0)
-    for cy, dkey in [(7.0, "study_desk_books"), (11.0, "study_desk_scroll"), (14.0, "study_desk_lamp")]:
-        paste_prop(dkey, 22.0, cy)
-        paste_prop("chair_up", 22.7, cy + 1.0)
+    variants = ("study_desk_books", "study_desk_scroll", "study_desk_lamp")
+    for (cx, cy), dkey in zip(tables["old-lib-carrel-desks"], variants, strict=True):
+        paste_prop(dkey, cx - .5, cy)
     paste_prop("bookshelf_small_b", 25.0, 8.6)
     paste_prop("plant_tall_3", 25.0, 15.2)
 
@@ -2068,58 +2224,34 @@ def compose_hana_tsinghua_layers(
     paste_prop("plant_tall_1", 35.0, 9.4)
     paste_prop("plant_tall_1", 48.0, 9.4)
     paste_prop("fireplace_lit", 32.1, 10.8)
-    paste_prop("sofa_green_2", 32.1, 14.6)
-    for ry in (13, 15):
-        paste_prop("table_long_3", 37.0, ry)
-        paste_prop("table_long_3", 44.0, ry)
-        for cx in (37.2, 38.3, 44.2, 45.3):
-            paste_prop("chair_up", cx, ry + 0.92)
     paste_prop("plant_tall_2", 50.0, 15.2)
 
     # --- ③ Zijing Student Dormitory (x=56..80, y=3..24) ---
-    paste_prop("bed_v_1", 56.0, 3.0); paste_prop("bed_v_2", 56.0, 5.8)
-    paste_prop("bed_v_3", 62.8, 3.0); paste_prop("bed_v_4", 62.8, 5.8)
-    paste_prop("table_small", 59.0, 3.0)
-    paste_prop("open_book_1", 59.3, 2.95); paste_prop("coffee_cup_1", 60.3, 3.0)
-    paste_prop("chair_up", 59.3, 4.0); paste_prop("chair_up", 60.3, 4.0)
-    paste_prop("cabinet_small", 57.2, 3.0); paste_prop("plant_small_1", 61.5, 3.0)
+    for room in ("301", "302", "303"):
+        cx, cy = tables[f"dorm-{room}-desk"][0]
+        paste_prop("table_small", cx - .5, cy)
+        paste_prop("open_book_2" if room == "302" else "open_book_1", cx - .2, cy - .05)
+        if room != "303":
+            paste_prop("coffee_cup_1" if room == "301" else "book_stack_1", cx + .7, cy)
+    paste_prop("plant_small_1", 61.5, 3.0)
 
-    paste_prop("bed_v_2", 65.0, 2.8); paste_prop("bed_v_4", 71.8, 2.8)
-    paste_prop("bed_h_1", 65.0, 6.8); paste_prop("bed_h_2", 71.1, 6.8)
-    paste_prop("table_small", 68.0, 4.0)
-    paste_prop("open_book_2", 68.2, 4.0); paste_prop("book_stack_1", 69.2, 3.95)
-    paste_prop("chair_down", 68.4, 3.1); paste_prop("chair_up", 69.2, 5.0)
     paste_prop("plant_small_1", 70.5, 3.0)
 
-    paste_prop("bed_v_3", 74.0, 3.0); paste_prop("bed_v_1", 76.0, 3.0)
-    paste_prop("bed_v_4", 79.8, 2.8)
-    paste_prop("bed_v_5", 79.8, 5.8, tint=(182, 226, 214))  # Reserved Stage 9 empty player bed!
-    paste_prop("table_small", 74.0, 7.0)
-    paste_prop("open_book_1", 74.3, 6.95); paste_prop("chair_down", 74.4, 6.1)
     paste_prop("plant_small_1", 78.2, 3.0)
 
-    paste_prop("bed_v_1", 56.0, 14.0, tint=(168, 122, 92))
     paste_prop("bookshelf_small_a", 60.8, 13.2)
     paste_prop("study_desk_books", 60.0, 16.0)
-    paste_prop("chair_side", 59.3, 16.0)
     paste_prop("plant_tall_2", 56.0, 16.0)
 
-    paste_prop("bed_v_3", 71.8, 14.0, tint=(114, 152, 198))
     paste_prop("study_desk_lamp", 68.0, 16.0)
-    paste_prop("chair_down", 68.8, 15.1)
     paste_prop("plant_small_1", 68.1, 14.0)
 
-    paste_prop("bed_v_4", 79.8, 19.8, tint=(148, 186, 134))
     paste_prop("bookshelf_small_b", 74.0, 19.2)
     paste_prop("study_desk_scroll", 75.0, 23.0)
-    paste_prop("chair_down", 75.8, 22.1)
     paste_prop("plant_flower_1", 78.2, 20.0)
     paste_prop("plant_tall_3", 74.0, 22.5)
 
-    paste_prop("bed_v_2", 56.0, 19.8, tint=(196, 146, 88))
-    paste_prop("sofa_green_2", 60.0, 20.7)
     paste_prop("study_desk_books", 58.0, 23.8)
-    paste_prop("chair_down", 58.8, 22.9)
     paste_prop("plant_tall_1", 61.4, 22.6)
 
     # Zijing Shared Washroom (100% unclipped sinks, divider & tub — zero misaligned oval shadows!)
@@ -2129,10 +2261,9 @@ def compose_hana_tsinghua_layers(
     paste_prop("bath_tub", 79.8, 15.3)
 
     # Zijing Dorm Lobby & Atrium
-    paste_prop("sofa_green_2", 70.0, 20.8)
-    paste_prop("table_side", 68.8, 21.8)
-    paste_prop("coffee_cup_2", 69.0, 21.8)
-    paste_prop("grandfather_clock_med", 64.1, 22.4)
+    paste_prop("table_side", 68.95, 21.0)
+    paste_prop("coffee_cup_2", 69.1, 21.0)
+    paste_prop("grandfather_clock_med", 64.1, 22.1)
     paste_prop("plant_tall_1", 64.0, 12.2)
     paste_prop("plant_tall_2", 66.0, 12.2)
     paste_prop("plant_tall_3", 71.8, 22.8)
@@ -2156,13 +2287,8 @@ def compose_hana_tsinghua_layers(
     paste_prop("food_cake", 66.7, 31.8)
     paste_prop("plate_1", 68.4, 31.95)
     # 100% Unclipped Feast Round & Banquet Long Tables + colorful stools!
-    paste_prop("food_round_1", 60.0, 34.4)
-    paste_prop("food_long_1", 67.0, 34.4)
-    for sx, sy, st_tint in [
-        (59.3, 35.8, None), (63.2, 35.8, (224, 158, 128)), (61.2, 37.6, (132, 186, 152)),
-        (67.2, 37.6, (224, 158, 128)), (68.8, 37.6, None), (66.3, 35.8, (186, 152, 212)),
-    ]:
-        paste_prop("stool_blue", sx, sy, tint=st_tint)
+    for key, (cx, cy) in zip(("food_round_1", "food_long_1"), tables["canteen-dining-tables"], strict=True):
+        paste_prop(key, cx - .9375, cy - .5)
     paste_prop("plant_tall_1", 58.1, 36.8)
     paste_prop("plant_tall_2", 70.8, 36.8)
 
@@ -2180,15 +2306,11 @@ def compose_hana_tsinghua_layers(
     paste_prop("coffee_mug_2", 77.6, 31.9)
     paste_prop("food_cake", 78.4, 31.85)
     paste_prop("coffee_keg", 79.2, 33.0)
-    paste_prop("stool_wood", 75.6, 33.35, tint=(218, 178, 134))
-    paste_prop("stool_wood", 77.1, 33.35, tint=(186, 146, 112))
-    paste_prop("sofa_green_2", 74.0, 35.8)
-    paste_prop("sofa_green_side", 79.1, 34.6, flip_x=True)
     paste_prop("table_side", 76.9, 35.9)
     paste_prop("coffee_cup_1", 77.0, 35.85)
     paste_prop("coffee_cup_2", 77.4, 36.1)
     paste_prop("table_side", 79.0, 36.8)
-    paste_prop("gramophone", 79.0, 36.35)
+    paste_prop("gramophone", 79.0, 36.6)
     paste_prop("plant_flower_1", 73.2, 37.2)
 
     # --- ⑦ Tsinghua Xuetang (zero table oval shadows!) & Stepped Seminar Wing ---
@@ -2196,29 +2318,22 @@ def compose_hana_tsinghua_layers(
     paste_prop("table_small", 63.0, 44.0)
     paste_prop("podium_runner", 63.5, 44.05)
     paste_prop("open_book_1", 63.5, 43.95)
-    for ry in (46, 49):
-        for dx in (59.0, 63.0, 67.0):
-            paste_prop("table_small", dx, ry)
-            paste_prop("open_book_2" if (dx + ry) % 2 == 0 else "book_stack_1", dx + 0.35, ry - 0.05)
-            paste_prop("chair_up", dx + 0.3, ry + 0.98)
-            paste_prop("chair_up", dx + 1.25, ry + 0.98)
-    paste_prop("grandfather_clock_med", 70.9, 43.4)
+    for cx, ry in tables["xuetang-desks"]:
+        dx = cx - .5
+        paste_prop("table_small", dx, ry)
+        paste_prop("open_book_2" if (dx + ry) % 2 == 0 else "book_stack_1", dx + 0.35, ry - 0.05)
+    paste_prop("grandfather_clock_med", 70.9, 43.0)
     paste_prop("plant_tall_1", 57.1, 50.6)
     paste_prop("plant_tall_2", 70.8, 50.6)
 
     # Stepped Seminar Wing (x=73..79, y=45..52)
     paste_prop("bookshelf_small_a", 73.0, 44.3)
     paste_prop("bookshelf_small_b", 78.0, 44.3)
-    paste_prop("table_big_round", 74.6, 46.2)
+    cx, cy = tables["xuetang-seminar-table"][0]
+    paste_prop("table_big_round", cx - .9375, cy - .5)
     paste_prop("open_book_1", 75.2, 47.0)
     paste_prop("open_book_2", 76.3, 47.4)
     paste_prop("coffee_cup_1", 75.7, 47.8)
-    for cx, cy, ckey in [
-        (74.9, 45.7, "chair_green_down"), (76.6, 45.7, "chair_green_down"),
-        (74.0, 47.5, "chair_side"), (77.7, 47.5, "chair_side"),
-        (74.9, 49.3, "chair_green_up"), (76.6, 49.3, "chair_green_up"),
-    ]:
-        paste_prop(ckey, cx, cy, flip_x=(cx > 77.2))
     paste_prop("plant_tall_3", 73.1, 50.5)
     paste_prop("plant_flower_1", 78.6, 51.0)
 
@@ -2226,29 +2341,20 @@ def compose_hana_tsinghua_layers(
     paste_prop("sink_compact", 3.1, 45.0)
     paste_prop("bookshelf_tall_a", 7.9, 44.3)
     paste_prop("study_desk_books", 6.0, 46.0)
-    paste_prop("chair_up", 6.7, 47.0)
-    paste_prop("bed_v_1", 3.0, 50.0, tint=(148, 92, 74))
-    paste_prop("cabinet_small", 4.3, 51.0)
     paste_prop("table_small", 6.0, 51.0)
     paste_prop("coffee_pot_1", 6.3, 50.8); paste_prop("coffee_cup_1", 7.1, 51.0)
-    paste_prop("chair_down", 6.6, 50.1)
     paste_prop("plant_tall_1", 8.0, 50.5)
 
     paste_prop("sink_compact", 19.0, 45.0)
     paste_prop("bookshelf_small_b", 14.0, 44.4)
     paste_prop("study_desk_scroll", 15.1, 46.0)
-    paste_prop("chair_up", 15.9, 47.0)
-    paste_prop("bed_v_3", 18.8, 50.0, tint=(88, 118, 152))
-    paste_prop("cabinet_small", 17.9, 51.0)
-    paste_prop("grandfather_clock_med", 14.0, 50.0)
+    paste_prop("grandfather_clock_med", 14.0, 50.1)
     paste_prop("table_side", 15.2, 51.0)
     paste_prop("coffee_cup_2", 15.4, 51.0)
-    paste_prop("chair_down", 15.5, 50.1)
     paste_prop("plant_tall_3", 16.6, 50.5)
 
     paste_prop("table_small", 10.6, 51.0)
     paste_prop("coffee_pot_2", 11.2, 50.8)
-    paste_prop("chair_down", 11.1, 50.1)
     paste_prop("plant_small_1", 10.0, 44.1)
     paste_prop("plant_small_1", 12.0, 44.1)
 
@@ -2281,11 +2387,10 @@ def compose_hana_tsinghua_layers(
         base.alpha_composite(stone_balustrade, (fx * NAT_TILE + 2, 22 * NAT_TILE))
         base.alpha_composite(stone_balustrade, (fx * NAT_TILE + 2, 38 * NAT_TILE))
     paste_prop("quest_board_b", 47.0, 23.4)
-    for bx in (34.0, 49.0):
-        paste_prop("table_small", bx, 31.0)
-        paste_prop("chair_down", bx + 0.3, 30.15)
-        paste_prop("chair_down", bx + 1.3, 30.15)
-    paste_out("sign_post", 4.0, 28.0)
+    for cx, cy in tables["plaza-benches"]:
+        paste_prop("table_small", cx - .5, cy)
+    paste_out("sign_post", 3.0, 28.0)
+    draw_furniture(base, manifest, tile_dict, furniture_records)
 
     # Shape-breaking corner bushes & stepped building nook greenery (green + early-autumn alternating!)
     corner_bushes = [
@@ -2542,7 +2647,7 @@ def build_full_external_skin() -> None:
 
     skin_manifest = {
         "skin_id": "hana",
-        "version": 3,
+        "version": 4,
         "maps": {
             map_gen.MAP_ID: {
                 "base_url": f"/skins/hana/maps/{map_gen.MAP_ID}/base.png",
@@ -2578,7 +2683,7 @@ def build_full_external_skin() -> None:
         json.dumps(skin_manifest, ensure_ascii=False, indent=2) + "\n",
         encoding="utf-8",
     )
-    print(f"Built full external Hana skin v3 into {SKIN_OUT_DIR} ({len(sprite_urls)} sprites, map layers + full waterfall ready)")
+    print(f"Built full external Hana skin v4 into {SKIN_OUT_DIR} ({len(sprite_urls)} sprites, map layers + full waterfall ready)")
 
 
 def main() -> None:

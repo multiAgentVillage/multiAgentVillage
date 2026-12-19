@@ -23,7 +23,7 @@ const repoRoot = path.resolve(__dirname, '../..');
 
 const MOCK_HANA_MANIFEST: ExternalSkinManifest = {
   skin_id: 'hana',
-  version: 3,
+  version: 4,
   maps: {
     'tsinghua-grid-v1': {
       base_url: '/skins/hana/maps/tsinghua-grid-v1/base.png',
@@ -115,6 +115,16 @@ test('tsinghua-grid-v1 public Tiled map, tileset, and open-source landmarks exis
   assert.equal(tiled.width, manifest.width_tiles);
   assert.equal(tiled.height, manifest.height_tiles);
   assert.equal(manifest.spots.length, 54);
+  const spots = (manifest as MapPublicView).spots;
+  const slots = spots.flatMap(spot => spot.slots ?? []);
+  assert.equal(slots.length, 259);
+  assert.equal(slots.filter(slot => slot.facing).length, 129);
+  const objects = tiled.layers.find((layer: { name: string }) => layer.name === 'spots').objects;
+  for (const spot of spots) {
+    const obj = objects.find((item: { name: string }) => item.name === spot.location_id);
+    const prop = obj.properties.find((p: { name: string }) => p.name === 'slots');
+    assert.deepEqual(JSON.parse(prop.value), spot.slots);
+  }
 
   const asset = resolveMapAssetSpec('tsinghua-grid-v1');
   assert.equal(asset.tilesetName, 'tsinghua-procedural-v1');

@@ -20,7 +20,9 @@
 
 | 本地路径（仅限本地/授权演示部署） | 类别 | 来源与作者 | 授权与合规边界 |
 | --- | --- | --- | --- |
-| `assets_external/hana_caraka/`（原始包）→ `frontend/public/skins/hana/`（`python scripts/build_hana_skin.py --full` 编译产物） | 可选增强皮肤包：Hana Caraka Topdown Tileset / Fantasy Interior / Base Character（编译为 `tsinghua-grid-v1` 底图/前景/8 帧水波/4 帧瀑布与 26 套 8×4 `40×40` 角色精灵） | Otterisk · [Topdown Tileset](https://otterisk.itch.io/hana-caraka-topdown-tileset) / [Fantasy Interior](https://otterisk.itch.io/hana-caraka-fantasy-interior) / [Base Character](https://otterisk.itch.io/hana-caraka-base-character)（项目皮肤编译版本 v3，登记于 2026-12-18。原包版本、取得日期与购买凭证以持有人的 itch.io 订单为准） | 官方允许在项目内使用与修改，禁止单独转售、重新打包或再分发素材及修改版，禁止用于游戏制作工具或代码模板。**严禁提交至公开 GitHub 仓库或公开发行包**（已通过 `.gitignore` 强制屏蔽）；**严禁将作者原图或派生图用于 AI 模型训练**；仅限持有授权者在本地开发或受控演示服务器通过构建脚本编译使用。缺少该目录时前端自动零 404 回退至上述 100% 开源默认皮肤。 |
+| `assets_external/hana_caraka/`（原始包）→ `frontend/public/skins/hana/`（`python scripts/build_hana_skin.py --full` 编译产物） | 可选增强皮肤包：Hana Caraka Topdown Tileset / Fantasy Interior / Base Character（编译为 `tsinghua-grid-v1` 底图/前景/8 帧水波/4 帧瀑布与 26 套 8×4 `40×40` 角色精灵） | Otterisk · [Topdown Tileset](https://otterisk.itch.io/hana-caraka-topdown-tileset) / [Fantasy Interior](https://otterisk.itch.io/hana-caraka-fantasy-interior) / [Base Character](https://otterisk.itch.io/hana-caraka-base-character)（项目皮肤编译版本 v4，初次登记于 2026-12-18。原包版本、取得日期与购买凭证以持有人的 itch.io 订单为准） | 官方允许在项目内使用与修改，禁止单独转售、重新打包或再分发素材及修改版，禁止用于游戏制作工具或代码模板。**严禁提交至公开 GitHub 仓库或公开发行包**（已通过 `.gitignore` 强制屏蔽）；**严禁将作者原图或派生图用于 AI 模型训练**；仅限持有授权者在本地开发或受控演示服务器通过构建脚本编译使用。缺少该目录时前端自动零 404 回退至上述 100% 开源默认皮肤。 |
+
+Stage 6.1 的 v4 构建复用已登记的 Hana 家具和人物，在构建阶段按床垫、坐垫的有效区域定位，局部镜像、着色或最近邻缩放。室外双人木长椅由项目脚本原创绘制。公开仓库只保存定位参数和生成代码，原始包、编译产物与浏览器画面均留在本地。没有新增第三方来源。
 
 ## 推荐合规素材源（供后续美术风格调教替换参考）
 

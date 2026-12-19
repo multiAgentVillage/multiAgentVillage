@@ -70,21 +70,77 @@ GID_PROP_BENCH = 30
 TILESET_TILE_COUNT = 30
 TILESET_COLUMNS = 10
 
-# Seat-only spots use their semantic slots. Mixed study areas also include
-# bookcases or notices, so only their actual chair coordinates are decorated.
-SEAT_TILES = {
-    "old-lib-desks": GID_PROP_CHAIR,
-    "old-lib-carrel-desks": GID_PROP_CHAIR,
-    "auditorium-seats": GID_PROP_AUDITORIUM_SEAT,
-    "dorm-301-desk": GID_PROP_CHAIR,
-    "dorm-302-desk": GID_PROP_CHAIR,
-    "dorm-303-desk": GID_PROP_CHAIR,
-    "canteen-dining-tables": GID_PROP_CHAIR,
-    "xuetang-desks": GID_PROP_CHAIR,
-    "xuetang-seminar-table": GID_PROP_CHAIR,
-    "lotus-shore-bench": GID_PROP_BENCH,
-    "plaza-benches": GID_PROP_BENCH,
+# Mixed locations list the furniture uses first, in the same order as SPOT_SPECS.
+# All remaining slots in that location are standing room.
+CHAIR = ("chair", "down")
+SOFA = ("sofa", "down")
+MIXED_USES = {
+    "old-lib-reading-corner": [("sofa", "right")] * 2,
+    "auditorium-hearth": [SOFA, SOFA],
+    "dorm-lobby-lounge": [SOFA, SOFA],
+    "dorm-grad-201-study": [("chair", "right")],
+    "dorm-grad-202-desk": [CHAIR],
+    "dorm-grad-203-study": [CHAIR],
+    "dorm-counselor-101-office": [CHAIR, SOFA, SOFA],
+    "canteen-coffee-lounge": [SOFA, SOFA, ("sofa", "left")],
+    "zhaolan-hall-tea": [CHAIR],
+    "zhaolan-prof-1-study": [("chair", "up"), CHAIR],
+    "zhaolan-prof-2-study": [("chair", "up"), CHAIR],
 }
+FREE_SPOTS = {
+    "lotus-pavilion", "lotus-stone-bridge", "lotus-wood-walkways", "lotus-waterfall-view",
+    "great-lawn-center", "second-gate-arch", "ginkgo-promenade",
+}
+USE_GIDS = {
+    "bed": GID_PROP_BED, "chair": GID_PROP_CHAIR, "auditorium_seat": GID_PROP_AUDITORIUM_SEAT,
+    "sofa": GID_PROP_SOFA, "bench": GID_PROP_BENCH,
+}
+# Target points in tile-index space. A tie faces the table vertically.
+TABLE_CENTERS = {
+    "old-lib-desks": [(8, 6), (14, 6), (9, 12), (15, 12), (15, 15)],
+    "old-lib-carrel-desks": [(22.5, 7), (22.5, 11), (22.5, 14)],
+    "xuetang-desks": [(x, y) for y in (46, 49) for x in (59.5, 63.5, 67.5)],
+    "dorm-301-desk": [(59.5, 5)],
+    "dorm-302-desk": [(68.5, 4)],
+    "dorm-303-desk": [(74.5, 7)],
+    "canteen-dining-tables": [(61, 35.5), (68, 35.5)],
+    "xuetang-seminar-table": [(76, 47.5)],
+    "plaza-benches": [(34.5, 31), (49.5, 31)],
+}
+
+
+def table_tiles(location_id: str) -> list[tuple[int, int]]:
+    """Three-cell tables centre on a column, two-cell desks between columns."""
+    tiles = []
+    for x, y in TABLE_CENTERS[location_id]:
+        for row in range(math.floor(y), math.ceil(y) + 1):
+            tiles.extend((col, row) for col in range(math.ceil(x-1), math.floor(x+1) + 1))
+    return tiles
+
+
+def bed_head(x: int, y: int) -> tuple[int, int]:
+    return {(66, 7): (65, 7), (71, 7): (72, 7)}.get((x, y), (x, y-1))
+
+
+def slot_use(location_id: str, index: int, x: int, y: int) -> tuple[str, str | None]:
+    if location_id.endswith(("-bed", "-beds")):
+        return "bed", "down"
+    if location_id == "auditorium-seats":
+        return "auditorium_seat", "up"
+    if location_id == "lotus-shore-bench":
+        return "bench", "down" if y == 29 else "up"
+    if location_id in TABLE_CENTERS:
+        cx, cy = min(TABLE_CENTERS[location_id], key=lambda t: math.hypot(t[0] - x, t[1] - y))
+        if abs(cx - x) > abs(cy - y):
+            direction = "right" if cx > x else "left"
+        else:
+            direction = "down" if cy > y else "up"
+        return ("bench" if location_id == "plaza-benches" else "chair"), direction
+    uses = MIXED_USES.get(location_id, [])
+    if index < len(uses):
+        return uses[index]
+    return ("free" if location_id in FREE_SPOTS else "standing"), None
+
 
 SECTORS = [
     {"sector_id": "old-library", "name": "老馆图书馆"},
@@ -216,7 +272,7 @@ SPOT_SPECS: list[tuple[str, str, str, str, str, list[tuple[int, int]], list[str]
     ),
     (
         "dorm-301-desk", "301宿舍书桌", "zijing-dorm", "dorm-undergrad-301", "301学习书桌",
-        [(59, 4), (60, 4), (59, 5), (60, 5)],
+        [(59, 4), (60, 4), (59, 6), (60, 6)],
         ["dorm", "study"],
         None,
     ),
@@ -319,7 +375,7 @@ SPOT_SPECS: list[tuple[str, str, str, str, str, list[tuple[int, int]], list[str]
     ),
     (
         "lotus-shore-bench", "荷塘湖畔长椅", "lotus-pond", "shuimu-lotus-pond", "湖畔长椅",
-        [(5, 30), (4, 30), (5, 31), (4, 29)],
+        [(5, 29), (4, 31), (5, 31), (4, 29)],
         ["outdoor", "relax"],
         None,
     ),
@@ -738,16 +794,11 @@ def build_tsinghua_grid_v1() -> tuple[dict[str, Any], dict[str, Any], dict[str, 
         furniture[10][x] = GID_PROP_DESK
     for x, y in [
         (3, 4), (4, 4), (8, 4), (9, 4), (13, 4), (14, 4), (18, 4), (19, 4),
-        (7, 6), (8, 6), (9, 6), (13, 6), (14, 6), (15, 6),
-        (8, 12), (9, 12), (10, 12),
-        (14, 12), (15, 12), (16, 12),
-        (14, 15), (15, 15), (16, 15),
-        (3, 14), (4, 14), (4, 15), (5, 16),
+        *table_tiles("old-lib-desks"),
+        (3, 14), (5, 16),
         # Stepped Carrel (y=6..17): north shelf + 3 individual study desks + east shelf
         (21, 6), (22, 6),
-        (22, 7), (23, 7),
-        (22, 11), (23, 11),
-        (22, 14), (23, 14),
+        *table_tiles("old-lib-carrel-desks"),
         (25, 9), (25, 10),
     ]:
         collision[y][x] = 1
@@ -784,9 +835,7 @@ def build_tsinghua_grid_v1() -> tuple[dict[str, Any], dict[str, Any], dict[str, 
     # Stage podium (y=10), fireplace hearth in W wing (y=12), and 2 crisp audience rows (y=13 & y=15, zero bottom clip!)
     for x, y in [
         (40, 10), (41, 10), (42, 10), (43, 10),
-        (32, 12), (33, 12), (32, 15), (33, 15),
-        (37, 13), (38, 13), (39, 13), (44, 13), (45, 13), (46, 13),
-        (37, 15), (38, 15), (39, 15), (44, 15), (45, 15), (46, 15),
+        (32, 12), (33, 12),
     ]:
         collision[y][x] = 1
         furniture[y][x] = GID_PROP_DESK
@@ -849,32 +898,19 @@ def build_tsinghua_grid_v1() -> tuple[dict[str, Any], dict[str, Any], dict[str, 
     _open_door(collision, walls, ground, arena_grid, [(63, 22)], "zijing-dorm-hall", GID_FLOOR_STONE, doors)
     _open_door(collision, walls, ground, arena_grid, [(73, 22)], "zijing-dorm-hall", GID_FLOOR_STONE, doors)
 
-    dorm_beds = [
-        (56, 3), (56, 4), (56, 6), (56, 7), (63, 3), (63, 4), (63, 6), (63, 7),
-        (65, 3), (65, 4), (72, 3), (72, 4), (65, 7), (66, 7), (71, 7), (72, 7),
-        (74, 3), (74, 4), (76, 3), (76, 4), (80, 3), (80, 4), (80, 6), (80, 7),
-        (56, 14), (56, 15),
-        (72, 14), (72, 15),
-        (80, 20), (80, 21),
-        (56, 20), (56, 21),
-    ]
-    for x, y in dorm_beds:
-        collision[y][x] = 1
-        furniture[y][x] = GID_PROP_BED
-
     dorm_desks = [
-        (59, 3), (60, 3),
-        (68, 4), (69, 4),
-        (74, 7), (75, 7),
+        *table_tiles("dorm-301-desk"),
+        *table_tiles("dorm-302-desk"),
+        *table_tiles("dorm-303-desk"),
         (61, 14), (61, 16), (60, 16),
         (68, 16), (69, 16),
         (74, 20), (75, 23), (76, 23),
-        (60, 21), (61, 21), (58, 24), (59, 24),
-        (70, 21), (71, 21), (64, 23),
+        (58, 24), (59, 24),
+        (69, 21), (64, 23),
     ]
     for x, y in dorm_desks:
         collision[y][x] = 1
-        furniture[y][x] = GID_PROP_SOFA if (x, y) in ((70, 21), (71, 21), (60, 21), (61, 21)) else GID_PROP_DESK
+        furniture[y][x] = GID_PROP_DESK
 
     for x, y in [(74, 14), (75, 14), (79, 14), (80, 14), (74, 16), (75, 16), (74, 17), (80, 16), (80, 17)]:
         collision[y][x] = 1
@@ -899,18 +935,18 @@ def build_tsinghua_grid_v1() -> tuple[dict[str, Any], dict[str, Any], dict[str, 
         (59, 30), (60, 30), (62, 30), (63, 30), (66, 30), (67, 30), (70, 30),
         (58, 32), (59, 32), (60, 32), (61, 32), (62, 32), (63, 32),
         (64, 32), (65, 32), (66, 32), (67, 32), (68, 32), (69, 32),
-        (60, 35), (61, 35), (62, 35), (60, 36), (61, 36), (62, 36),
-        (67, 35), (68, 35), (69, 35), (67, 36), (68, 36), (69, 36),
+        *table_tiles("canteen-dining-tables"),
     ]:
         collision[y][x] = 1
         furniture[y][x] = GID_PROP_FOOD_TABLE
     # Stepped Coffee Corner L-bar (y=32..33) + green sofa + gramophone + coffee table
     for x, y in [
-        (74, 31), (75, 32), (76, 32), (77, 32), (78, 32), (79, 32), (79, 33),
-        (74, 36), (75, 36), (77, 36), (79, 35), (79, 37),
+        (74, 31), (73, 32),  # coffee barrels
+        (75, 32), (76, 32), (77, 32), (78, 32), (79, 32), (79, 33),
+        (77, 36), (79, 37),
     ]:
         collision[y][x] = 1
-        furniture[y][x] = GID_PROP_SOFA
+        furniture[y][x] = GID_PROP_DESK
 
     # ------------------------------------------------------------------
     # 8. Tsinghua Xuetang (SE: stepped asymmetric wing! Classroom x=56..72 y=42..53, Seminar x=72..80 y=43..53)
@@ -929,10 +965,10 @@ def build_tsinghua_grid_v1() -> tuple[dict[str, Any], dict[str, Any], dict[str, 
         collision[y][x] = 1
         furniture[y][x] = GID_PROP_CHALKBOARD
     for x, y in [
-        (59, 46), (60, 46), (63, 46), (64, 46), (67, 46), (68, 46),
-        (59, 49), (60, 49), (63, 49), (64, 49), (67, 49), (68, 49),
+        *table_tiles("xuetang-desks"),
+        (71, 44),  # grandfather clock
         (73, 45), (78, 45), (79, 45),
-        (75, 47), (76, 47), (77, 47), (75, 48), (76, 48), (77, 48),
+        *table_tiles("xuetang-seminar-table"),
     ]:
         collision[y][x] = 1
         furniture[y][x] = GID_PROP_DESK
@@ -969,9 +1005,6 @@ def build_tsinghua_grid_v1() -> tuple[dict[str, Any], dict[str, Any], dict[str, 
     for x, y in [(3, 45), (19, 45)]:
         collision[y][x] = 1
         furniture[y][x] = GID_PROP_SINK
-    for x, y in [(3, 50), (3, 51), (19, 50), (19, 51)]:
-        collision[y][x] = 1
-        furniture[y][x] = GID_PROP_BED
     for x, y in [
         (8, 45), (6, 46), (7, 46), (6, 51), (7, 51),
         (14, 45), (15, 46), (16, 46), (14, 51), (15, 51),
@@ -1049,34 +1082,17 @@ def build_tsinghua_grid_v1() -> tuple[dict[str, Any], dict[str, Any], dict[str, 
         furniture[y][x] = GID_PROP_TREE_GINKGO
 
     # Great Lawn noticeboard & twin stone-rail bench props
-    for x, y in [(47, 24), (48, 24), (34, 31), (35, 31), (49, 31), (50, 31)]:
+    for x, y in [(47, 24), (48, 24), *table_tiles("plaza-benches")]:
         collision[y][x] = 1
         furniture[y][x] = GID_PROP_DESK
 
-    # Unblock bed body/blanket tiles (keeping headboards collision=1!) and sofa cushion tiles
-    # so agents sit/lie directly ON seats & beds without changing visual tileset rendering.
-    walkable_seats_and_beds = [
-        # 18 bed body tiles (headboards remain blocked)
-        (56, 4), (56, 7), (63, 4), (63, 7),            # Dorm 301
-        (65, 4), (72, 4), (66, 7), (71, 7),            # Dorm 302
-        (74, 4), (76, 4), (80, 4), (80, 7),            # Dorm 303 (incl. reserved player bed (80,7))
-        (56, 15), (72, 15), (80, 21), (56, 21),        # Grad 201, 202, 203, Counselor 101
-        (3, 51), (19, 51),                             # Zhaolan Prof 1 & Prof 2
-        # 11 sofa cushion tiles
-        (4, 14), (4, 15),                              # Old Library reading sofa
-        (32, 15), (33, 15),                            # Auditorium hearth sofa
-        (60, 21), (61, 21),                            # Dorm Counselor 101 talk sofa
-        (70, 21), (71, 21),                            # Dorm Lobby sofa
-        (74, 36), (75, 36), (79, 35),                  # Canteen Coffee Corner green sofa + side sofa
-    ]
-    for x, y in walkable_seats_and_beds:
-        collision[y][x] = 0
-        if furniture[y][x] != GID_PROP_BED:
-            furniture[y][x] = GID_PROP_SOFA
-    for x, y in [(59, 16), (69, 15), (76, 22), (59, 23), (11, 50),
-                 (6, 47), (6, 50), (16, 47), (15, 50)]:
-        assert collision[y][x] == 0 and furniture[y][x] == 0
-        furniture[y][x] = GID_PROP_CHAIR
+    # Only headboards block movement. Body tiles come from the same slots as Hana.
+    for loc_id, _, _, _, _, coords, *_ in SPOT_SPECS:
+        if loc_id.endswith(("-bed", "-beds")):
+            for x, y in coords:
+                hx, hy = bed_head(x, y)
+                collision[hy][hx] = 1
+                furniture[hy][hx] = GID_PROP_BED
 
     # ------------------------------------------------------------------
     # Build spots & run strict invariant assertions (all 54 spots + 259 slots)
@@ -1088,7 +1104,8 @@ def build_tsinghua_grid_v1() -> tuple[dict[str, Any], dict[str, Any], dict[str, 
         assert location_id not in seen_ids, f"Duplicate spot id {location_id}"
         assert len(slot_coords) >= 1, f"Spot {location_id} must define at least 1 slot"
         seen_ids.add(location_id)
-        for sx, sy in slot_coords:
+        slots = []
+        for index, (sx, sy) in enumerate(slot_coords):
             assert 0 <= sx < WIDTH_TILES and 0 <= sy < HEIGHT_TILES, f"Spot {location_id} slot ({sx},{sy}) OOB"
             assert collision[sy][sx] == 0, f"Spot {location_id} slot ({sx},{sy}) is blocked!"
             assert arena_grid[sy][sx] == arena_id, (
@@ -1098,9 +1115,11 @@ def build_tsinghua_grid_v1() -> tuple[dict[str, Any], dict[str, Any], dict[str, 
                 f"Spot {location_id} slot ({sx},{sy}) overlaps {seen_global_slots[(sx, sy)]}"
             )
             seen_global_slots[(sx, sy)] = location_id
-            if location_id in SEAT_TILES:
+            kind, facing = slot_use(location_id, index, sx, sy)
+            slots.append({"x": sx, "y": sy, "kind": kind, "facing": facing})
+            if kind in USE_GIDS:
                 assert furniture[sy][sx] == 0, f"Occupied seat at {sx},{sy}"
-                furniture[sy][sx] = SEAT_TILES[location_id]
+                furniture[sy][sx] = USE_GIDS[kind]
 
         tx, ty = slot_coords[0]
         spot_entry: dict[str, Any] = {
@@ -1116,27 +1135,26 @@ def build_tsinghua_grid_v1() -> tuple[dict[str, Any], dict[str, Any], dict[str, 
             },
             "capacity": len(slot_coords),
             "default_tags": tags,
-            "slots": [{"x": sx, "y": sy} for sx, sy in slot_coords],
+            "slots": slots,
         }
         if info_text is not None:
             spot_entry["info_text"] = info_text
         spots.append(spot_entry)
 
-    # Verify full 4-neighbor pairwise connectivity across ALL spots & ALL 259 slots
-    origin = (spots[0]["tile"]["x"], spots[0]["tile"]["y"])
+    # Flood only through ordinary tiles. Endpoints may touch, but cannot bridge components.
+    endpoints = {(s["x"], s["y"]) for spot in spots for s in spot["slots"] if s["kind"] in USE_GIDS}
+    assert len(spots) == 54 and len(seen_global_slots) == 259 and len(endpoints) == 129
+    origin = next(pt for pt in seen_global_slots if pt not in endpoints)
     visited = {origin}
     queue = deque([origin])
     while queue:
         cx, cy = queue.popleft()
-        for dx, dy in ((0, -1), (0, 1), (-1, 0), (1, 0)):
-            nx, ny = cx + dx, cy + dy
-            if 0 <= nx < WIDTH_TILES and 0 <= ny < HEIGHT_TILES and collision[ny][nx] == 0 and (nx, ny) not in visited:
+        for nx, ny in ((cx, cy - 1), (cx, cy + 1), (cx - 1, cy), (cx + 1, cy)):
+            if 0 <= nx < WIDTH_TILES and 0 <= ny < HEIGHT_TILES and not collision[ny][nx] and (nx, ny) not in visited:
                 visited.add((nx, ny))
-                queue.append((nx, ny))
-    for spot in spots:
-        for slot in spot["slots"]:
-            coord = (slot["x"], slot["y"])
-            assert coord in visited, f"Spot {spot['location_id']} slot {coord} is unreachable!"
+                if (nx, ny) not in endpoints:
+                    queue.append((nx, ny))
+    assert not seen_global_slots.keys() - visited, f"Unreachable slots: {seen_global_slots.keys() - visited}"
 
     spot_by_id = {s["location_id"]: s for s in spots}
     aud_x = spot_by_id["auditorium-stage"]["tile"]["x"]
@@ -1212,6 +1230,7 @@ def build_tsinghua_grid_v1() -> tuple[dict[str, Any], dict[str, Any], dict[str, 
                             {"name": "object_name", "type": "string", "value": spot["object_name"]},
                             {"name": "tile_x", "type": "int", "value": spot["tile"]["x"]},
                             {"name": "tile_y", "type": "int", "value": spot["tile"]["y"]},
+                            {"name": "slots", "type": "string", "value": json.dumps(spot["slots"], separators=(",", ":"))},
                         ],
                     }
                     for idx, spot in enumerate(spots)
@@ -1572,7 +1591,7 @@ def main() -> None:
         f"Wrote {manifest_path} ({len(manifest['sectors'])} sectors, "
         f"{len(manifest['arenas'])} arenas, {n_spots} semantic spots, {n_slots} slots, {n_trees} safe trees, "
         f"zhaolan-to-dorm={blueprint['zhaolan_to_dorm_tiles']} tiles, "
-        f"all {n_spots*(n_spots-1)} spot pairs & {n_slots} slots A* connected!)"
+        f"all {n_slots} slots connected via non-furniture aisles)"
     )
 
     if args.topology_out:

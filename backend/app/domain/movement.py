@@ -147,6 +147,7 @@ def grid_astar(
     open_heap: list[tuple[int, int, int, int]] = [(h0, 0, sy, sx)]
     best_g: dict[tuple[int, int], int] = {start: 0}
     came_from: dict[tuple[int, int], tuple[int, int]] = {}
+    furniture = manifest.furniture_tiles
 
     while open_heap:
         _, g_score, y, x = heappop(open_heap)
@@ -166,6 +167,8 @@ def grid_astar(
             if not manifest.is_walkable(nx, ny):
                 continue
             neighbor = (nx, ny)
+            if neighbor != goal and neighbor in furniture:
+                continue
             prev_g = best_g.get(neighbor)
             if prev_g is None or next_g < prev_g:
                 best_g[neighbor] = next_g
@@ -280,6 +283,20 @@ def redirect_grid_route(
     turn_pos = {"x": float(raw_pos["x"]), "y": float(raw_pos["y"])}
     snap_tile = nearest_walkable_tile(manifest, turn_pos["x"], turn_pos["y"])
     goal_tile = target_tile if target_tile is not None else (spot.tile.x, spot.tile.y)
+    if snap_tile in manifest.furniture_tiles and snap_tile != goal_tile:
+        # Between an aisle and a seat, exit on that same edge. Routing from
+        # the seat centre could cut through its opposite side on a redirect.
+        center = manifest.tile_center(*snap_tile)
+        dx, dy = turn_pos["x"] - center["x"], turn_pos["y"] - center["y"]
+        if abs(dx) > 1e-6 or abs(dy) > 1e-6:
+            offset = (1 if dx > 0 else -1, 0) if abs(dx) > abs(dy) else (0, 1 if dy > 0 else -1)
+            edge = (snap_tile[0] + offset[0], snap_tile[1] + offset[1])
+            end = action["segments"][-1]["path"][-1]
+            entering = snap_tile == manifest.pixel_to_tile(end["x"], end["y"])
+            # Even on a direct hop between adjacent seats, return towards
+            # the departure side rather than completing a cancelled arrival.
+            if manifest.is_walkable(*edge) and (entering or edge not in manifest.furniture_tiles):
+                snap_tile = edge
     tiles = grid_astar(manifest, snap_tile, goal_tile)
     if tiles is None:
         return None

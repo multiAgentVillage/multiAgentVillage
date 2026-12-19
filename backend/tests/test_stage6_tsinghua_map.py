@@ -209,7 +209,8 @@ def test_tsinghua_manifest_tiled_sync_and_259_on_furniture_slots():
             nx, ny = cx + dx, cy + dy
             if (nx, ny) not in visited and manifest.is_walkable(nx, ny):
                 visited.add((nx, ny))
-                queue.append((nx, ny))
+                if (nx, ny) not in manifest.furniture_tiles:
+                    queue.append((nx, ny))
     for coord in all_slots:
         assert coord in visited, f"Slot {coord} unreachable from great-lawn-center"
 
