@@ -75,10 +75,9 @@ def test_alembic_revision_chain_and_0004_parity_with_orm():
     cfg.set_main_option("script_location", str(backend_dir / "alembic"))
 
     script = ScriptDirectory.from_config(cfg)
-    assert script.get_heads() == ["0006_memory_vectors"]
+    assert script.get_heads() == ["0005_memory_embeddings"]
     revisions = [rev.revision for rev in script.walk_revisions("base", "heads")]
     assert revisions == [
-        "0006_memory_vectors",
         "0005_memory_embeddings",
         "0004_v3_interaction",
         "0003_w2_runtime",
@@ -86,7 +85,7 @@ def test_alembic_revision_chain_and_0004_parity_with_orm():
         "0001_baseline",
     ]
 
-    # ORM metadata contains both 25-agent indexes, ActionCompleted, and 0005/0006 embedding columns
+    # ORM metadata contains both 25-agent indexes, ActionCompleted, and 0005 embedding columns
     assert "ActionCompleted" in EVENT_TYPES
     assert set(EVENT_TYPES) == {item.value for item in EventType}
     dj_indexes = {idx.name: tuple(idx.columns.keys()) for idx in Base.metadata.tables["decision_jobs"].indexes}
@@ -96,7 +95,6 @@ def test_alembic_revision_chain_and_0004_parity_with_orm():
     assert mem_indexes["ix_memories_agent_importance"] == ("run_id", "agent_id", "importance")
     assert "embedding" in mem_table.c and mem_table.c["embedding"].nullable
     assert "embedding_model" in mem_table.c and mem_table.c["embedding_model"].nullable
-    assert "embedding_vector" in mem_table.c and mem_table.c["embedding_vector"].nullable
 
     # Offline upgrade and downgrade SQL compile cleanly and contain all 0004 & 0005 DDL objects
     up_buf = StringIO()
@@ -108,14 +106,11 @@ def test_alembic_revision_chain_and_0004_parity_with_orm():
     assert "ix_memories_agent_importance" in up_sql
     assert "ADD COLUMN embedding JSONB" in up_sql
     assert "ADD COLUMN embedding_model VARCHAR(200)" in up_sql
-    assert "CREATE EXTENSION IF NOT EXISTS vector" in up_sql
-    assert "embedding_vector VECTOR" in up_sql
 
     down_buf = StringIO()
     cfg.output_buffer = down_buf
     command.downgrade(cfg, "head:0003_w2_runtime", sql=True)
     down_sql = down_buf.getvalue()
-    assert "DROP COLUMN embedding_vector" in down_sql
     assert "DROP COLUMN embedding_model" in down_sql
     assert "DROP COLUMN embedding" in down_sql
     assert "DROP INDEX ix_decision_jobs_run_status" in down_sql

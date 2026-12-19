@@ -107,7 +107,7 @@ services:
         condition: service_healthy
 
   postgres:
-    image: pgvector/pgvector:pg17
+    image: postgres:17.11-alpine3.23
     environment:
       POSTGRES_USER: ${POSTGRES_USER:-campus}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-campus_dev_password}

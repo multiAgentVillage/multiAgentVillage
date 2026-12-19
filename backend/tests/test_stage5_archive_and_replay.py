@@ -94,11 +94,11 @@ def test_stage5_preserves_domain_purity_zero_migration_and_frozen_enums():
             assert all(name.split(".")[0] not in forbidden for name in imported), path.name
             assert all(not name.startswith("app.infrastructure") for name in imported), path.name
 
-    # Alembic versions are 0001..0006 (0006 adds the pgvector semantic pre-filter column)
+    # Zero new migrations (alembic versions remain 0001..0005)
     migrations_dir = Path(__file__).resolve().parents[1] / "alembic" / "versions"
     migration_files = sorted(p.name for p in migrations_dir.glob("*.py") if not p.name.startswith("__"))
-    assert len(migration_files) == 6
-    assert migration_files[-1].startswith("0006_")
+    assert len(migration_files) == 5
+    assert migration_files[-1].startswith("0005_")
 
     # Zero new EventType / CommandKind enums
     assert tuple(e.value for e in EventType) == EVENT_TYPES

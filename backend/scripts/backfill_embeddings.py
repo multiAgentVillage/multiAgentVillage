@@ -3,9 +3,9 @@
 Usage (from backend/, with EMBEDDING_* configured in .env):
     .venv/Scripts/python.exe scripts/backfill_embeddings.py [--batch N]
 
-Only rows whose ``embedding_vector`` is NULL are processed, so re-running is a
-no-op. Both ``embedding`` (JSONB) and ``embedding_vector`` (pgvector) are written
-to stay consistent with the online double-write path.
+Only rows whose ``embedding`` is NULL are processed, so re-running is a no-op.
+Vectors are stored in the v3 ``memories.embedding`` JSONB column via the same
+``PostgresMemoryStore.save_embeddings`` interface used by the online path.
 """
 import argparse
 import asyncio
@@ -40,7 +40,7 @@ async def backfill(settings: Settings, batch_size: int) -> int:
         while True:
             async with sessions() as session:
                 rows = (await session.scalars(
-                    select(Memory).where(Memory.embedding_vector.is_(None)).limit(batch_size)
+                    select(Memory).where(Memory.embedding.is_(None)).limit(batch_size)
                 )).all()
             if not rows:
                 break

@@ -13,7 +13,6 @@ dependencies = [
   "pydantic-settings==2.8.1",
   "SQLAlchemy[asyncio]==2.0.40",
   "asyncpg==0.30.0",
-  "pgvector==0.5.1",
   "alembic==1.15.2",
   "redis==5.2.1",
   "uvicorn[standard]==0.34.2",

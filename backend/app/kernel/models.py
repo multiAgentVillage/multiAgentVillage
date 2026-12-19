@@ -14,7 +14,6 @@ from sqlalchemy import (
 )
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
-from pgvector.sqlalchemy import Vector
 
 
 class Base(DeclarativeBase):
@@ -372,7 +371,6 @@ class Memory(Base):
         JSONB, server_default=text("'[]'::jsonb"), nullable=False,
     )
     embedding: Mapped[list[float] | None] = mapped_column(JSONB, nullable=True)
-    embedding_vector: Mapped[list[float] | None] = mapped_column(Vector, nullable=True)
     embedding_model: Mapped[str | None] = mapped_column(String(200), nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), nullable=False,

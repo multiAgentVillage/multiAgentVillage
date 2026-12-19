@@ -143,28 +143,6 @@ class MemoryRetriever:
         self.save_embeddings = save_embeddings
         self.top_k = top_k
 
-    async def embed_query(self, query_text: str) -> tuple[float, ...] | None:
-        """Embed a single retrieval query; returns None when embedding is unavailable."""
-        active_model = self.embedding_model.strip()
-        if not (
-            self.embedding_enabled
-            and self.embedding_gateway is not None
-            and active_model
-            and query_text.strip()
-        ):
-            return None
-        try:
-            response = await self.embedding_gateway.embed(
-                EmbeddingRequest(texts=(query_text,), model=active_model)
-            )
-            if len(response.vectors) == 1:
-                return response.vectors[0]
-        except EmbeddingUnavailable as error:
-            logger.warning("Embedding unavailable for query code=%s", error.error_code)
-        except Exception:
-            logger.warning("Unexpected embedding failure for query")
-        return None
-
     async def retrieve(
         self,
         *,
@@ -175,12 +153,11 @@ class MemoryRetriever:
         candidates: Sequence[CandidateMemory],
         trigger_event_id: str | None = None,
         model_allowed: bool = False,
-        query_vec: tuple[float, ...] | None = None,
     ) -> tuple[MemoryRefView, ...]:
         if not candidates:
             return ()
 
-        resolved_query_vec: tuple[float, ...] | None = query_vec
+        query_vec: tuple[float, ...] | None = None
         fresh_vectors: dict[str, tuple[float, ...]] = {}
         active_model = self.embedding_model.strip()
 
@@ -205,43 +182,25 @@ class MemoryRetriever:
                 )
             )
             to_embed = missing[: self.batch_max_texts]
+            texts = (query_text, *(item.content for item in to_embed))
             try:
-                if resolved_query_vec is None:
-                    # Embed the query and missing candidates in one batch (fast path).
-                    texts = (query_text, *(item.content for item in to_embed))
-                    response = await self.embedding_gateway.embed(
-                        EmbeddingRequest(texts=texts, model=active_model)
-                    )
-                    if len(response.vectors) == len(texts):
-                        resolved_query_vec = response.vectors[0]
-                        missing_vectors = response.vectors[1:]
-                    else:
-                        missing_vectors = ()
-                else:
-                    # Query already embedded by the caller; embed only missing candidates.
-                    if to_embed:
-                        texts = tuple(item.content for item in to_embed)
-                        response = await self.embedding_gateway.embed(
-                            EmbeddingRequest(texts=texts, model=active_model)
-                        )
-                        missing_vectors = (
-                            response.vectors if len(response.vectors) == len(texts) else ()
-                        )
-                    else:
-                        missing_vectors = ()
-
-                persisted_batch: list[tuple[str, list[float], str]] = []
-                for item, vec in zip(to_embed, missing_vectors):
-                    fresh_vectors[item.memory_id] = vec
-                    persisted_batch.append((item.memory_id, list(vec), active_model))
-                if persisted_batch and self.save_embeddings is not None:
-                    try:
-                        await self.save_embeddings(run_id, agent_id, persisted_batch)
-                    except Exception:
-                        logger.warning(
-                            "Failed to persist memory embeddings run_id=%s agent_id=%s count=%s",
-                            run_id, agent_id, len(persisted_batch),
-                        )
+                response = await self.embedding_gateway.embed(
+                    EmbeddingRequest(texts=texts, model=active_model)
+                )
+                if len(response.vectors) == len(texts):
+                    query_vec = response.vectors[0]
+                    persisted_batch: list[tuple[str, list[float], str]] = []
+                    for item, vec in zip(to_embed, response.vectors[1:]):
+                        fresh_vectors[item.memory_id] = vec
+                        persisted_batch.append((item.memory_id, list(vec), active_model))
+                    if persisted_batch and self.save_embeddings is not None:
+                        try:
+                            await self.save_embeddings(run_id, agent_id, persisted_batch)
+                        except Exception:
+                            logger.warning(
+                                "Failed to persist memory embeddings run_id=%s agent_id=%s count=%s",
+                                run_id, agent_id, len(persisted_batch),
+                            )
             except EmbeddingUnavailable as error:
                 logger.warning(
                     "Embedding unavailable, degrading to topic_overlap run_id=%s agent_id=%s code=%s",
@@ -264,12 +223,12 @@ class MemoryRetriever:
             if mem_vec is None:
                 mem_vec = item.embedding
             if (
-                resolved_query_vec is not None
+                query_vec is not None
                 and mem_vec is not None
                 and mem_model == active_model
-                and len(mem_vec) == len(resolved_query_vec)
+                and len(mem_vec) == len(query_vec)
             ):
-                semantic = max(0.0, cosine_similarity(resolved_query_vec, mem_vec))
+                semantic = max(0.0, cosine_similarity(query_vec, mem_vec))
                 relevance = 0.8 * semantic + 0.2 * lexical
             else:
                 relevance = lexical
