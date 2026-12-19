@@ -86,7 +86,7 @@ async def test_v3_run_creation_budget_sync_and_no_grids_in_snapshot_or_view(v3_s
         run = await session.get(Run, v3_sandbox.run_id)
         assert run.max_model_requests == 2000
         assert run.max_input_tokens_per_call == 3000
-        assert run.max_output_tokens_per_call == 400
+        assert run.max_output_tokens_per_call == 2000
         assert "collision_grid" not in run.config_snapshot
         assert "arena_grid" not in run.config_snapshot
         loc = await session.get(LocationState, (v3_sandbox.run_id, "library-desk-1"))

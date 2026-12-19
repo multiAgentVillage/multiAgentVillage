@@ -70,7 +70,7 @@ class PostgresRunCreationStore:
                 run_values.update(
                     max_model_requests=budget.get("max_model_requests", 2000),
                     max_input_tokens_per_call=budget.get("max_input_tokens_per_call", 3000),
-                    max_output_tokens_per_call=budget.get("max_output_tokens_per_call", 400),
+                    max_output_tokens_per_call=budget.get("max_output_tokens_per_call", 2000),
                 )
             created_id = (await session.execute(insert(Run).values(
                 **run_values,

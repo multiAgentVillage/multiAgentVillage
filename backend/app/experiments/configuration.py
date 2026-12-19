@@ -90,7 +90,7 @@ class CampusConfig(ContractModel):
 class BudgetConfig(ContractModel):
     max_model_requests: Annotated[int, Field(strict=True, ge=0, le=100000)] = 2000
     max_input_tokens_per_call: PositiveInt = 3000
-    max_output_tokens_per_call: PositiveInt = 400
+    max_output_tokens_per_call: PositiveInt = 2000
 
 
 class PerceptionConfig(ContractModel):
@@ -591,7 +591,7 @@ def _build_town25_config(manifest, locations: list[dict]) -> dict:
         "budget": {
             "max_model_requests": 1200,
             "max_input_tokens_per_call": 3000,
-            "max_output_tokens_per_call": 450,
+            "max_output_tokens_per_call": 2000,
         },
         "perception": {
             "vision_radius_tiles": 6,
@@ -777,7 +777,7 @@ def default_v3_config(preset: Literal["demo8", "demo8_hybrid", "town25"] = "demo
             "budget": {
                 "max_model_requests": 600,
                 "max_input_tokens_per_call": 3000,
-                "max_output_tokens_per_call": 450,
+                "max_output_tokens_per_call": 2000,
             },
             "perception": {
                 "vision_radius_tiles": 6,
@@ -852,7 +852,7 @@ def default_v3_config(preset: Literal["demo8", "demo8_hybrid", "town25"] = "demo
         "budget": {
             "max_model_requests": 2000,
             "max_input_tokens_per_call": 3000,
-            "max_output_tokens_per_call": 400,
+            "max_output_tokens_per_call": 2000,
         },
         "perception": {
             "vision_radius_tiles": 6,
