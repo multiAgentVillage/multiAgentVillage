@@ -14,6 +14,8 @@ from app.domain.commands import (
 from app.domain.decisions import ActionType, ScheduleUpdate
 from app.domain.errors import CommandRejected
 from app.domain.events import DomainEvent, EventDraft, EventType
+from app.domain.routine import routine
+from app.domain.campus_clock import clock_for, sleeping
 from app.domain.maps import GridMapManifest, MapNotFoundError, load_map_manifest
 from app.domain.memento import WorldMemento
 from app.domain.movement import (
@@ -49,6 +51,11 @@ _VALID_SCHEDULE_SOURCES = ("initial", "plan", "adjusted")
 _PRIORITY_RANK = {"high": 0, "normal": 1, "low": 2}
 
 
+def next_evaluation(candidates: dict[str, int]) -> tuple[int | None, list[str]]:
+    due = min(candidates.values(), default=None)
+    return due, sorted(name for name, value in candidates.items() if value == due)
+
+
 def normalize_schedule_item(raw: dict) -> dict:
     """Return a detached, normalized dynamic schedule entry dictionary."""
     priority = raw.get("priority")
@@ -81,6 +88,7 @@ def apply_schedule_updates_to_items(
     *,
     sim_time_ms: int,
     open_location_ids: set[str],
+    campus: bool = False,
 ) -> list[dict]:
     """Pure authoritative schedule transition helper (no side effects on inputs)."""
     by_id: dict[str, dict] = {}
@@ -96,6 +104,7 @@ def apply_schedule_updates_to_items(
             continue
         by_id[sid] = normalize_schedule_item(entry)
 
+    original_ids = set(by_id)
     for raw_upd in updates:
         if isinstance(raw_upd, ScheduleUpdate):
             op = raw_upd.op
@@ -116,7 +125,11 @@ def apply_schedule_updates_to_items(
         else:
             continue
 
+        if campus and at_ms is not None and (type(at_ms) is not int or at_ms < 0):
+            continue
         if op == "add":
+            if campus and (not isinstance(sid, str) or not sid.strip() or len(sid) > 128 or sid.strip() in by_id):
+                continue
             if not isinstance(target, str) or target not in open_location_ids:
                 continue
             if not isinstance(at_ms, int) or isinstance(at_ms, bool):
@@ -131,7 +144,7 @@ def apply_schedule_updates_to_items(
             src = source if source in ("plan", "adjusted") else "adjusted"
             by_id[new_sid] = {
                 "schedule_id": new_sid,
-                "at_sim_time_ms": _clamp_future_sim_time(at_ms, sim_time_ms),
+                "at_sim_time_ms": at_ms if campus else _clamp_future_sim_time(at_ms, sim_time_ms),
                 "target_location_id": target,
                 "description": desc,
                 "priority": prio,
@@ -148,7 +161,7 @@ def apply_schedule_updates_to_items(
                 updated["target_location_id"] = target
                 changed = True
             if at_ms is not None and isinstance(at_ms, int) and not isinstance(at_ms, bool):
-                updated["at_sim_time_ms"] = _clamp_future_sim_time(at_ms, sim_time_ms)
+                updated["at_sim_time_ms"] = at_ms if campus else _clamp_future_sim_time(at_ms, sim_time_ms)
                 changed = True
             if isinstance(description, str):
                 updated["description"] = description.strip()[:MAX_SCHEDULE_DESCRIPTION_CHARS]
@@ -164,9 +177,10 @@ def apply_schedule_updates_to_items(
                 by_id.pop(sid, None)
 
     result = list(by_id.values())
-    if len(result) > MAX_DYNAMIC_SCHEDULE_ITEMS:
-        result.sort(key=lambda item: (_PRIORITY_RANK.get(item["priority"], 1), item["at_sim_time_ms"], item["schedule_id"]))
-        result = result[:MAX_DYNAMIC_SCHEDULE_ITEMS]
+    limit = 64 if campus else MAX_DYNAMIC_SCHEDULE_ITEMS
+    if len(result) > limit:
+        result.sort(key=lambda item: (campus and item["schedule_id"] not in original_ids, _PRIORITY_RANK.get(item["priority"], 1), item["at_sim_time_ms"], item["schedule_id"]))
+        result = result[:limit]
     result.sort(key=lambda item: (item["at_sim_time_ms"], item["schedule_id"]))
     return result
 
@@ -269,7 +283,10 @@ class CampusWorld:
         if not isinstance(map_id, str):
             return None
         try:
-            return load_map_manifest(map_id)
+            manifest = load_map_manifest(map_id)
+            if clock := clock_for(self.config_snapshot):
+                return manifest.model_copy(update={"ms_per_tile": clock.ms_per_tile})
+            return manifest
         except MapNotFoundError:
             return None
 
@@ -483,7 +500,7 @@ class CampusWorld:
                 items,
                 schedule_updates,
                 sim_time_ms=self.sim_time_ms,
-                open_location_ids=open_ids,
+                open_location_ids=open_ids, campus=bool(self.config_snapshot.get("campus_clock")),
             )
         active_sid = agent.action_payload.get("schedule_id") if agent.action_id else None
         if active_sid is not None:
@@ -504,7 +521,7 @@ class CampusWorld:
             base,
             schedule_updates,
             sim_time_ms=self.sim_time_ms,
-            open_location_ids=open_ids,
+            open_location_ids=open_ids, campus=bool(self.config_snapshot.get("campus_clock")),
         )
 
     @staticmethod
@@ -542,7 +559,38 @@ class CampusWorld:
             return "invalid_action"
         if proposal.activity_description is not None and len(proposal.activity_description) > MAX_ACTIVITY_DESCRIPTION_CHARS:
             return "invalid_action"
-        if proposal.duration_ms is not None and proposal.duration_ms > MAX_TIMED_ACTION_DURATION_MS:
+        clock = clock_for(self.config_snapshot)
+        if clock:
+            if command.observed_action_id and command.observed_action_id != agent.action_id:
+                return "stale_plan"
+            if sleeping(agent) or (agent.action_id and agent.action_ends_at_ms <= self.sim_time_ms):
+                return "actor_busy"
+            if proposal.activity_kind and proposal.action != ActionType.WAIT:
+                return "invalid_action"
+            if proposal.until_sim_time_ms is not None:
+                if proposal.until_sim_time_ms <= self.sim_time_ms:
+                    return "proposal_expired"
+                if (proposal.duration_ms or proposal.action not in (ActionType.WAIT, ActionType.JOIN_ACTIVITY)
+                        or not 0 < proposal.until_sim_time_ms - self.sim_time_ms <= clock.duration(1440)):
+                    return "invalid_action"
+            if proposal.activity_kind == "sleep" and (
+                not (proposal.duration_ms or proposal.until_sim_time_ms)
+                or (proposal.source == "rule" and not proposal.routine_step)
+            ):
+                return "invalid_action"
+            if proposal.continue_current:
+                if (agent.action_id != proposal.continue_current or agent.action_type != proposal.action.value
+                        or agent.action_type not in ("WAIT", "JOIN_ACTIVITY")
+                        or proposal.target != agent.activity_id or proposal.location_note
+                        or proposal.duration_ms or proposal.until_sim_time_ms or proposal.routine_step
+                        or self._active_conversation(agent)):
+                    return "invalid_action"
+                return None
+        elif proposal.until_sim_time_ms or proposal.continue_current or proposal.routine_step or proposal.activity_kind:
+            return "invalid_action"
+        if proposal.duration_ms is not None and proposal.duration_ms > (
+            clock.duration(1440) if clock else MAX_TIMED_ACTION_DURATION_MS
+        ):
             return "invalid_action"
         if proposal.location_note is not None:
             if not proposal.location_note.strip() or len(proposal.location_note) > MAX_LOCATION_NOTE_CHARS:
@@ -557,6 +605,28 @@ class CampusWorld:
         item = schedule[0] if schedule else None
         schedule_id = getattr(command, "schedule_id", None)
 
+        if proposal.routine_step:
+            if proposal.source != "rule" or not clock or command.schedule_id or agent.action_id:
+                return "invalid_action"
+            due = item["at_sim_time_ms"] if item else None
+            if due is not None and due <= self.sim_time_ms:
+                return "invalid_schedule"
+            expected = routine(
+                clock, self.sim_time_ms, self.config_snapshot["seed"], agent.agent_id,
+                self._agent_profile(agent.agent_id)["initial_location_id"], agent.location_id,
+                {key for key, loc in self.locations.items() if loc.is_open},
+                self.config_snapshot["map_id"], self._agent_arena_and_tile(agent)[1],
+                agent.plan.get("last_routine_step"), due,
+            )
+            if (proposal.routine_step, proposal.action, proposal.target, proposal.activity_kind) != (
+                expected.routine_step, expected.action, expected.target, expected.activity_kind
+            ):
+                return "invalid_action"
+            if proposal.action == ActionType.WAIT and (
+                not proposal.until_sim_time_ms or proposal.until_sim_time_ms > expected.until_sim_time_ms
+                or (proposal.activity_kind == "sleep" and proposal.until_sim_time_ms != expected.until_sim_time_ms)
+            ):
+                return "invalid_action"
         if proposal.action == ActionType.TALK:
             return self._validate_talk(agent, command)
         if proposal.action == ActionType.JOIN_ACTIVITY:
@@ -577,7 +647,9 @@ class CampusWorld:
             if agent.location_id is None or agent.location_id not in self.locations:
                 return "invalid_target"
         if proposal.source == "rule":
-            if proposal.duration_ms is not None:
+            if proposal.routine_step:
+                return "actor_busy" if self._active_conversation(agent) or self._is_partner_speaking_to(agent) else None
+            if proposal.duration_ms is not None or proposal.until_sim_time_ms is not None:
                 if agent.action_id is not None or self._active_conversation(agent) is not None or self._is_partner_speaking_to(agent):
                     return "actor_busy"
             else:
@@ -606,7 +678,7 @@ class CampusWorld:
             return "invalid_schedule"
         if agent.action_type in ("MOVE", "TALK") or self._is_partner_speaking_to(agent):
             return "actor_busy"
-        if proposal.duration_ms is not None and self._active_conversation(agent) is not None:
+        if (proposal.duration_ms is not None or proposal.until_sim_time_ms) and self._active_conversation(agent) is not None:
             return "actor_busy"
         return None
 
@@ -621,8 +693,8 @@ class CampusWorld:
             if proposal.source == "rule" or active_conv.get("last_speaker_id") == agent.agent_id:
                 return "actor_busy"
 
-        if proposal.source == "rule":
-            replacing_stationary_v3 = self._is_hybrid_v3() and agent.action_type in ("WAIT", "JOIN_ACTIVITY")
+        if proposal.source == "rule" and not proposal.routine_step:
+            replacing_stationary_v3 = (self._is_hybrid_v3() or bool(self.config_snapshot.get("campus_clock"))) and agent.action_type in ("WAIT", "JOIN_ACTIVITY")
             if agent.action_id and not replacing_stationary_v3 and (
                 agent.action_type != "MOVE" or item is None or schedule_id != item["schedule_id"]
             ):
@@ -691,7 +763,7 @@ class CampusWorld:
         if actor_conv is not None and actor_conv.get("partner_agent_id") != target_agent.agent_id:
             return "actor_busy"
 
-        if target_agent.action_type == "MOVE":
+        if sleeping(target_agent) or target_agent.action_type == "MOVE":
             return "target_busy"
         if target_agent.action_type == "TALK" and target_agent.action_payload.get("target_agent_id") != agent.agent_id:
             return "target_busy"
@@ -718,6 +790,8 @@ class CampusWorld:
         proposal = command.proposal
         activity = self._resolve_activity(proposal.target)
         if activity is None or activity.status in ("cancelled", "finished"):
+            return "invalid_target"
+        if self.config_snapshot.get("campus_clock") and self.sim_time_ms >= activity.ends_at_ms:
             return "invalid_target"
         activity_location = self.locations.get(activity.location_id)
         if activity_location is None or not activity_location.is_open:
@@ -885,6 +959,8 @@ class CampusWorld:
         return (self._draft(EventType.NOTICE_PUBLISHED, {
             "content": command.content,
             "recipient_agent_ids": recipients,
+            **({"perceived_agent_ids": [aid for aid in recipients if not sleeping(self.agents[aid])]}
+               if self.config_snapshot.get("campus_clock") else {}),
             "is_broadcast": is_broadcast,
         }, command.command_id),)
 
@@ -964,6 +1040,7 @@ class CampusWorld:
                     agent.activity_id = None
             events.append(self._draft(EventType.ACTION_INTERRUPTED, {
                 "agent_id": agent.agent_id, "action_id": agent.action_id,
+                **self._experience(agent),
                 "reason": "run_stopped", "position": position,
             }, command.command_id))
             self._clear_action(agent)
@@ -1042,7 +1119,7 @@ class CampusWorld:
             cooldowns = dict(observer.state.get("encounter_cooldowns") or {})
             visible_neighbors: list[tuple[float, str]] = []
             for other_id, other in self.agents.items():
-                if other_id == agent_id or not self._is_neighbor_interactable(agent_id, other):
+                if other_id == agent_id or sleeping(other) or not self._is_neighbor_interactable(agent_id, other):
                     continue
                 other_arena, other_tile = positions.get(other_id, (None, None))
                 if other_arena != arena_id or other_tile is None:
@@ -1122,18 +1199,83 @@ class CampusWorld:
         if agent.action_id is None or agent.action_type not in ("WAIT", "JOIN_ACTIVITY"):
             return None
         old_id = agent.action_id
+        experience = self._experience(agent)
         if agent.action_type == "JOIN_ACTIVITY":
             agent.activity_id = None
         self._clear_action(agent)
         return self._draft(EventType.ACTION_INTERRUPTED, {
             "agent_id": agent.agent_id,
-            "action_id": old_id,
+            "action_id": old_id, **experience,
             "reason": reason,
             "position": dict(agent.position),
         }, command_id)
 
+    def _experience(self, agent: AgentRuntime) -> dict:
+        if not self.config_snapshot.get("campus_clock") or not agent.action_id:
+            return {}
+        p = agent.action_payload
+        return {"experience": {
+            "type": agent.action_type, "activity_kind": p.get("activity_kind"),
+            "started_at_ms": agent.action_started_at_ms, "ended_at_ms": self.sim_time_ms,
+            "location_id": agent.location_id, "description": p.get("description"),
+            "from_location_id": p.get("from_location_id"), "to_location_id": p.get("to_location_id"),
+            "activity_id": p.get("activity_id"), "conversation_id": p.get("conversation_id"),
+            "routine_step": p.get("routine_step"),
+        }}
+
+    def _continue(self, agent: AgentRuntime, command: ProposeActionCommand) -> tuple[EventDraft, ...]:
+        self.mark_agent_dirty(agent.agent_id)
+        proposal = command.proposal
+        self._apply_dynamic_schedule_updates(agent, proposal.schedule_updates)
+        if proposal.source == "model":
+            self._settle_due_model_schedules(agent)
+        decision = self._build_decision_record(proposal)
+        agent.plan.update(last_proposal_command_id=command.command_id, last_decision=decision)
+        return (self._draft(EventType.DECISION_RECORDED, {
+            "agent_id": agent.agent_id, **decision, "continue_current": agent.action_id,
+        }, command.command_id),)
+
     def propose_action(self, command: ProposeActionCommand) -> tuple[EventDraft, ...]:
         self._require(command)
+        proposal = command.proposal
+        agent = self.agents[proposal.agent_id]
+        clock = clock_for(self.config_snapshot)
+        if not clock:
+            return self._dispatch_action(command)
+        before = {i["schedule_id"]: i for i in self._base_schedule_items(agent.agent_id)}
+        done = len(agent.plan.get("completed_schedule_ids", []))
+        superseded = len(agent.plan.get("superseded_schedule_ids", []))
+        if proposal.until_sim_time_ms:
+            duration = proposal.until_sim_time_ms - self.sim_time_ms
+            proposal = proposal.model_copy(update={"duration_ms": duration})
+            command = command.model_copy(update={"proposal": proposal})
+        events = self._continue(agent, command) if proposal.continue_current else self._dispatch_action(command)
+        after = {i["schedule_id"]: i for i in self._base_schedule_items(agent.agent_id)}
+        delta = {
+            "upsert": [v for k, v in after.items() if before.get(k) != v],
+            "remove": sorted(before.keys() - after.keys()),
+            "completed": agent.plan.get("completed_schedule_ids", [])[done:],
+            "superseded": agent.plan.get("superseded_schedule_ids", [])[superseded:],
+        }
+        candidates = {}
+        remaining = self._schedule(agent.agent_id)
+        if not sleeping(agent):
+            if remaining:
+                candidates["schedule"] = remaining[0]["at_sim_time_ms"]
+            if not agent.action_id and proposal.source == "rule" and self._active_conversation(agent) is None:
+                candidates["reevaluate"] = self.sim_time_ms + 1
+        due, reasons = next_evaluation(candidates)
+        agent.plan.update(next_evaluation_at_sim_time_ms=due, wake_reasons=reasons)
+        result = []
+        for event in events:
+            if event.type == EventType.DECISION_RECORDED:
+                payload = {**event.payload, "schedule_delta": delta, "plan_version": agent.plan_version,
+                           "next_evaluation_at_sim_time_ms": due, "wake_reasons": reasons}
+                event = EventDraft.model_validate({**event.model_dump(), "payload": payload})
+            result.append(event)
+        return tuple(result)
+
+    def _dispatch_action(self, command: ProposeActionCommand) -> tuple[EventDraft, ...]:
         proposal = command.proposal
         agent = self.agents[proposal.agent_id]
         if proposal.action == ActionType.TALK:
@@ -1171,7 +1313,8 @@ class CampusWorld:
                 continue
             if item["at_sim_time_ms"] > self.sim_time_ms:
                 break
-            if item["target_location_id"] == agent.location_id:
+            missed = agent.plan.get("missed_until_ms", -1) >= item["at_sim_time_ms"]
+            if item["target_location_id"] == agent.location_id and not missed:
                 if sid not in completed:
                     completed.append(sid)
             else:
@@ -1251,6 +1394,7 @@ class CampusWorld:
             replaced_id = previous_action["action_id"]
             events.append(self._draft(EventType.ACTION_INTERRUPTED, {
                 "agent_id": agent.agent_id, "action_id": replaced_id,
+                **self._experience(agent),
                 "reason": "schedule_changed" if proposal.source == "rule" else "redirected",
                 "position": dict(agent.position),
                 "target_location_id": proposal.target,
@@ -1301,6 +1445,11 @@ class CampusWorld:
         events.append(self._draft(EventType.ACTION_STARTED, started_payload, command.command_id))
         return tuple(events)
 
+    def _wait_metadata(self, proposal) -> dict:
+        if not self.config_snapshot.get("campus_clock"):
+            return {}
+        return {"activity_kind": proposal.activity_kind or "other", "routine_step": proposal.routine_step}
+
     def _execute_wait(self, agent: AgentRuntime, command: ProposeActionCommand) -> tuple[EventDraft, ...]:
         self.mark_agent_dirty(agent.agent_id)
         proposal = command.proposal
@@ -1326,7 +1475,9 @@ class CampusWorld:
             and remaining_before[0]["at_sim_time_ms"] <= self.sim_time_ms
             and remaining_before[0]["target_location_id"] == agent.location_id
         ):
-            if schedule_id not in completed:
+            if remaining_before[0]["at_sim_time_ms"] <= agent.plan.get("missed_until_ms", -1):
+                agent.plan.setdefault("superseded_schedule_ids", []).append(schedule_id)
+            elif schedule_id not in completed:
                 completed.append(schedule_id)
             self._remove_from_dynamic_schedule(agent, schedule_id)
         if previous_action is None or replacing_stationary:
@@ -1371,6 +1522,7 @@ class CampusWorld:
             agent.action_id = f"action-{uuid4().hex}"
             agent.action_type = "WAIT"
             agent.action_payload = {
+                **self._wait_metadata(proposal),
                 "description": description,
                 "emoji": proposal.emoji,
                 "location_id": agent.location_id,
@@ -1383,6 +1535,7 @@ class CampusWorld:
                 "agent_id": agent.agent_id,
                 "action_id": agent.action_id,
                 "type": "WAIT",
+                **self._wait_metadata(proposal),
                 "description": description,
                 "emoji": proposal.emoji,
                 "location_id": agent.location_id,
@@ -1547,7 +1700,9 @@ class CampusWorld:
             )
             self.mark_location_dirty(note_location_id)
 
-        if proposal.duration_ms is not None:
+        if clock := clock_for(self.config_snapshot):
+            duration_ms = min(proposal.duration_ms or clock.duration(1440), activity.ends_at_ms - self.sim_time_ms)
+        elif proposal.duration_ms is not None:
             duration_ms = proposal.duration_ms
         elif activity.ends_at_ms > self.sim_time_ms:
             duration_ms = min(MAX_TIMED_ACTION_DURATION_MS, max(1, activity.ends_at_ms - self.sim_time_ms))
@@ -1632,6 +1787,15 @@ class CampusWorld:
         action_type = agent.action_type
         action = agent.current_action()
         payload = dict(agent.action_payload)
+        experience = self._experience(agent)
+        if self.config_snapshot.get("campus_clock"):
+            # Completion has its own committed stimulus. Never enqueue a second wake for the same tick.
+            agent.plan.update(next_evaluation_at_sim_time_ms=None, wake_reasons=[])
+        if sleeping(agent):
+            agent.plan["sleep_through_seq"] = self.last_seq
+            agent.plan["missed_until_ms"] = self.sim_time_ms
+        if payload.get("routine_step"):
+            agent.plan["last_routine_step"] = payload["routine_step"]
 
         if action_type == "MOVE":
             agent.position = self._position_for_world(action_position(action, self.sim_time_ms))
@@ -1645,7 +1809,7 @@ class CampusWorld:
             self._clear_action(agent)
             events: list[EventDraft] = [self._draft(EventType.AGENT_ARRIVED, {
                 "agent_id": agent.agent_id, "action_id": command.action_id,
-                "location_id": agent.location_id, "schedule_id": schedule_id,
+                "location_id": agent.location_id, "schedule_id": schedule_id, **experience,
             }, command.command_id)]
             arrived_arena, _ = self._agent_arena_and_tile(agent)
             if arrived_arena is not None and self._is_hybrid_v3():
@@ -1689,6 +1853,7 @@ class CampusWorld:
         if arena_id is None:
             arena_id, _ = self._agent_arena_and_tile(agent)
         completed_payload: dict = {
+            **experience,
             "agent_id": agent.agent_id,
             "action_id": command.action_id,
             "type": action_type,

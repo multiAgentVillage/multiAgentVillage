@@ -127,7 +127,16 @@ export interface LocationView {
   notes?: LocationNoteView[];
 }
 
+export interface CampusClock {
+  start_at: string;
+  time_multiplier: number;
+  ms_per_tile: number;
+}
+
 export interface AgentSummary {
+  activity_kind?: string | null;
+  is_sleeping?: boolean;
+  expected_wake_at_sim_time_ms?: number | null;
   agent_id: string;
   name: string;
   location_id: string | null;
@@ -206,6 +215,9 @@ export interface RunMetrics {
 }
 
 export interface RunState extends RunSummary {
+  campus_clock?: CampusClock | null;
+  campus_time?: string | null;
+  replay_schedules?: Record<string, AgentScheduleItem[]> | null;
   agents: AgentSummary[];
   locations: LocationView[];
   routes: Route[];

@@ -7,6 +7,7 @@ from pydantic import Field
 from app.application.decision_service import DecisionStatus, RuleStatus
 from app.domain.commands import CommandReceipt
 from app.domain.configuration import ActivityConfig, PositionConfig, RouteConfig
+from app.domain.campus_clock import CampusClock
 from app.domain.contract_types import (
     ContractModel,
     Identifier,
@@ -75,7 +76,18 @@ class LastDecisionView(ContractModel):
     message: str | None = None
 
 
+def committed_status(plan: dict, *, campus: bool) -> DecisionStatus:
+    """Historical views can reproduce the committed decision, never live worker state."""
+    last = plan.get("last_decision") if campus else None
+    if not last:
+        return DecisionStatus()
+    return DecisionStatus(source=last.get("source", "rule"), summary=last.get("summary"))
+
+
 class AgentView(ContractModel):
+    activity_kind: str | None = None
+    is_sleeping: bool = False
+    expected_wake_at_sim_time_ms: NonNegativeInt | None = None
     agent_id: Identifier
     name: str
     location_id: str | None
@@ -154,6 +166,9 @@ class RunMetricsView(ContractModel):
 
 
 class RunView(RunSummary):
+    replay_schedules: dict[str, list[dict]] | None = None
+    campus_clock: CampusClock | None = None
+    campus_time: str | None = None
     locations: tuple[LocationView, ...]
     agents: tuple[AgentView, ...]
     run_epoch: NonNegativeInt = 0

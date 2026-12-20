@@ -2,6 +2,7 @@
 import asyncio
 from collections.abc import Sequence
 from contextlib import asynccontextmanager
+from contextvars import ContextVar
 import inspect
 import logging
 import time
@@ -18,6 +19,7 @@ from app.domain.strategies import DecisionStrategy, RuleDecisionStrategy
 from app.ports.model_gateway import InvalidModelOutput, ModelTimeout, ModelUnavailable
 
 logger = logging.getLogger(__name__)
+active_claim: ContextVar[tuple[str, int] | None] = ContextVar("active_claim", default=None)
 
 
 def _accepts_kwarg(func: object, name: str) -> bool:
@@ -29,6 +31,17 @@ def _accepts_kwarg(func: object, name: str) -> bool:
 
 
 def _needs_batch_plan(context: DecisionContext) -> bool:
+    if clock := context.campus_clock:
+        now = context.sim_time_ms
+        return (
+            context.model_allowed and context.simulation_mode == "hybrid" and context.agent_tier == "core"
+            and not (context.active_conversation or context.current_action or context.ongoing_action)
+            and context.planning_attempts < 4 and context.planning_ready_at <= now
+            and (not context.daily_plan_done or not any(
+                clock.now(item.at_sim_time_ms).date() == clock.now(now).date()
+                for item in context.future_schedules()
+            ))
+        )
     return (
         context.simulation_mode == "hybrid"
         and context.agent_tier == "core"
@@ -49,7 +62,7 @@ def _merge_plan_into_context(
         base_items,
         plan_updates,
         sim_time_ms=context.sim_time_ms,
-        open_location_ids=open_ids,
+        open_location_ids=open_ids, campus=context.campus_clock is not None,
     )
     merged_schedule = tuple(RuleScheduleItem.model_validate(entry) for entry in merged_dicts)
     return context.model_copy(update={"schedule": merged_schedule})
@@ -146,6 +159,11 @@ class DecisionService:
             yield
 
     async def decide(self, context: DecisionContext, *, job_id: str | None = None) -> ActionProposal:
+        if context.campus_clock and context.trigger_event_type == "RuleRecovery":
+            logger.warning("campus_rejection_recovery agent=%s", context.agent_id)
+            return await self.rule.decide(context)
+        if context.campus_clock and context.consecutive_failures >= 3 and context.sim_time_ms < context.probe_at:
+            return await self.rule.decide(context)
         if not context.model_allowed or self.preferred is None:
             return await self.rule.decide(context)
 
@@ -169,6 +187,7 @@ class DecisionService:
         attempt: int,
         prompt_version: str | None,
         min_remaining: int = 1,
+        context: DecisionContext | None = None,
     ) -> str | None:
         if self.budget is None:
             return None
@@ -180,6 +199,8 @@ class DecisionService:
         )
         if _accepts_kwarg(self.budget.reserve, "min_remaining"):
             kwargs["min_remaining"] = min_remaining
+        if context and context.campus_clock and _accepts_kwarg(self.budget.reserve, "campus_request"):
+            kwargs["campus_request"] = (context, active_claim.get(), min_remaining == 2)
         return await self.budget.reserve(run_id, job_id, **kwargs)
 
     async def _run_batch_planning(
@@ -192,6 +213,8 @@ class DecisionService:
         """Stage 1 single-shot, non-fatal dedicated batch schedule planner."""
         call_id: str | None = None
         plan_prompt_ver = getattr(strategy, "plan_prompt_version", "campus-v3-plan-1")
+        if context.campus_clock:
+            plan_prompt_ver += "-routine-1"
         plan_request = strategy.build_plan_request(context)
         response = None
         async with self._llm_slot():
@@ -201,7 +224,7 @@ class DecisionService:
                     job_id,
                     attempt=1,
                     prompt_version=plan_prompt_ver,
-                    min_remaining=2,
+                    min_remaining=2, context=context,
                 )
                 if call_id is None:
                     logger.info(
@@ -271,7 +294,13 @@ class DecisionService:
         if response is None:
             return ()
         try:
-            return strategy.parse_plan_response(response, context)
+            updates = strategy.parse_plan_response(response, context)
+            if context.campus_clock:
+                if call_id and job_id and hasattr(self.budget, "record_plan_size"):
+                    await self.budget.record_plan_size(job_id, call_id, len(updates))
+                logger.info("campus_plan agent=%s cycle=%s items=%d", context.agent_id,
+                            context.campus_clock.cycle(context.sim_time_ms), len(updates))
+            return updates
         except InvalidModelOutput as err:
             logger.warning(
                 "Invalid Stage 1 batch plan JSON, skipping plan run_id=%s agent_id=%s reason=%s",
@@ -284,6 +313,24 @@ class DecisionService:
                     logger.warning("Failed to annotate invalid plan output on call_id=%s", call_id)
             return ()
 
+    async def _transient(self, context: DecisionContext) -> ActionProposal:
+        clock = context.campus_clock
+        item = context.next_schedule()
+        if clock and context.consecutive_failures >= 2:
+            logger.warning("campus_degraded agent=%s failures=%d", context.agent_id, context.consecutive_failures + 1)
+        if not clock or context.consecutive_failures >= 2 or context.current_action or context.active_conversation:
+            return await self.rule.decide(context)
+        if current := context.ongoing_action:
+            return ActionProposal(agent_id=context.agent_id, source="rule", action=current.type,
+                                  continue_current=current.action_id, target=current.activity_id,
+                                  summary="维持当前行动")
+        if item and item.at_sim_time_ms <= context.sim_time_ms:
+            return await self.rule.decide(context)
+        until = context.sim_time_ms + clock.duration(10)
+        return ActionProposal(agent_id=context.agent_id, source="rule", action="WAIT", target=None,
+                              activity_kind="other", summary="短暂等待",
+                              until_sim_time_ms=min(until, item.at_sim_time_ms) if item else until)
+
     async def _decide_with_llm(
         self,
         strategy: LLMDecisionStrategy,
@@ -292,7 +339,9 @@ class DecisionService:
         job_id: str | None,
     ) -> ActionProposal:
         plan_updates: tuple[ScheduleUpdate, ...] = ()
-        if strategy.parse_proposal is None and _needs_batch_plan(context):
+        if context.campus_clock and context.planning_ready_at > context.sim_time_ms:
+            logger.info("campus_plan_cooldown agent=%s ready_ms=%d", context.agent_id, context.planning_ready_at)
+        if strategy.parse_proposal is None and context.consecutive_failures < 3 and _needs_batch_plan(context):
             plan_updates = await self._run_batch_planning(strategy, context, job_id=job_id)
 
         decision_context = _merge_plan_into_context(context, plan_updates) if plan_updates else context
@@ -306,6 +355,8 @@ class DecisionService:
         response = None
         last_call_id: str | None = None
         prompt_ver = getattr(strategy, "prompt_version", self.prompt_version)
+        if context.campus_clock:
+            prompt_ver += "-routine-1"
 
         for attempt in range(1, self.max_retries + 2):
             call_id: str | None = None
@@ -317,7 +368,7 @@ class DecisionService:
                         job_id,
                         attempt=attempt,
                         prompt_version=prompt_ver,
-                        min_remaining=1,
+                        min_remaining=1, context=decision_context,
                     )
                     if call_id is None:
                         logger.info(
@@ -400,10 +451,10 @@ class DecisionService:
                 if self.retry_backoff_seconds > 0:
                     await asyncio.sleep(self.retry_backoff_seconds * attempt)
                 continue
-            return _attach_plan(await self.rule.decide(decision_context))
+            return _attach_plan(await self._transient(decision_context))
 
         if response is None:
-            return _attach_plan(await self.rule.decide(decision_context))
+            return _attach_plan(await self._transient(decision_context))
 
         try:
             outcome = strategy.parse_response(response, decision_context)
@@ -417,7 +468,7 @@ class DecisionService:
                     await self.budget.mark_invalid_output(last_call_id, err.error_code)
                 except Exception:
                     logger.warning("Failed to annotate invalid_model_output on call_id=%s", last_call_id)
-            return _attach_plan(await self.rule.decide(decision_context))
+            return _attach_plan(await self._transient(decision_context))
 
         if outcome.importance_updates and self.importance_writer is not None:
             try:
@@ -430,4 +481,6 @@ class DecisionService:
                     decision_context.run_id, decision_context.agent_id,
                 )
 
+        if context.campus_clock and context.consecutive_failures >= 3:
+            logger.info("campus_recovered agent=%s", context.agent_id)
         return _attach_plan(outcome.proposal)

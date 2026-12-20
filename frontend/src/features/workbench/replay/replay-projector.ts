@@ -3,8 +3,10 @@
  * Mirrors backend `app/domain/replay_projector.py` so Stage 6-10 events can
  * register handlers cleanly without rewriting the playback engine.
  */
+import { campusTime } from '../campus-time.ts';
 import type { MapPublicView } from '../../../api/maps.ts';
 import type {
+  AgentScheduleItem,
   AgentSummary,
   Decision,
   DomainEvent,
@@ -34,6 +36,7 @@ interface ActiveConversationTrack {
 
 interface ProjectedAgentMutable {
   agent: AgentSummary;
+  schedule?: AgentScheduleItem[];
   activeActionType: 'MOVE' | 'TALK' | 'WAIT' | 'JOIN_ACTIVITY' | null;
   activeActionId: string | null;
   activeConversation: ActiveConversationTrack | null;
@@ -120,6 +123,7 @@ function cloneAgentMutable(src: ProjectedAgentMutable): ProjectedAgentMutable {
         : null,
       last_decision: src.agent.last_decision ? { ...src.agent.last_decision } : null,
     },
+    schedule: src.schedule?.slice(),
     activeActionType: src.activeActionType,
     activeActionId: src.activeActionId,
     activeConversation: src.activeConversation ? { ...src.activeConversation } : null,
@@ -165,6 +169,7 @@ export function mutableStateFromRunView(run: RunState): MutableReplayState {
         action: agent.action ? { ...agent.action } : null,
         last_decision: agent.last_decision ? { ...agent.last_decision } : null,
       },
+      schedule: run.replay_schedules?.[agent.agent_id]?.slice(),
       activeActionType: agent.action ? 'MOVE' : null,
       activeActionId: agent.action?.action_id ?? null,
       activeConversation: agent.chatting_with
@@ -194,6 +199,9 @@ export function mutableStateFromRunView(run: RunState): MutableReplayState {
 }
 
 function clearAction(entry: ProjectedAgentMutable): void {
+  entry.agent.is_sleeping = false;
+  entry.agent.expected_wake_at_sim_time_ms = null;
+  entry.agent.activity_kind = null;
   entry.activeActionType = null;
   entry.activeActionId = null;
   entry.agent.action = null;
@@ -357,7 +365,34 @@ export function createDefaultReplayProjector(): ReplayProjectorRegistry {
     }
     if ('message' in event.payload) decision.message = asString(event.payload.message);
     entry.agent.last_decision = decision;
-    if (action !== 'MOVE' || decision.target !== entry.agent.action?.to_location_id) {
+    const delta = event.payload.schedule_delta;
+    if (delta && typeof delta === 'object' && !Array.isArray(delta)) {
+      entry.agent.decision_status = { status: 'idle', source, summary: decision.summary, error_code: null };
+      const pending = new Map(entry.schedule?.map(item => [item.schedule_id, item]));
+      if (Array.isArray(delta.remove)) {
+        for (const id of delta.remove) if (typeof id === 'string') pending.delete(id);
+      }
+      if (Array.isArray(delta.upsert)) {
+        for (const raw of delta.upsert) {
+          if (!raw || typeof raw !== 'object' || Array.isArray(raw)) continue;
+          const id = asString(raw.schedule_id);
+          const target = asString(raw.target_location_id);
+          const at = asNumber(raw.at_sim_time_ms);
+          if (id && target && at !== null) pending.set(id, {
+            schedule_id: id, at_sim_time_ms: at, target_location_id: target,
+            target_location_name: state.locations.get(target)?.name,
+            description: asString(raw.description) ?? '',
+            priority: raw.priority === 'high' || raw.priority === 'low' ? raw.priority : 'normal',
+            source: raw.source === 'plan' || raw.source === 'adjusted' ? raw.source : 'initial',
+          });
+        }
+      }
+      entry.schedule = [...pending.values()].sort((a, b) => a.at_sim_time_ms - b.at_sim_time_ms
+        || (a.schedule_id < b.schedule_id ? -1 : a.schedule_id > b.schedule_id ? 1 : 0));
+    }
+    if (typeof event.payload.plan_version === 'number') {
+      entry.agent.plan_version = event.payload.plan_version;
+    } else if (action !== 'MOVE' || decision.target !== entry.agent.action?.to_location_id) {
       entry.agent.plan_version += 1;
     }
 
@@ -439,6 +474,9 @@ export function createDefaultReplayProjector(): ReplayProjectorRegistry {
     }
 
     const actionKind = rawType === 'JOIN_ACTIVITY' ? 'JOIN_ACTIVITY' : 'WAIT';
+    entry.agent.activity_kind = actionKind === 'WAIT' ? asString(event.payload.activity_kind) ?? 'other' : null;
+    entry.agent.is_sleeping = entry.agent.activity_kind === 'sleep';
+    entry.agent.expected_wake_at_sim_time_ms = entry.agent.is_sleeping ? endsAtMs : null;
     entry.activeActionType = actionKind;
     entry.activeActionId = actionId;
     entry.agent.action = null;
@@ -463,6 +501,9 @@ export function createDefaultReplayProjector(): ReplayProjectorRegistry {
     const entry = state.agents.get(agentId);
     if (!entry) return;
     const locId = asString(event.payload.location_id);
+    if (entry.schedule && event.payload.schedule_id) {
+      entry.schedule = entry.schedule.filter(s => s.schedule_id !== event.payload.schedule_id);
+    }
     const destLoc = locId ? state.locations.get(locId) : undefined;
     if (entry.agent.action) {
       const arrivedPos = movePosition(entry.agent.action, event.sim_time_ms);
@@ -600,7 +641,7 @@ function materializeRunState(
     return {
       ...entry.agent,
       position,
-      current_goal: entry.agent.action?.to_location_id ?? entry.agent.current_goal,
+      current_goal: entry.agent.action?.to_location_id ?? (entry.schedule ? entry.schedule[0]?.target_location_id ?? null : entry.agent.current_goal),
       chatting_with: chattingWith,
     };
   });
@@ -608,6 +649,10 @@ function materializeRunState(
   return {
     ...template,
     status: state.status,
+    ...(template.campus_clock ? {
+      campus_time: campusTime(template.campus_clock, targetTimeMs),
+      replay_schedules: Object.fromEntries([...state.agents].map(([id, a]) => [id, a.schedule?.slice() ?? []])),
+    } : {}),
     sim_time_ms: targetTimeMs,
     last_seq: state.lastSeq,
     run_epoch: state.runEpoch,

@@ -77,8 +77,12 @@ def _drafts_to_events(world: CampusWorld, drafts, *, start_seq: int) -> list[Dom
     return events
 
 
-def _make_world(preset: str, run_id: str = "run-stage6") -> tuple[CampusWorld, dict]:
+def _make_world(preset: str, run_id: str = "run-stage6", *, legacy=False) -> tuple[CampusWorld, dict]:
     config = default_v3_config(preset=preset)
+    if legacy:
+        config.pop("campus_clock")
+        config["budget"]["max_model_requests"] = 1200
+        next(a for a in config["agents"] if a["agent_id"] == "chen-yu")["initial_location_id"] = "dorm-grad-201-study"
     initial = ReplayWorldState.from_config_snapshot(run_id, config)
     world = CampusWorld(
         run_id=run_id,
@@ -124,7 +128,7 @@ async def test_maps_and_tsinghua_templates_http_contract(client):
     assert sum(1 for spot in body["spots"] if spot.get("info_text")) == 13
 
     for preset_name, expected_mode, expected_budget in (
-        ("tsinghua17_hybrid", "hybrid", 1200),
+        ("tsinghua17_hybrid", "hybrid", 2000),
         ("tsinghua17", "rule", 0),
     ):
         resp = await client.get(f"/templates/campus-v3?preset={preset_name}")
@@ -346,7 +350,7 @@ def _run_view(state: ReplayWorldState, sampled_at):
 
 
 def test_repeat_and_zero_distance_redirect_match_snapshot_and_full_event_fold():
-    world, config = _make_world("tsinghua17_hybrid")
+    world, config = _make_world("tsinghua17_hybrid", legacy=True)
     agent = world.agents["chen-yu"]
     folded = ReplayWorldState.from_config_snapshot(world.run_id, config)
 

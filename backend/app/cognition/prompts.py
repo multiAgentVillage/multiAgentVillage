@@ -1,4 +1,7 @@
 """Unified compact JSON prompt builder, Stage 1 planner prompt, and tolerant-metadata parsers."""
+from typing import get_args
+from app.cognition.campus_prompts import campus_prompts
+from app.domain.decisions import ActivityKind
 from dataclasses import dataclass
 import json
 import re
@@ -121,6 +124,8 @@ def _format_schedule_lines(context: DecisionContext) -> list[str]:
 
 def build_plan_prompts(context: DecisionContext) -> tuple[str, str]:
     """Build compact (system_prompt, user_prompt) for Stage 1 dedicated batch schedule planning."""
+    if context.campus_clock:
+        return campus_prompts(context, planning=True)
     total_char_budget = max(1200, int(context.max_input_tokens_per_call * 1.7))
     user_budget = max(600, total_char_budget - len(_PLAN_SYSTEM_PROMPT))
 
@@ -188,7 +193,7 @@ def build_plan_request(context: DecisionContext) -> ModelRequest:
     return ModelRequest(
         system_prompt=system_prompt,
         prompt=user_prompt,
-        max_output_tokens=min(context.max_output_tokens_per_call, PLAN_MAX_OUTPUT_TOKENS),
+        max_output_tokens=min(context.max_output_tokens_per_call, 2048 if context.campus_clock else PLAN_MAX_OUTPUT_TOKENS),
         json_mode=True,
         temperature=0.7,
     )
@@ -197,6 +202,8 @@ def build_plan_request(context: DecisionContext) -> ModelRequest:
 def build_decision_prompts(context: DecisionContext) -> tuple[str, str]:
     """Build compact (system_prompt, user_prompt) respecting max_input_tokens_per_call."""
     # Conservative Chinese/English mixed char budget (~1.7 chars/token).
+    if context.campus_clock:
+        return campus_prompts(context, planning=False)
     total_char_budget = max(1200, int(context.max_input_tokens_per_call * 1.7))
     user_budget = max(600, total_char_budget - len(_SYSTEM_PROMPT))
 
@@ -313,7 +320,7 @@ def build_decision_request(context: DecisionContext) -> ModelRequest:
     return ModelRequest(
         system_prompt=system_prompt,
         prompt=user_prompt,
-        max_output_tokens=context.max_output_tokens_per_call,
+        max_output_tokens=min(768, context.max_output_tokens_per_call) if context.campus_clock else context.max_output_tokens_per_call,
         json_mode=True,
         temperature=0.7,
     )
@@ -352,7 +359,22 @@ def _clean_text(value: object, max_chars: int) -> str | None:
     return stripped
 
 
-def _parse_future_time_ms(entry: dict, sim_time_ms: int) -> int | None:
+def _parse_future_time_ms(entry: dict, sim_time_ms: int, clock=None) -> int | None:
+    if clock:
+        if ("at" in entry) == ("after_minutes" in entry):
+            return None
+        try:
+            if "at" in entry:
+                at = clock.at(entry["at"])
+            else:
+                minutes = entry["after_minutes"]
+                if type(minutes) is not int or minutes < 1:
+                    return None
+                at = sim_time_ms + clock.duration(minutes)
+                clock.now(at)
+            return at if at > sim_time_ms else None
+        except (ValueError, OverflowError):
+            return None
     """Prefer relative after_seconds clamped to [15s, 600s]; tolerantly accept valid future at_sim_time_ms."""
     min_ms = sim_time_ms + MIN_SCHEDULE_LEAD_SECONDS * 1000
     max_ms = sim_time_ms + MAX_SCHEDULE_HORIZON_SECONDS * 1000
@@ -379,18 +401,20 @@ def parse_llm_plan(raw_text: str, context: DecisionContext) -> tuple[ScheduleUpd
     data = _extract_json_object(raw_text)
     raw_items = data.get("schedule_items")
     if not isinstance(raw_items, list):
+        if context.campus_clock:
+            raise InvalidModelOutput("missing schedule_items")
         return ()
     open_location_ids = {loc.location_id for loc in context.known_locations if loc.is_open}
     updates: list[ScheduleUpdate] = []
     for entry in raw_items:
-        if len(updates) >= MAX_PLAN_ITEMS:
+        if len(updates) >= (20 if context.campus_clock else MAX_PLAN_ITEMS):
             break
         if not isinstance(entry, dict):
             continue
         target = entry.get("target_location_id")
         if not isinstance(target, str) or target.strip() not in open_location_ids:
             continue
-        at_ms = _parse_future_time_ms(entry, context.sim_time_ms)
+        at_ms = _parse_future_time_ms(entry, context.sim_time_ms, context.campus_clock)
         if at_ms is None:
             continue
         description = _clean_text(entry.get("description"), MAX_SCHEDULE_DESCRIPTION_CHARS) or ""
@@ -404,6 +428,8 @@ def parse_llm_plan(raw_text: str, context: DecisionContext) -> tuple[ScheduleUpd
             priority=priority,
             source="plan",
         ))
+    if context.campus_clock and raw_items and not updates:
+        raise InvalidModelOutput("no valid schedule items")
     return tuple(updates)
 
 
@@ -415,7 +441,7 @@ def _parse_schedule_updates(raw: object, context: DecisionContext) -> tuple[Sche
     allowed_ids = {item.schedule_id for item in context.pending_schedules()}
     updates: list[ScheduleUpdate] = []
     for entry in raw:
-        if len(updates) >= MAX_SCHEDULE_UPDATES_PER_DECISION:
+        if len(updates) >= (10 if context.campus_clock else MAX_SCHEDULE_UPDATES_PER_DECISION):
             break
         if not isinstance(entry, dict):
             continue
@@ -427,7 +453,7 @@ def _parse_schedule_updates(raw: object, context: DecisionContext) -> tuple[Sche
             target = entry.get("target_location_id")
             if not isinstance(target, str) or target.strip() not in open_location_ids:
                 continue
-            at_ms = _parse_future_time_ms(entry, context.sim_time_ms)
+            at_ms = _parse_future_time_ms(entry, context.sim_time_ms, context.campus_clock)
             if at_ms is None:
                 continue
             new_id = f"dyn-{uuid4().hex[:10]}"
@@ -452,7 +478,9 @@ def _parse_schedule_updates(raw: object, context: DecisionContext) -> tuple[Sche
                 if not isinstance(raw_target, str) or raw_target.strip() not in open_location_ids:
                     continue
                 target_val = raw_target.strip()
-            at_ms = _parse_future_time_ms(entry, context.sim_time_ms)
+            at_ms = _parse_future_time_ms(entry, context.sim_time_ms, context.campus_clock)
+            if context.campus_clock and ("at" in entry or "after_minutes" in entry) and at_ms is None:
+                continue
             desc = _clean_text(entry.get("description"), MAX_SCHEDULE_DESCRIPTION_CHARS) if "description" in entry else None
             prio = _parse_priority(entry.get("priority")) if "priority" in entry else None
             if target_val is None and at_ms is None and desc is None and prio is None:
@@ -508,6 +536,15 @@ def parse_llm_decision(raw_text: str, context: DecisionContext) -> ParsedLLMDeci
     """Strict-core + tolerant-metadata parser matching v3-contracts.md §6.3."""
     data = _extract_json_object(raw_text)
 
+    clock = context.campus_clock
+    continuing = clock and data.get("continue_current") is True
+    if continuing:
+        current = context.ongoing_action
+        if not current or current.activity_kind == "sleep" or current.ends_at_ms <= context.sim_time_ms:
+            raise InvalidModelOutput("no ongoing action to continue")
+        if any(k in data for k in ("until", "duration_minutes")):
+            raise InvalidModelOutput("continuation preserves deadline")
+        data = {**data, "action": current.type, "target": current.activity_id}
     raw_action = data.get("action")
     if not isinstance(raw_action, str):
         raise InvalidModelOutput("missing or invalid action")
@@ -606,6 +643,35 @@ def parse_llm_decision(raw_text: str, context: DecisionContext) -> ParsedLLMDeci
         if context.location_id is not None:
             location_note = _clean_text(data.get("location_note"), MAX_LOCATION_NOTE_CHARS)
 
+    kind = until = None
+    if clock and action in (ActionType.WAIT, ActionType.JOIN_ACTIVITY):
+        duration_ms = None
+        if action == ActionType.WAIT:
+            kind = data.get("activity_kind", "other")
+            if kind not in get_args(ActivityKind):
+                raise InvalidModelOutput("invalid activity_kind")
+        if "until" in data and "duration_minutes" in data:
+            raise InvalidModelOutput("conflicting duration fields")
+        if "until" in data:
+            try:
+                until = clock.at(data["until"])
+            except (ValueError, OverflowError) as error:
+                raise InvalidModelOutput("invalid deadline") from error
+            if not 0 < until - context.sim_time_ms <= clock.duration(1440):
+                raise InvalidModelOutput("deadline outside action window")
+        elif "duration_minutes" in data:
+            minutes = data["duration_minutes"]
+            if type(minutes) is not int or not 1 <= minutes <= 1440:
+                raise InvalidModelOutput("invalid duration")
+            duration_ms = clock.duration(minutes)
+        elif kind == "sleep":
+            raise InvalidModelOutput("sleep requires an explicit duration")
+        elif kind and not continuing:
+            duration_ms = clock.duration(30)
+        if continuing:
+            kind = None
+            location_note = None
+
     # Tolerant metadata normalization
     allowed_memory_ids = {mem.memory_id for mem in context.retrieved_memories}
     raw_refs = data.get("memory_refs")
@@ -644,6 +710,9 @@ def parse_llm_decision(raw_text: str, context: DecisionContext) -> ParsedLLMDeci
         activity_description=activity_description,
         emoji=emoji,
         duration_ms=duration_ms,
+        until_sim_time_ms=until,
+        activity_kind=kind,
+        continue_current=context.ongoing_action.action_id if continuing else None,
         location_note=location_note,
         schedule_updates=schedule_updates,
     )

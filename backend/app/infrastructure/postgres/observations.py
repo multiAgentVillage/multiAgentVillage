@@ -6,10 +6,54 @@ from sqlalchemy import select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from app.cognition.perception import EXPERIENCE_EVENTS
+from app.domain.campus_clock import clock_for
 from app.domain.events import DomainEvent, EventType
 from app.infrastructure.postgres.models import AgentState, ConsumerReceipt, EventRecord, Memory, Run
 
 logger = logging.getLogger(__name__)
+
+
+def experience_row(config: dict, event: DomainEvent) -> dict | None:
+    info = event.payload.get("experience")
+    clock = clock_for(config)
+    if event.type not in EXPERIENCE_EVENTS or not info or not clock:
+        return None
+    agent_id = event.payload["agent_id"]
+    kind = info.get("activity_kind") or info["type"]
+    start, end = info["started_at_ms"], info["ended_at_ms"]
+    location = info.get("location_id")
+    interrupted = event.type == EventType.ACTION_INTERRUPTED
+    if kind == "MOVE":
+        origin, goal = info["from_location_id"], info["to_location_id"]
+        subject = f"从{origin}前往{goal}" if interrupted else f"从{origin}抵达{goal}"
+    elif kind == "TALK":
+        subject = f"在{location}参与交谈"
+    else:
+        subject = f"在{location}{info.get('description') or kind}"
+    result = f"中断（{event.payload.get('reason')}）" if interrupted else "完成"
+    importance = {"MOVE": 2, "meal": 4, "study": 4, "work": 4, "sleep": 5, "JOIN_ACTIVITY": 5}.get(kind, 3)
+    return {
+        "memory_id": "mem-" + str(uuid5(NAMESPACE_URL, f"{event.event_id}:{agent_id}:experience")),
+        "agent_id": agent_id, "source_event_id": event.event_id, "run_id": event.run_id,
+        "sim_time_ms": end, "importance": importance, "topics": ["experience", kind],
+        "content": (f"{clock.format(start)} 至 {clock.format(end)}，{subject}，"
+                    f"历时约{clock.minutes(end-start)}分钟，{result}。"),
+    }
+
+
+async def ensure_experiences(session: AsyncSession, run: Run, agent_id: str) -> None:
+    """Close the outbox lag gap through this context's shared-lock event watermark."""
+    missing = (await session.scalars(select(EventRecord).where(
+        EventRecord.run_id == run.run_id, EventRecord.seq <= run.last_seq,
+        EventRecord.type.in_([t.value for t in EXPERIENCE_EVENTS]),
+        EventRecord.payload["agent_id"].astext == agent_id,
+        EventRecord.payload.has_key("experience"),
+        ~select(Memory.memory_id).where(Memory.run_id == run.run_id, Memory.agent_id == agent_id,
+                                        Memory.source_event_id == EventRecord.event_id).exists(),
+    ).order_by(EventRecord.seq))).all()
+    for record in missing:
+        await ensure_event_memories(session, run, DomainEvent.model_validate(record, from_attributes=True))
 
 
 async def ensure_event_memories(
@@ -27,7 +71,10 @@ async def ensure_event_memories(
     }
     rows: list[dict] = []
 
-    if event.type == EventType.RUN_STARTED:
+    if event.type in EXPERIENCE_EVENTS:
+        if row := experience_row(run.config_snapshot, event):
+            rows.append(row)
+    elif event.type == EventType.RUN_STARTED:
         agent_ids_in_run = set((await session.scalars(
             select(AgentState.agent_id).where(AgentState.run_id == event.run_id),
         )).all())
@@ -54,7 +101,7 @@ async def ensure_event_memories(
         content = event.payload.get("content")
         if not isinstance(content, str) or not content.strip():
             raise ValueError("notice content is required")
-        target_ids = notice_agent_ids
+        target_ids = event.payload.get("perceived_agent_ids", notice_agent_ids)
         if target_ids is None:
             raw_audience = event.payload.get("recipient_agent_ids")
             if isinstance(raw_audience, (list, tuple)):

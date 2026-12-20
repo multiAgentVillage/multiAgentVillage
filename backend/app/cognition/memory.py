@@ -153,6 +153,7 @@ class MemoryRetriever:
         candidates: Sequence[CandidateMemory],
         trigger_event_id: str | None = None,
         model_allowed: bool = False,
+        campus_day_ms: int | None = None,
     ) -> tuple[MemoryRefView, ...]:
         if not candidates:
             return ()
@@ -215,7 +216,7 @@ class MemoryRetriever:
         query_terms = tokenize_terms(query_text)
         scored: list[tuple[float, CandidateMemory]] = []
         for item in candidates:
-            recency = recency_decay(sim_time_ms - item.sim_time_ms)
+            recency = recency_decay(sim_time_ms - item.sim_time_ms, half_life_ms=campus_day_ms or DEFAULT_HALF_LIFE_MS)
             importance_norm = min(10, max(0, item.importance)) / 10.0
             lexical = topic_overlap(item.topics, item.content, query_terms)
             mem_vec = fresh_vectors.get(item.memory_id)
@@ -253,6 +254,15 @@ class MemoryRetriever:
                     selected = all_new[: self.top_k]
                 else:
                     selected = all_new + keep_old[: self.top_k - len(all_new)]
+
+        if campus_day_ms:
+            ordered = sorted(candidates, key=lambda m: (-m.seq, m.memory_id))
+            recent = [m for m in ordered if "experience" in m.topics][:4]
+            trigger = [m for m in ordered if m.source_event_id == trigger_event_id]
+            unique = {}
+            for m in (*recent, *trigger, *(item for _, item in scored)):
+                unique.setdefault(m.memory_id, m)
+            selected = list(unique.values())[:12]
 
         return tuple(
             MemoryRefView(

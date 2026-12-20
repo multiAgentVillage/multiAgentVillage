@@ -13,47 +13,16 @@ import {
   listExperiments,
   replaceExperiment,
 } from '../../api/experiments';
-import type { AgentConfig, CampusConfig, Experiment, ExperimentCreation, ExperimentInput, RunCreation } from '../../api/experiments';
-import type { RunSummary } from '../../api/simulation';
+import type { Experiment, ExperimentCreation, RunCreation } from '../../api/experiments';
+import { experimentInput, makeDraft, type AgentDraft, type EditorDraft } from './experiment-draft';
+import { campusTime, retimeActivity, simulationTime } from './campus-time';
+import type { CampusClock, RunSummary } from '../../api/simulation';
 import { newRequestId } from './event-state';
 import { AVAILABLE_SPRITE_OPTIONS } from './map/asset-registry';
 import { readSession, writeSession } from './session';
 
-interface AgentDraft extends Omit<AgentConfig, 'interests' | 'goals' | 'initial_memories'> {
-  interests: string;
-  goals: string;
-  initial_memories: string;
-}
-interface EditorDraft { config: CampusConfig; name: string; agents: AgentDraft[]; experimentId?: string }
-
 const createExperimentKey = 'campus-w2-create-experiment';
 const createRunKey = 'campus-w2-create-run';
-
-function makeDraft(config: CampusConfig, name: string, experimentId?: string): EditorDraft {
-  return { config, name, experimentId, agents: config.agents.map((agent) => ({
-    ...agent,
-    interests: agent.interests.join('\n'),
-    goals: agent.goals.join('\n'),
-    initial_memories: (agent.initial_memories ?? []).join('\n'),
-  })) };
-}
-
-function experimentInput(draft: EditorDraft): ExperimentInput {
-  const lines = (value: string) => value.split('\n').map((part) => part.trim()).filter(Boolean);
-  const isV3 = draft.config.schema_version === 3;
-  return {
-    name: draft.name,
-    config: { ...draft.config, name: draft.name, agents: draft.agents.map((agent) => {
-      const { initial_memories: rawMemories, ...rest } = agent;
-      return {
-        ...rest,
-        interests: lines(agent.interests),
-        goals: lines(agent.goals),
-        ...(isV3 ? { initial_memories: lines(rawMemories) } : {}),
-      };
-    }) },
-  };
-}
 
 function errorMessage(error: unknown) {
   return error instanceof Error ? error.message : '暂时无法完成操作。';
@@ -201,6 +170,21 @@ export function ExperimentEditor({ onRunCreated }: { onRunCreated: (run: RunSumm
     setDirty(true);
   }
 
+  const clock = draft?.config.schema_version === 3 ? draft.config.campus_clock : null;
+  function changeClock(next: CampusClock) {
+    if (!clock || !draft || draft.config.schema_version !== 3 || next.start_at.length !== 16
+      || !Number.isInteger(next.time_multiplier) || next.time_multiplier < 1 || next.time_multiplier > 120) return;
+    const activities = draft.config.activities.map(item => retimeActivity(item, clock, next));
+    const agents = draft.agents.map(a => ({ ...a, schedule: a.schedule.map(s => ({
+      ...s, at_sim_time_ms: s.at_sim_time_ms === null ? null : simulationTime(next, campusTime(clock, s.at_sim_time_ms)),
+    })) }));
+    if (activities.some(a => a.starts_at_ms < 0) || agents.some(a => a.schedule.some(s => (s.at_sim_time_ms ?? 0) < 0))) {
+      setMessage({ type: 'warning', text: '已有活动或日程早于新起始时间，请先调整安排。' });
+      return;
+    }
+    setDraft({ ...draft, agents, config: { ...draft.config, campus_clock: next, activities } });
+    setDirty(true);
+  }
   const locked = Boolean(busy || createAttempt || runAttempt);
   const agent = draft?.agents[agentIndex];
   const locationOptions = draft?.config.locations.map(({ location_id, name }) => ({ value: location_id, label: name }));
@@ -290,6 +274,21 @@ export function ExperimentEditor({ onRunCreated }: { onRunCreated: (run: RunSumm
         </Form.Item>
         {draft.config.schema_version === 3 && (
           <div className="editor-fields">
+            {clock && <>
+              <Form.Item label="校园起始时间">
+                <Input type="datetime-local" value={clock.start_at} disabled={locked}
+                  onChange={event => changeClock({ ...clock, start_at: event.target.value })} />
+              </Form.Item>
+              <Form.Item label="校园倍率（1–120）">
+                <Input type="number" min={1} max={120} disabled={locked} value={clock.time_multiplier}
+                  onChange={event => changeClock({ ...clock, time_multiplier: Number(event.target.value) })} />
+              </Form.Item>
+              <Typography.Paragraph type="secondary">
+                {draft.config.activities.map(a => <span key={a.activity_id}>{a.name} {campusTime(clock, a.starts_at_ms).replace('T', ' ')}–{campusTime(clock, a.ends_at_ms).replace('T', ' ')}<br /></span>)}
+              </Typography.Paragraph>
+              {draft.config.simulation_mode === 'hybrid' && draft.config.budget.max_output_tokens_per_call < 2048 &&
+                <Alert type="warning" message="输出上限低于 2048 Token，较长规划可能被截断。" />}
+            </>}
             <Form.Item label="决策模式" htmlFor="v3-simulation-mode" help={fieldError('simulation_mode')}>
               <Select
                 id="v3-simulation-mode"
@@ -421,12 +420,13 @@ export function ExperimentEditor({ onRunCreated }: { onRunCreated: (run: RunSumm
         {!agent.schedule.length && <Typography.Paragraph type="secondary">该角色没有日程。</Typography.Paragraph>}
         {agent.schedule.map((item, index) => (
           <div className="schedule-row" key={item.schedule_id ?? `new-${index}`}>
-            <Form.Item label="出发时间（仿真毫秒）" htmlFor={`schedule-time-${index}`}
+            <Form.Item label={clock ? '校园出发时间' : '出发时间（仿真毫秒）'} htmlFor={`schedule-time-${index}`}
               help={agentError('schedule', index, 'at_sim_time_ms')} validateStatus={agentError('schedule', index, 'at_sim_time_ms') ? 'error' : undefined}>
-              <Input id={`schedule-time-${index}`} data-testid={`schedule-time-${index}`} type="number" value={item.at_sim_time_ms ?? ''} disabled={locked}
+              <Input id={`schedule-time-${index}`} data-testid={`schedule-time-${index}`} type={clock ? 'datetime-local' : 'number'}
+                min={clock?.start_at} value={clock && item.at_sim_time_ms != null ? campusTime(clock, item.at_sim_time_ms) : item.at_sim_time_ms ?? ''} disabled={locked}
                 onChange={(event) => {
                   const value = event.target.value;
-                  updateAgent({ schedule: agent.schedule.map((row, i) => i === index ? { ...row, at_sim_time_ms: value === '' ? null : Number(value) } : row) });
+                  updateAgent({ schedule: agent.schedule.map((row, i) => i === index ? { ...row, at_sim_time_ms: value === '' ? null : clock ? simulationTime(clock, value) : Number(value) } : row) });
                 }} />
             </Form.Item>
             <Form.Item label="目的地" htmlFor={`schedule-target-${index}`}

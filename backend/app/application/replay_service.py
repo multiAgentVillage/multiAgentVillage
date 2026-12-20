@@ -4,6 +4,7 @@ from __future__ import annotations
 from datetime import datetime, timezone
 from typing import Any, Protocol
 
+from app.domain.campus_clock import clock_for, routine_view
 from app.application.workbench import (
     AgentDetail,
     AgentScheduleView,
@@ -17,6 +18,7 @@ from app.application.workbench import (
     RunBudgetView,
     RunView,
     SnapshotCursorView,
+    committed_status,
 )
 from app.domain.campus_world import CampusWorld, normalize_schedule_item
 from app.domain.events import DomainEvent
@@ -211,6 +213,8 @@ def _agent_view(
     if tier not in ("core", "background"):
         tier = "core"
     return AgentView(
+        **routine_view(agent),
+        decision_status=committed_status(agent.plan, campus=bool(state.config_snapshot.get("campus_clock"))),
         agent_id=agent.agent_id,
         name=str(profile.get("name", agent.agent_id)),
         location_id=agent.location_id,
@@ -288,6 +292,13 @@ def project_state_to_run_view(
         for act in sorted(state.activities.values(), key=lambda item: (item.starts_at_ms, item.activity_id))
     ]
     return RunView(
+        replay_schedules={
+            a["agent_id"]: [item.model_dump() for item in _pending_schedule_views(
+                state.agents[a["agent_id"]], a, location_configs
+            )] for a in config["agents"]
+        } if clock_for(config) else None,
+        campus_clock=clock_for(config),
+        campus_time=clock.format(target_sim_time_ms) if (clock := clock_for(config)) else None,
         run_id=header.run_id,
         experiment_id=header.experiment_id,
         name=header.name,
@@ -353,6 +364,10 @@ class ReplayService:
         max_seq = header.last_seq
         if seq is not None:
             target_seq = max(0, min(seq, max_seq))
+            if sim_time_ms is not None:
+                target_seq = min(target_seq, await self.source.resolve_seq_at_time(
+                    run_id, max(0, sim_time_ms), max_seq=max_seq,
+                ))
         elif sim_time_ms is not None:
             target_seq = await self.source.resolve_seq_at_time(
                 run_id, max(0, sim_time_ms), max_seq=max_seq,
@@ -507,6 +522,6 @@ class ReplayService:
         schedule_views = _pending_schedule_views(agent, profile, location_configs) if rule_enabled else ()
         return AgentDetail(
             **actor.model_dump(),
-            memories=memories,
+            memories=tuple(m for m in memories if m.sim_time_ms <= target_time_ms),
             schedule=schedule_views,
         )

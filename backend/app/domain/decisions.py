@@ -4,8 +4,12 @@ from typing import Literal
 
 from pydantic import Field, StrictBool, StrictStr, model_validator
 
+from app.domain.campus_clock import CampusClock, MealHours
 from app.domain.configuration import BoundedId, PositionConfig
 from app.domain.contract_types import ContractModel, Identifier, NonNegativeInt, PositiveInt
+
+
+ActivityKind = Literal["sleep", "rest", "meal", "wash", "study", "work", "leisure", "other"]
 
 
 class ActionType(StrEnum):
@@ -35,6 +39,7 @@ class ScheduleUpdate(ContractModel):
 
 
 class OngoingStationaryAction(ContractModel):
+    activity_kind: ActivityKind | None = None
     action_id: Identifier
     type: Literal["WAIT", "JOIN_ACTIVITY"]
     description: StrictStr | None = None
@@ -165,6 +170,19 @@ class DecisionContext(ContractModel):
     max_input_tokens_per_call: PositiveInt = 3000
     max_output_tokens_per_call: PositiveInt = 400
 
+    campus_clock: CampusClock | None = None
+    meal_hours: MealHours | None = None
+    map_id: str | None = None
+    initial_location_id: str | None = None
+    seed: int = 0
+    last_routine_step: str | None = None
+    missed_until_ms: NonNegativeInt | None = None
+    planning_attempts: int = 0
+    planning_ready_at: int = 0
+    daily_plan_done: bool = False
+    consecutive_failures: int = 0
+    probe_at: int = 0
+
     def pending_schedules(self, excluding: str | None = None) -> tuple[RuleScheduleItem, ...]:
         handled = {*self.completed_schedule_ids, *self.superseded_schedule_ids, self.active_schedule_id, excluding}
         return tuple(sorted(
@@ -197,6 +215,10 @@ class ActionProposal(ContractModel):
     activity_description: StrictStr | None = None
     emoji: StrictStr | None = None
     duration_ms: PositiveInt | None = None
+    until_sim_time_ms: PositiveInt | None = None
+    activity_kind: ActivityKind | None = None
+    continue_current: Identifier | None = None
+    routine_step: str | None = None
     location_note: StrictStr | None = None
     # --- Stage 3.5 optional dynamic schedule updates (defaults preserve W2/rule compatibility) ---
     schedule_updates: tuple[ScheduleUpdate, ...] = ()

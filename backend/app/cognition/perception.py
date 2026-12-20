@@ -1,7 +1,9 @@
 """Event perception: determine which agents observe authoritative events."""
 from app.domain.events import DomainEvent, EventType
 
+EXPERIENCE_EVENTS = (EventType.AGENT_ARRIVED, EventType.ACTION_COMPLETED, EventType.ACTION_INTERRUPTED)
 MEMORY_EVENTS = (
+    *EXPERIENCE_EVENTS,
     EventType.RUN_STARTED,
     EventType.NOTICE_PUBLISHED,
     EventType.MESSAGE_DELIVERED,
@@ -12,6 +14,8 @@ MEMORY_EVENTS = (
 class PerceptionService:
     def visible_agents(self, event: DomainEvent) -> tuple[str, ...]:
         if event.type == EventType.NOTICE_PUBLISHED:
+            if "perceived_agent_ids" in event.payload:
+                return tuple(event.payload["perceived_agent_ids"])
             audience = event.payload.get("recipient_agent_ids")
             if not isinstance(audience, tuple) or not audience:
                 raise ValueError("NoticePublished must freeze its non-empty audience")
@@ -25,7 +29,7 @@ class PerceptionService:
             ]
             valid = [aid for aid in participants if isinstance(aid, str) and aid]
             return tuple(dict.fromkeys(valid))
-        if event.type == EventType.AGENT_OBSERVED:
+        if event.type == EventType.AGENT_OBSERVED or (event.type in EXPERIENCE_EVENTS and event.payload.get("experience")):
             agent_id = event.payload.get("agent_id")
             if isinstance(agent_id, str) and agent_id:
                 return (agent_id,)

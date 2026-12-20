@@ -1,3 +1,4 @@
+import { campusTime } from './campus-time';
 import { useQuery } from '@tanstack/react-query';
 import { Alert, Button, Card, Col, Empty, Input, Row, Segmented, Select, Space, Spin, Switch, Tag, Tooltip, Typography } from 'antd';
 import { useMemo, useState } from 'react';
@@ -778,7 +779,7 @@ export function Workbench({ runId }: { runId: string }) {
             )}
             {run.activities && run.activities.length > 0 && <Card title="校园活动">
               {run.activities.map((item) => <div className="activity-row" key={item.activity_id}>
-                <strong>{item.name}</strong><span>{locationLabel(run, item.location_id)} · {simTime(item.starts_at_ms)}–{simTime(item.ends_at_ms)}</span>
+                <strong>{item.name}</strong><span>{locationLabel(run, item.location_id)} · {run?.campus_clock ? campusTime(run.campus_clock, item.starts_at_ms).replace('T', ' ') : simTime(item.starts_at_ms)}–{run?.campus_clock ? campusTime(run.campus_clock, item.ends_at_ms).replace('T', ' ') : simTime(item.ends_at_ms)}</span>
               </div>)}
             </Card>}
             {selected && <Card title={isReplay ? `${selected.name}的参考日程` : `${selected.name}的后续日程`} extra={<Tag>{displayedAgentDetail?.schedule?.length ?? 0}条</Tag>}>
@@ -787,7 +788,7 @@ export function Workbench({ runId }: { runId: string }) {
                   : <ul className="memory-list" data-testid="agent-schedule-list">
                     {displayedAgentDetail.schedule.map((item) => <li key={item.schedule_id}>
                       <p>
-                        <strong>{simTime(item.at_sim_time_ms)}</strong>
+                        <strong>{run?.campus_clock ? campusTime(run.campus_clock, item.at_sim_time_ms).replace('T', ' ') : simTime(item.at_sim_time_ms)}</strong>
                         {' · '}
                         {item.target_location_name ?? locationLabel(run, item.target_location_id)}
                         {' '}
@@ -813,7 +814,7 @@ export function Workbench({ runId }: { runId: string }) {
                     {displayedAgentDetail.memories.map((memory) => <li key={memory.memory_id}>
                       <p>{memory.content}</p>
                       <span>
-                        {simTime(memory.sim_time_ms)}
+                        {run?.campus_clock ? campusTime(run.campus_clock, memory.sim_time_ms).replace('T', ' ') : simTime(memory.sim_time_ms)}
                         {typeof memory.importance === 'number' && memory.importance > 0 ? ` · 重要度 ${memory.importance}/10` : ''}
                         {' · 来源事件'}
                       </span>

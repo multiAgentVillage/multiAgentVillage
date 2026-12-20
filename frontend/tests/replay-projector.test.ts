@@ -1,3 +1,4 @@
+import { campusTime, simulationTime, retimeActivity } from '../src/features/workbench/campus-time.ts';
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type { DomainEvent, ReplayMeta, RunState } from '../src/api/simulation.ts';
@@ -487,4 +488,48 @@ test('projectAtSeq distinguishes multiple events sharing the exact same sim_time
   assert.equal(atSeq4.seq, 4);
   assert.equal(atSeq4.visibleEvents.length, 4);
   assert.equal(atSeq4.visibleEvents.at(-1)?.type, 'MessageDelivered');
+});
+
+test('Stage 7 clock arithmetic and preset activities are timezone independent', () => {
+  const base = { start_at: '2028-02-28T23:59', time_multiplier: 77, ms_per_tile: 160 };
+  assert.equal(simulationTime(base, '2028-02-29T00:00'), 780);
+  assert.equal(campusTime(base, 780), '2028-02-29T00:00');
+  const activity = { activity_id: 'tsinghua-lecture', location_id: 'loc-a', name: '讲座',
+    starts_at_ms: 180000, ends_at_ms: 270000 };
+  const prev = { ...base, start_at: '2026-09-07T06:00', time_multiplier: 60 };
+  const changed = retimeActivity(activity, prev, base);
+  assert.equal(campusTime(base, changed.starts_at_ms), '2028-02-29T09:00');
+  assert.equal(campusTime(base, changed.ends_at_ms), '2028-02-29T10:30');
+});
+
+test('Stage 7 calendar sleep and schedule deltas survive keyframe seeks at identical timestamps', () => {
+  const meta = makeMeta(120000, 5);
+  meta.initial_state.campus_clock = { start_at: '2026-09-07T23:00', time_multiplier: 60, ms_per_tile: 160 };
+  meta.initial_state.replay_schedules = { a1: [], a2: [] };
+  const item = { target_location_id: 'loc-b', schedule_id: 's1', at_sim_time_ms: 30000, source: 'plan' };
+  const decision = { agent_id: 'a1', action: 'WAIT', source: 'model', summary: '睡觉', plan_version: 1 };
+  const events = [
+    makeEvent(1, 'DecisionRecorded', 0, { ...decision, schedule_delta: { upsert: [item], remove: [] } }),
+    makeEvent(2, 'ActionStarted', 0, { agent_id: 'a1', action_id: 'sleep', activity_kind: 'sleep',
+      type: 'WAIT', started_at_ms: 0, ends_at_ms: 60000 }),
+    makeEvent(3, 'ActionCompleted', 60000, { agent_id: 'a1', action_id: 'sleep', type: 'WAIT' }),
+    makeEvent(4, 'DecisionRecorded', 60000, { ...decision, summary: '吃饭', plan_version: 2, schedule_delta: { remove: ['s1'] } }),
+    makeEvent(5, 'ActionStarted', 60000, { agent_id: 'a1', action_id: 'meal', type: 'WAIT', activity_kind: 'meal' }),
+  ];
+  for (const stride of [2, 250]) {
+    const store = new ReplayTimelineStore(meta, { keyframeStride: stride });
+    store.appendEvents(events);
+    const late = store.projectAtSeq(5).run;
+    assert.equal(late.campus_time, '2026-09-08T00:00');
+    assert.equal(late.agents[0].is_sleeping, false);
+    assert.equal(late.agents[0].activity_kind, 'meal');
+    assert.equal(late.agents[0].current_goal, null);
+    assert.equal(store.projectAtSeq(3).run.replay_schedules?.a1.length, 1);
+    const early = store.projectAtSeq(2).run.agents[0];
+    assert.equal(early.expected_wake_at_sim_time_ms, 60000);
+    assert.equal(early.is_sleeping, true);
+    assert.equal(early.decision_status?.summary, '睡觉');
+    assert.equal(late.agents[0].decision_status?.summary, '吃饭');
+    assert.equal(early.current_goal, 'loc-b');
+  }
 });

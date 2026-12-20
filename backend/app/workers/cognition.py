@@ -16,7 +16,7 @@ from app.workers.base import Loop, run_process
 from app.workers.consumers import run_cognition
 
 
-def build_cognition_loops(resources: Resources) -> tuple[Loop, ...]:
+def build_cognition_loops(resources: Resources, *, adapter: OpenAICompatibleProviderAdapter | None = None) -> tuple[Loop, ...]:
     settings = resources.settings
     sessions = resources.sessions
     memory_store = PostgresMemoryStore(sessions)
@@ -25,7 +25,7 @@ def build_cognition_loops(resources: Resources) -> tuple[Loop, ...]:
     llm_adapter: OpenAICompatibleProviderAdapter | None = None
     preferred_strategy: LLMDecisionStrategy | None = None
     if settings.llm_enabled:
-        llm_adapter = OpenAICompatibleProviderAdapter(
+        llm_adapter = adapter or OpenAICompatibleProviderAdapter(
             base_url=settings.llm_base_url,
             api_key=settings.llm_api_key.get_secret_value(),
             model=settings.llm_model,

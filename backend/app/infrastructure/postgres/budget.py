@@ -6,10 +6,43 @@ from uuid import uuid4
 from sqlalchemy import func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from app.infrastructure.postgres.models import DecisionJob, ModelCall, Run
+from app.domain.campus_clock import sleeping
+from app.infrastructure.postgres.models import AgentState, DecisionJob, ModelCall, Run
 
 logger = logging.getLogger(__name__)
 TERMINAL_RUN_STATUSES = ("FINISHED", "FAILED")
+
+
+async def campus_history(session, run, actor, clock) -> dict:
+    """Request facts survive job retries and world proposal rejection. One failure per logical job."""
+    current_cycle = clock.cycle(run.sim_time_ms)
+    records = (await session.execute(
+        select(ModelCall.job_id, ModelCall.call_id, ModelCall.request_status, ModelCall.error_code,
+               DecisionJob.input_context["campus_calls"])
+        .join(DecisionJob, DecisionJob.job_id == ModelCall.job_id)
+        .where(ModelCall.run_id == run.run_id, DecisionJob.agent_id == actor.agent_id)
+        .order_by(ModelCall.started_at.desc(), ModelCall.attempt.desc(), ModelCall.call_id)
+    )).all()
+    plans, decisions = [], {}
+    for job_id, call_id, status, error, calls in records:
+        entry = (calls or {}).get(call_id)
+        if not entry:
+            continue
+        ok = status == "succeeded" and not error
+        if entry["plan"]:
+            if entry["cycle"] == current_cycle:
+                plans.append((entry["sim_ms"], ok))
+        elif status not in ("running", "cancelled"):
+            decisions.setdefault(job_id, (entry["sim_ms"], ok))
+    failures = 0
+    for _, ok in decisions.values():
+        if ok:
+            break
+        failures += 1
+    probe_at = next(iter(decisions.values()))[0] + clock.duration(60) if failures >= 3 else 0
+    ready = plans[0][0] + clock.duration(120 if plans[0][1] else 30) if plans else 0
+    return dict(planning_attempts=len(plans), daily_plan_done=any(ok for _, ok in plans),
+                planning_ready_at=ready, consecutive_failures=failures, probe_at=probe_at)
 
 
 class PostgresBudgetCoordinator:
@@ -28,6 +61,7 @@ class PostgresBudgetCoordinator:
         model_name: str | None,
         prompt_version: str | None,
         min_remaining: int = 1,
+        campus_request=None,
     ) -> str | None:
         call_id = f"call-{uuid4().hex}"
         required = max(1, int(min_remaining))
@@ -37,6 +71,31 @@ class PostgresBudgetCoordinator:
                 return None
             if run.model_requests_used + run.model_requests_reserved + required > run.max_model_requests:
                 return None
+            if campus_request:
+                ctx, claim, planning = campus_request
+                job = await session.scalar(select(DecisionJob).where(
+                    DecisionJob.run_id == run_id, DecisionJob.job_id == job_id,
+                ).with_for_update())
+                actor = await session.get(AgentState, (run_id, ctx.agent_id))
+                now = await session.scalar(select(func.clock_timestamp()))
+                observed = ctx.current_action or ctx.ongoing_action
+                if (not job or not actor or job.agent_id != ctx.agent_id or job.status != "running"
+                        or not claim or (job.claimed_by, job.attempts) != claim or job.lease_expires_at <= now
+                        or run.run_epoch != ctx.run_epoch or actor.plan_version != ctx.agent_plan_version
+                        or (observed.action_id if observed else None) != actor.action_id
+                        or sleeping(actor) or (actor.action_id and actor.action_ends_at_ms <= run.sim_time_ms)):
+                    return None
+                clock = ctx.campus_clock
+                cycle = clock.cycle(ctx.sim_time_ms)
+                if planning:
+                    history = await campus_history(session, run, actor, clock)
+                    if (cycle != clock.cycle(run.sim_time_ms) or history["planning_attempts"] >= 4
+                            or history["planning_ready_at"] > run.sim_time_ms):
+                        return None
+                calls = dict(job.input_context.get("campus_calls", {}))
+                calls[call_id] = {"cycle": cycle, "plan": planning, "sim_ms": run.sim_time_ms,
+                                  "evaluated_ms": ctx.sim_time_ms}
+                job.input_context = {**job.input_context, "campus_calls": calls}
             run.model_requests_reserved += 1
             session.add(ModelCall(
                 call_id=call_id,
@@ -94,6 +153,16 @@ class PostgresBudgetCoordinator:
                 run.model_requests_used += 1
             await session.flush()
             return True
+
+    async def record_plan_size(self, job_id: str, call_id: str, size: int) -> None:
+        # Keep voluntary empty plans distinguishable even when the main proposal is rejected.
+        async with self.sessions.begin() as session:
+            job = await session.get(DecisionJob, job_id, with_for_update=True)
+            if job:
+                calls = dict(job.input_context.get("campus_calls", {}))
+                if call_id in calls and calls[call_id]["plan"]:
+                    calls[call_id] = {**calls[call_id], "items": size}
+                    job.input_context = {**job.input_context, "campus_calls": calls}
 
     async def mark_invalid_output(self, call_id: str, error_code: str = "invalid_model_output") -> None:
         async with self.sessions.begin() as session:

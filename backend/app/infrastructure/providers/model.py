@@ -41,8 +41,12 @@ class OpenAICompatibleProviderAdapter:
         timeout_seconds: float = 20.0,
         provider_name: str = "openai_compatible",
         client: httpx.AsyncClient | None = None,
+        max_http_requests: int | None = None,
     ) -> None:
         self.url = _endpoint(base_url, "/chat/completions")
+        self.max_http_requests = max_http_requests
+        self.http_requests = 0
+        self.blocked = False
         self._api_key = api_key
         self.model = model
         self.timeout_seconds = timeout_seconds
@@ -67,6 +71,8 @@ class OpenAICompatibleProviderAdapter:
             "max_tokens": request.max_output_tokens,
             "temperature": request.temperature,
         }
+        if self.url == "https://api.deepseek.com/chat/completions" and self.model == "deepseek-flash":
+            body["thinking"] = {"type": "disabled"}
         if request.json_mode:
             body["response_format"] = {"type": "json_object"}
 
@@ -132,13 +138,21 @@ class OpenAICompatibleProviderAdapter:
         )
 
     async def _post(self, body: dict[str, object]) -> httpx.Response:
+        # No await between checking and counting. Format fallback also passes through this gate.
+        if self.blocked or (self.max_http_requests is not None and self.http_requests >= self.max_http_requests):
+            self.blocked = True
+            raise ModelUnavailable("HTTP request guard", retryable=False, error_code="request_guard")
+        self.http_requests += 1
         try:
-            return await self._client.post(
+            response = await self._client.post(
                 self.url,
                 json=body,
                 headers=self._headers(),
                 timeout=self.timeout_seconds,
             )
+            if self.max_http_requests is not None and response.status_code in (401, 402, 403, 404):
+                self.blocked = True
+            return response
         except httpx.TimeoutException as error:
             logger.warning("LLM request timed out provider=%s model=%s", self.provider_name, self.model)
             raise ModelTimeout("LLM request timed out") from error

@@ -1,12 +1,13 @@
 """Orchestrate concurrent durable claims without holding world locks during LLM/rule calculation."""
 import asyncio
+from contextlib import suppress
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 import inspect
 import logging
 from typing import Protocol
 
-from app.application.decision_service import DecisionService
+from app.application.decision_service import DecisionService, active_claim
 from app.domain.decisions import ActionProposal, DecisionContext
 from app.ports.repositories import RuleContextReader
 
@@ -78,7 +79,21 @@ class RuleJobWorker:
             return await self.decisions.decide(context, job_id=claim.job_id)
         return await self.decisions.decide(context)
 
+    async def _keep_lease(self, claim: JobClaim, owner: asyncio.Task) -> None:
+        try:
+            while True:
+                await asyncio.sleep(20)
+                if not await self.jobs.renew(claim):
+                    owner.cancel()
+                    return
+        except Exception:
+            logger.exception("Lease renewal failed job_id=%s", claim.job_id)
+            owner.cancel()
+
     async def _execute_claim(self, claim: JobClaim) -> None:
+        token = active_claim.set((claim.token, claim.attempt))
+        owner = asyncio.current_task()
+        heartbeat = asyncio.create_task(self._keep_lease(claim, owner)) if hasattr(self.jobs, "renew") else None
         try:
             context = await self._load_context(claim)
             if await self.jobs.record_context(claim, context):
@@ -92,26 +107,29 @@ class RuleJobWorker:
                 claim.run_id, claim.job_id, claim.attempt,
             )
             await self.jobs.fail(claim, "rule_execution_failed")
+        finally:
+            active_claim.reset(token)
+            if heartbeat:
+                heartbeat.cancel()
+                with suppress(asyncio.CancelledError):
+                    await heartbeat
 
     async def process_once(self, limit: int = 16) -> int:
         """Claim up to limit jobs and run them concurrently bounded by max_concurrency."""
         await self.jobs.wake_due()
-        claims: list[JobClaim] = []
-        for _ in range(limit):
-            claim = await self.jobs.claim()
-            if claim is None:
+        count = 0
+        while count < limit:
+            claims = []
+            for _ in range(min(limit-count, self.max_concurrency)):
+                claim = await self.jobs.claim()
+                if claim is None:
+                    break
+                claims.append(claim)
+            if not claims:
                 break
-            claims.append(claim)
-        if not claims:
-            return 0
-        semaphore = asyncio.Semaphore(self.max_concurrency)
-
-        async def run_bounded(item: JobClaim) -> None:
-            async with semaphore:
-                await self._execute_claim(item)
-
-        await asyncio.gather(*(run_bounded(item) for item in claims))
-        return len(claims)
+            await asyncio.gather(*(self._execute_claim(item) for item in claims))
+            count += len(claims)
+        return count
 
     async def run(self, stop: asyncio.Event, *, poll_interval_seconds: float = 0.25) -> None:
         """Continuous in-flight worker pool: slow LLM calls never block free concurrency slots."""

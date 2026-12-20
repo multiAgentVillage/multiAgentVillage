@@ -1,6 +1,7 @@
 """GoF Strategy and the deterministic W2 campus schedule rule."""
 from typing import Protocol
 
+from app.domain.routine import routine
 from app.domain.decisions import ActionProposal, ActionType, DecisionContext
 
 
@@ -11,6 +12,19 @@ class DecisionStrategy(Protocol):
 class RuleDecisionStrategy:
     async def decide(self, context: DecisionContext) -> ActionProposal:
         item = context.next_schedule()
+        clock = context.campus_clock
+        if clock and not context.active_conversation:
+            due = item.at_sim_time_ms if item else None
+            if due is None or due > context.sim_time_ms:
+                if current := context.ongoing_action:
+                    return ActionProposal(agent_id=context.agent_id, action=ActionType(current.type),
+                                          target=current.activity_id, source="rule", summary="继续当前行为",
+                                          continue_current=current.action_id)
+                if context.current_action is None:
+                    return routine(clock, context.sim_time_ms, context.seed, context.agent_id,
+                                   context.initial_location_id or "", context.location_id,
+                                   {p.location_id for p in context.known_locations if p.is_open},
+                                   context.map_id, context.tile, context.last_routine_step, due)
         action = ActionType.WAIT
         target = None
         if item is None:

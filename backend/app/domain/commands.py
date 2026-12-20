@@ -149,6 +149,7 @@ class ProposeActionCommand(_CommandData):
     agent_plan_version: NonNegativeInt
     resource_revisions: tuple[tuple[Identifier, NonNegativeInt], ...]
     proposal: ActionProposal
+    observed_action_id: Identifier | None = None
     expires_at_sim_time_ms: NonNegativeInt
     schedule_id: Identifier | None = None
 

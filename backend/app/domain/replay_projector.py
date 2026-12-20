@@ -552,8 +552,22 @@ def _handle_decision_recorded(state: ReplayWorldState, event: DomainEvent) -> No
         decision["action"] == "MOVE" and agent.action_type == "MOVE"
         and decision["target"] == agent.action_payload.get("to_location_id")
     )
-    if not continuing_move:
+    if "plan_version" in payload:
+        agent.plan_version = payload["plan_version"]
+        agent.plan["wake_reasons"] = list(payload.get("wake_reasons", ()))
+    elif not continuing_move:
         agent.plan_version += 1
+    if delta := payload.get("schedule_delta"):
+        initial = next((a["schedule"] for a in state.config_snapshot["agents"] if a["agent_id"] == agent_id), [])
+        items = {i["schedule_id"]: i for i in agent.plan.get("dynamic_schedule", initial)}
+        for sid in delta["remove"]:
+            items.pop(sid, None)
+        for item in delta["upsert"]:
+            items[item["schedule_id"]] = dict(item)
+        agent.plan["dynamic_schedule"] = sorted(items.values(), key=lambda i: (i["at_sim_time_ms"], i["schedule_id"]))
+        for key in ("completed", "superseded"):
+            target = agent.plan.setdefault(key + "_schedule_ids", [])
+            target.extend(sid for sid in delta[key] if sid not in target)
 
     # Authoritative location_note capture (covers instant WAIT with duration_ms=None, timed WAIT, and JOIN_ACTIVITY).
     note_text = payload.get("location_note")
@@ -569,6 +583,9 @@ def _handle_decision_recorded(state: ReplayWorldState, event: DomainEvent) -> No
             event,
             note_id=raw_note_id if isinstance(raw_note_id, str) else None,
         )
+
+    if "schedule_delta" in payload:
+        return
 
     # Rule immediate WAIT at target location settles its due schedule item only once due.
     schedule_id = payload.get("schedule_id")
@@ -707,6 +724,7 @@ def _handle_action_started(state: ReplayWorldState, event: DomainEvent) -> None:
     note_text = payload.get("location_note")
     raw_note_id = payload.get("location_note_id")
     agent.action_payload = {
+        **{k: payload[k] for k in ("activity_kind", "routine_step") if k in payload},
         "description": payload.get("description"),
         "emoji": payload.get("emoji"),
         "location_id": location_id,
@@ -754,6 +772,8 @@ def _handle_agent_arrived(state: ReplayWorldState, event: DomainEvent) -> None:
                 if not (isinstance(item, dict) and item.get("schedule_id") == schedule_id)
             ]
 
+    if payload.get("experience"):
+        agent.plan.update(next_evaluation_at_sim_time_ms=None, wake_reasons=[])
     _clear_agent_action(agent)
 
 
@@ -764,6 +784,14 @@ def _handle_action_completed(state: ReplayWorldState, event: DomainEvent) -> Non
         return
     agent = state.agents[agent_id]
     action_type = payload.get("type")
+    experience = payload.get("experience") or {}
+    if experience:
+        agent.plan.update(next_evaluation_at_sim_time_ms=None, wake_reasons=[])
+    if experience.get("activity_kind") == "sleep":
+        agent.plan["sleep_through_seq"] = event.seq - 1
+        agent.plan["missed_until_ms"] = event.sim_time_ms
+    if experience.get("routine_step"):
+        agent.plan["last_routine_step"] = experience["routine_step"]
     if action_type == "JOIN_ACTIVITY":
         agent.activity_id = None
     if action_type == "TALK" and payload.get("conversation_ended"):

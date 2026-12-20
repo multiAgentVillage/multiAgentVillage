@@ -8,9 +8,10 @@ from redis.exceptions import ResponseError
 from sqlalchemy import case, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from app.domain.campus_clock import clock_for, routine_view
 from app.application.decision_service import DecisionStatus, RuleStatus
 from app.application.workbench import (
-    AgentDetail, AgentScheduleView, AgentView, DecisionMetricsView, DecisionSummaries,
+    AgentDetail, AgentScheduleView, AgentView, DecisionMetricsView, DecisionSummaries, committed_status,
     EventPage, LocationNoteView, LocationView, MemoryView, ModelCallMetricsView,
     RunBudgetView, RunList, RunMetricsView, RunSummary, RunView, StreamGroupMetricsView,
 )
@@ -118,7 +119,8 @@ def _pending_schedule_views(
 
 
 def agent_view(row: AgentState, profile: dict, location: LocationState | None,
-               location_configs: dict[str, dict], sim_time_ms: int, *, rule_enabled: bool) -> AgentView:
+               location_configs: dict[str, dict], sim_time_ms: int, *, rule_enabled: bool,
+               campus: bool = False) -> AgentView:
     raw_pos = row.position or None
     position = _xy(raw_pos) or location_position(location, location_configs)
     arena_id = (raw_pos.get("arena_id") if isinstance(raw_pos, dict) else None) or (
@@ -153,6 +155,8 @@ def agent_view(row: AgentState, profile: dict, location: LocationState | None,
     if tier not in ("core", "background"):
         tier = "core"
     return AgentView(
+        **routine_view(row),
+        decision_status=committed_status(row.plan, campus=campus),
         agent_id=row.agent_id, name=profile.get("name", row.agent_id),
         location_id=row.location_id, location_name=location.name if location else None,
         position=position, current_goal=current_goal, action=action,
@@ -279,6 +283,8 @@ class PostgresWorkbenchQueries:
                 else None
             )
             view = RunView(
+                campus_clock=clock_for(config),
+                campus_time=clock.format(run.sim_time_ms) if (clock := clock_for(config)) else None,
                 **summary(run).model_dump(),
                 run_epoch=run.run_epoch, sampled_at=sample_time, recovery_reason=run.recovery_reason,
                 routes=config.get("routes", []) if rule_enabled else (),
@@ -287,7 +293,7 @@ class PostgresWorkbenchQueries:
                 locations=tuple(_location_view(row, location_configs) for row in locations),
                 agents=tuple(agent_view(
                     row, profiles.get(row.agent_id, {}), by_location_id.get(row.location_id),
-                    location_configs, run.sim_time_ms, rule_enabled=rule_enabled,
+                    location_configs, run.sim_time_ms, rule_enabled=rule_enabled, campus=bool(config.get("campus_clock")),
                 ) for row in agents),
             )
         # Task status may arrive slightly later. It does not change the world sample.
@@ -327,7 +333,7 @@ class PostgresWorkbenchQueries:
             location_configs = {item["location_id"]: item for item in config.get("locations", [])}
             rule_enabled = config.get("schema_version") in (2, 3)
             actor = agent_view(state, profile, location, location_configs, run.sim_time_ms,
-                               rule_enabled=rule_enabled)
+                               rule_enabled=rule_enabled, campus=bool(config.get("campus_clock")))
             memories = (await session.scalars(select(Memory).where(
                 Memory.run_id == run_id, Memory.agent_id == agent_id,
             ).join(EventRecord, EventRecord.event_id == Memory.source_event_id).order_by(

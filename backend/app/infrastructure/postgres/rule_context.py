@@ -12,10 +12,13 @@ from app.domain.decisions import (
     KnownActivityView, KnownLocation, MemoryImportanceUpdate, NearbyAgentView,
     OngoingStationaryAction, RuleScheduleItem,
 )
+from app.domain.campus_clock import clock_for, meal_hours_for, sleeping
 from app.domain.maps import MapNotFoundError, load_map_manifest
 from app.infrastructure.postgres.models import (
     Activity, AgentState, EventRecord, LocationState, Memory, Run,
 )
+from app.infrastructure.postgres.budget import campus_history
+from app.infrastructure.postgres.observations import ensure_experiences
 from app.infrastructure.postgres.repositories import RunNotFound
 
 MAX_CANDIDATE_MEMORIES = 200
@@ -278,6 +281,12 @@ class PostgresRuleContextReader:
                 raise RuleActorNotFound(agent_id)
 
             config = run.config_snapshot
+            clock = clock_for(config)
+            last_step = actor.plan.get("last_routine_step")
+            missed_until = actor.plan.get("missed_until_ms")
+            request_history = await campus_history(session, run, actor, clock) if clock else {}
+            if clock:
+                await ensure_experiences(session, run, agent_id)
             profiles = {profile["agent_id"]: profile for profile in config.get("agents", [])}
             profile = profiles.get(agent_id)
             if profile is None:
@@ -373,7 +382,7 @@ class PostgresRuleContextReader:
             nearby_candidates: list[tuple[float, NearbyAgentView]] = []
             if actor_arena is not None and actor_tile is not None:
                 for other in all_agents:
-                    if other.agent_id == agent_id:
+                    if other.agent_id == agent_id or sleeping(other):
                         continue
                     other_arena, other_tile = _agent_arena_tile(other, locations_by_id)
                     if other_arena != actor_arena or other_tile is None:
@@ -460,6 +469,7 @@ class PostgresRuleContextReader:
                 ongoing_action = OngoingStationaryAction(
                     action_id=actor.action_id,
                     type=actor.action_type,
+                    activity_kind=actor.action_payload.get("activity_kind"),
                     description=actor.action_payload.get("description"),
                     emoji=actor.action_payload.get("emoji"),
                     started_at_ms=started_at,
@@ -509,6 +519,8 @@ class PostgresRuleContextReader:
                 trigger_payload=trigger_payload,
                 all_agent_ids=tuple(agents_by_id),
             )
+            if clock and (sleeping(actor) or run.model_requests_used >= run.max_model_requests):
+                model_allowed = False
             actor_loc_name = locations_by_id[actor.location_id].name if actor.location_id in locations_by_id else None
             snapshot_run_epoch = run.run_epoch
             snapshot_sim_time_ms = run.sim_time_ms
@@ -586,11 +598,16 @@ class PostgresRuleContextReader:
             sim_time_ms=snapshot_sim_time_ms,
             query_text=query_text,
             candidates=candidates,
+            **({"campus_day_ms": clock.duration(1440)} if clock else {}),
             trigger_event_id=trigger_event_id,
             model_allowed=model_allowed,
         )
 
         return DecisionContext(
+            **request_history, campus_clock=clock, map_id=config.get("map_id"), seed=config.get("seed", 0),
+            meal_hours=meal_hours_for(config) if clock else None,
+            initial_location_id=profile.get("initial_location_id"), last_routine_step=last_step,
+            missed_until_ms=missed_until,
             run_id=run_id,
             agent_id=agent_id,
             run_epoch=snapshot_run_epoch,
