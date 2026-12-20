@@ -1,5 +1,6 @@
 import { ApiError, apiRequest } from './client';
 import type { FieldError } from './client';
+import type { ObjectRequest, ObjectSettings, WorldObject } from '../features/world-objects/types';
 
 export type RunStatus = 'DRAFT' | 'READY' | 'RUNNING' | 'PAUSED' | 'FINISHED' | 'FAILED';
 export type JsonValue = string | number | boolean | null | JsonValue[] | { [key: string]: JsonValue };
@@ -100,7 +101,7 @@ export interface DecisionStatus {
 }
 export interface Decision {
   source: 'rule' | 'model';
-  action: 'MOVE' | 'TALK' | 'WAIT' | 'JOIN_ACTIVITY';
+  action: 'MOVE' | 'TALK' | 'WAIT' | 'JOIN_ACTIVITY' | 'PICK_UP' | 'PLACE';
   target: string | null;
   summary: string;
   memory_refs: string[];
@@ -215,6 +216,8 @@ export interface RunMetrics {
 }
 
 export interface RunState extends RunSummary {
+  object_settings?: ObjectSettings | null;
+  world_objects?: WorldObject[];
   campus_clock?: CampusClock | null;
   campus_time?: string | null;
   replay_schedules?: Record<string, AgentScheduleItem[]> | null;
@@ -403,7 +406,7 @@ export function getReplayAgent(
     { signal },
   );
 }
-export const submitCommand = (runId: string, request: NoticeRequest | ControlRequest) =>
+export const submitCommand = (runId: string, request: NoticeRequest | ControlRequest | ObjectRequest) =>
   jsonRequest<CommandReceipt>(`${runPath(runId)}/commands`, {
     method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(request),
   });

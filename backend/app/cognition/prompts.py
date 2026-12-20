@@ -1,6 +1,7 @@
 """Unified compact JSON prompt builder, Stage 1 planner prompt, and tolerant-metadata parsers."""
 from typing import get_args
 from app.cognition.campus_prompts import campus_prompts
+from app.cognition.object_prompts import object_lines, object_rules, parse_object_action
 from app.domain.decisions import ActivityKind
 from dataclasses import dataclass
 import json
@@ -205,9 +206,10 @@ def build_decision_prompts(context: DecisionContext) -> tuple[str, str]:
     if context.campus_clock:
         return campus_prompts(context, planning=False)
     total_char_budget = max(1200, int(context.max_input_tokens_per_call * 1.7))
-    user_budget = max(600, total_char_budget - len(_SYSTEM_PROMPT))
+    system = _SYSTEM_PROMPT + object_rules(context)
+    user_budget = max(600, total_char_budget - len(system))
 
-    lines: list[str] = []
+    lines = object_lines(context)
     name = context.agent_name or context.agent_id
     lines.append(f"【角色】{name} (agent_id={context.agent_id})")
     if context.biography:
@@ -312,7 +314,7 @@ def build_decision_prompts(context: DecisionContext) -> tuple[str, str]:
     user_prompt = "\n".join(lines)
     if len(user_prompt) > user_budget:
         user_prompt = user_prompt[: user_budget - 3] + "..."
-    return _SYSTEM_PROMPT, user_prompt
+    return system, user_prompt
 
 
 def build_decision_request(context: DecisionContext) -> ModelRequest:
@@ -576,7 +578,12 @@ def parse_llm_decision(raw_text: str, context: DecisionContext) -> ParsedLLMDeci
     location_note: str | None = None
     emoji = _clean_text(data.get("emoji"), MAX_EMOJI_CHARS)
 
-    if action == ActionType.MOVE:
+    object_version = None
+    hide = False
+    object_summary = None
+    if action in (ActionType.PICK_UP, ActionType.PLACE):
+        object_version, hide, object_summary = parse_object_action(context, action, target, data)
+    elif action == ActionType.MOVE:
         if target is None or target not in open_location_ids:
             raise InvalidModelOutput(f"invalid MOVE target: {target!r}")
         if context.current_action is None and target == context.location_id:
@@ -685,7 +692,9 @@ def parse_llm_decision(raw_text: str, context: DecisionContext) -> ParsedLLMDeci
 
     summary = _clean_text(data.get("summary"), MAX_SUMMARY_CHARS)
     if summary is None:
-        if action == ActionType.TALK:
+        if object_summary:
+            summary = object_summary
+        elif action == ActionType.TALK:
             summary = f"与{target}交流"
         elif action == ActionType.MOVE:
             loc_name = next((loc.name for loc in context.known_locations if loc.location_id == target), target)
@@ -701,6 +710,7 @@ def parse_llm_decision(raw_text: str, context: DecisionContext) -> ParsedLLMDeci
         agent_id=context.agent_id,
         action=action,
         target=target,
+        object_version=object_version, hide=hide,
         source="model",
         summary=summary,
         memory_refs=tuple(memory_refs),

@@ -18,6 +18,7 @@ from app.domain.campus_world import apply_schedule_updates_to_items
 from app.domain.commands import CommandEnvelope, CommandKind, PROPOSAL_VALIDITY_MS
 from app.domain.decisions import ActionProposal, ActionType, DecisionContext, RuleScheduleItem
 from app.domain.events import DomainEvent, EventType
+from app.domain.world_objects import settings_for
 from app.infrastructure.postgres.budget import PostgresBudgetCoordinator
 from app.infrastructure.postgres.models import (
     AgentState, CommandRecord, ConsumerReceipt, DecisionJob, EventRecord, Run,
@@ -32,12 +33,12 @@ DECISION_EVENTS = (
     EventType.RUN_STARTED, EventType.RUN_RESUMED, EventType.AGENT_ARRIVED,
     EventType.ACTION_COMPLETED, EventType.ACTION_INTERRUPTED, EventType.ACTION_REJECTED,
     EventType.RUN_STOPPED, EventType.NOTICE_PUBLISHED, EventType.MESSAGE_DELIVERED,
-    EventType.AGENT_OBSERVED,
+    EventType.AGENT_OBSERVED, EventType.OBJECT_OBSERVED, EventType.OBJECT_MOVED,
 )
 RULE_EVENTS = DECISION_EVENTS
 ACTIVE = ("pending", "running")
 TERMINAL = ("FINISHED", "FAILED")
-RETRYABLE_REJECTIONS = {"stale_plan", "stale_resource", "proposal_expired"}
+RETRYABLE_REJECTIONS = {"stale_plan", "stale_resource", "proposal_expired", "stale_object", "object_out_of_reach"}
 MAX_ATTEMPTS = 3
 DEFAULT_LEASE_SECONDS = 60
 LEASE = timedelta(seconds=DEFAULT_LEASE_SECONDS)
@@ -239,8 +240,10 @@ class PostgresRuleJobStore:
             if not isinstance(to_id, str) or not to_id:
                 return []
             return list((await session.scalars(base.where(AgentState.agent_id == to_id))).all())
-        if event.type is EventType.AGENT_OBSERVED:
-            if not _is_hybrid_v3(run):
+        if event.type in (EventType.AGENT_OBSERVED, EventType.OBJECT_OBSERVED):
+            if event.type == EventType.OBJECT_OBSERVED and not settings_for(run.config_snapshot).reacts:
+                return []
+            if event.type == EventType.AGENT_OBSERVED and not _is_hybrid_v3(run):
                 return []
             aid = event.payload.get("agent_id")
             if not isinstance(aid, str) or not aid:
@@ -268,7 +271,7 @@ class PostgresRuleJobStore:
                 return False
 
         # Ignore stale AgentObserved stimuli if the actor is already busy or conversing.
-        if event.type is EventType.AGENT_OBSERVED:
+        if event.type in (EventType.AGENT_OBSERVED, EventType.OBJECT_OBSERVED):
             if actor.action_id is not None or _in_active_conversation(actor, run.sim_time_ms):
                 return False
 
@@ -385,7 +388,7 @@ class PostgresRuleJobStore:
                 if not merge:
                     return False
             previous = active.input_context.get("pending_stimulus", {})
-            if campus and previous and event.type == EventType.AGENT_OBSERVED:
+            if campus and previous and event.type in (EventType.AGENT_OBSERVED, EventType.OBJECT_OBSERVED):
                 return False
             if event.seq > max(previous.get("event_seq", 0), active.input_context.get("source_event_seq", 0)):
                 active.input_context = {
@@ -507,11 +510,11 @@ class PostgresRuleJobStore:
                         continue
                     if job.input_context.get("rejection_count", 0) >= 3:
                         source_type = "RuleRecovery"
-                if source_type in (EventType.AGENT_OBSERVED.value, "ScheduleDue"):
+                if source_type in (EventType.AGENT_OBSERVED.value, EventType.OBJECT_OBSERVED.value, "ScheduleDue"):
                     actor = await session.get(AgentState, (run_id, job.agent_id))
                     if actor is not None:
                         in_conv = _in_active_conversation(actor, run.sim_time_ms)
-                        stale_obs = source_type == EventType.AGENT_OBSERVED.value and (
+                        stale_obs = source_type in (EventType.AGENT_OBSERVED.value, EventType.OBJECT_OBSERVED.value) and (
                             actor.action_id is not None or in_conv
                         )
                         stale_sched = source_type == "ScheduleDue" and (
@@ -629,7 +632,8 @@ class PostgresRuleJobStore:
                 )
 
             item = effective_context.next_schedule()
-            if proposal.routine_step or proposal.continue_current:
+            if (proposal.routine_step or proposal.continue_current
+                    or proposal.action in (ActionType.PICK_UP, ActionType.PLACE)):
                 schedule_id = None
             elif proposal.source == "rule":
                 schedule_id = item.schedule_id if item is not None else None
@@ -719,7 +723,7 @@ class PostgresRuleJobStore:
         record = await session.get(EventRecord, stimulus["event_id"])
         actor = await session.get(AgentState, (run.run_id, job.agent_id))
         if record is not None and actor is not None:
-            if record.type == EventType.AGENT_OBSERVED.value and (
+            if record.type in (EventType.AGENT_OBSERVED.value, EventType.OBJECT_OBSERVED.value) and (
                 proposed_busy or actor.action_id is not None or _in_active_conversation(actor, run.sim_time_ms)
             ):
                 return

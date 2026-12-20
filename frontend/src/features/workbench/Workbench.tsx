@@ -29,7 +29,7 @@ const priorityColors: Record<'high' | 'normal' | 'low', string | undefined> = { 
 
 type AgentStatusFilter = 'all' | 'talking' | 'moving' | 'activity' | 'idle';
 type AgentTierFilter = 'all' | 'core' | 'background';
-type TimelineFilter = 'all' | 'dialogue' | 'notice' | 'movement' | 'rejected';
+type TimelineFilter = 'objects' | 'all' | 'dialogue' | 'notice' | 'movement' | 'rejected';
 
 const TIMELINE_PAGE_SIZE = 100;
 
@@ -63,6 +63,10 @@ export function simTime(ms: number) {
 }
 
 function eventHeading(type: string) {
+  if (type === 'ObjectPlaced') return '投放物体';
+  if (type === 'ObjectObserved') return '发现物体';
+  if (type === 'ObjectMoved') return '物体互动';
+  if (type === 'ObjectRemoved') return '移除物体';
   if (type === 'NoticePublished') return '活动通知已发布';
   if (type === 'MessageDelivered') return '角色对话';
   if (type === 'ActionCompleted') return '行动已完成';
@@ -87,6 +91,13 @@ function eventDescription(event: DomainEvent, run: RunState) {
     return `${from} 对 ${to} 说：「${text}」`;
   }
   const agent = agentNameById(run, payload.agent_id);
+  if (event.type.startsWith('Object') && typeof payload.name === 'string') {
+    const verb = event.type === 'ObjectObserved' ? '发现' : event.type === 'ObjectPlaced' ? '投放'
+      : event.type === 'ObjectRemoved' ? '移除' : payload.action === 'PICK_UP' ? '拾起'
+        : payload.hidden === true ? '藏好' : '放下';
+    const where = typeof payload.tile_x === 'number' ? ` · 格位 (${payload.tile_x}, ${payload.tile_y})` : '';
+    return `${agent ?? '观察者'}${verb}「${payload.name}」${where}`;
+  }
   const location = (key: string) => typeof payload[key] === 'string' ? locationLabel(run, payload[key]) : '—';
   if (event.type === 'ActionStarted') {
     const actionType = typeof payload.type === 'string' ? payload.type : 'MOVE';
@@ -130,6 +141,7 @@ function eventDescription(event: DomainEvent, run: RunState) {
 function matchesTimelineFilter(event: DomainEvent, filter: TimelineFilter): boolean {
   if (filter === 'all') return true;
   if (filter === 'dialogue') return event.type === 'MessageDelivered';
+  if (filter === 'objects') return event.type.startsWith('Object');
   if (filter === 'notice') return event.type === 'NoticePublished';
   if (filter === 'movement') {
     return event.type === 'ActionStarted'
@@ -206,6 +218,8 @@ function EventTimeline({
               { value: 'all', label: '全部事件' },
               { value: 'dialogue', label: '角色对话' },
               { value: 'notice', label: '活动通知' },
+              ...(run.object_settings?.enabled || run.world_objects?.length
+                ? [{ value: 'objects' as const, label: '物体互动' }] : []),
               { value: 'movement', label: '移动与活动' },
               { value: 'rejected', label: '提案拒绝' },
             ]}
@@ -559,6 +573,7 @@ export function Workbench({ runId }: { runId: string }) {
               connected={active}
               selected={selected?.agent_id}
               onSelect={selectAgent}
+              objectEditing={!isReplay && active}
               replayDrive={isReplay ? replay.replayDrive : undefined}
             />
             {!mapExpanded && (

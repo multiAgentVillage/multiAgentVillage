@@ -47,6 +47,7 @@ export interface CampusConfigV2 {
 }
 
 export interface CampusConfigV3 {
+  world_objects?: import('../features/world-objects/types').ObjectSettings;
   campus_clock?: import('./simulation').CampusClock | null;
   meal_hours?: Record<'breakfast' | 'lunch' | 'dinner', [string, string]> | null;
   schema_version: 3;

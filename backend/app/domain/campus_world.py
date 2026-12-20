@@ -3,11 +3,15 @@ from collections.abc import Sequence
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from math import hypot
-from uuid import uuid4
+from uuid import NAMESPACE_URL, uuid4, uuid5
 
+from app.domain.world_objects import WorldObject, settings_for
+from app.domain.world_objects.events import Change, apply_object_event
+from app.domain.world_objects.service import Actor, ObjectService
 from app.domain.commands import (
     ChangeActivityTimeCommand, CloseLocationCommand, CommandKind,
     CompleteActionCommand, PauseRunCommand, PROPOSAL_VALIDITY_MS, ProposeActionCommand,
+    PlaceObjectCommand, RemoveObjectCommand,
     PublishNoticeCommand, ResumeRunCommand, StartRunCommand, StopRunCommand,
     ValidateConfigCommand, WorldCommand,
 )
@@ -218,6 +222,8 @@ class CampusWorld:
     recovery_reason: str | None = None
     has_started: bool = False
     activities: dict[str, ActivityRuntime] = field(default_factory=dict)
+    world_objects: dict[str, WorldObject] = field(default_factory=dict)
+    objects_dirty: bool = field(default=False, init=False, repr=False)
     result_reason: str | None = field(default=None, init=False)
     execution_context: ExecutionContext | None = field(default=None, init=False, repr=False)
     _clock_drafts: list[EventDraft] = field(default_factory=list, init=False, repr=False)
@@ -239,6 +245,7 @@ class CampusWorld:
         self.dirty_agent_ids.clear()
         self.dirty_location_ids.clear()
         self.dirty_activity_ids.clear()
+        self.objects_dirty = False
 
     def __post_init__(self) -> None:
         if not self.activities and self.config_snapshot.get("activities"):
@@ -559,6 +566,20 @@ class CampusWorld:
             return "invalid_action"
         if proposal.activity_description is not None and len(proposal.activity_description) > MAX_ACTIVITY_DESCRIPTION_CHARS:
             return "invalid_action"
+
+        if proposal.action in (ActionType.PICK_UP, ActionType.PLACE):
+            if version != 3 or command.schedule_id or proposal.continue_current or proposal.routine_step:
+                return "invalid_action"
+            if proposal.duration_ms or proposal.until_sim_time_ms or proposal.activity_kind or proposal.location_note:
+                return "invalid_action"
+            if command.observed_action_id:
+                return "actor_busy"
+            if proposal.message or proposal.conversation_id or proposal.end_conversation:
+                return "invalid_action"
+            return self._object_error(command)
+        if proposal.object_version is not None or proposal.hide:
+            return "invalid_action"
+
         clock = clock_for(self.config_snapshot)
         if clock:
             if command.observed_action_id and command.observed_action_id != agent.action_id:
@@ -928,6 +949,9 @@ class CampusWorld:
         if self.state.classify(command.kind) != Disposition.EXECUTE:
             reason = f"运行状态{self.status.value}不允许发布通知" if isinstance(command, PublishNoticeCommand) else "invalid_run_state"
             return ValidationResult(allowed=False, reason=reason)
+        if isinstance(command, (PlaceObjectCommand, RemoveObjectCommand)):
+            reason = self._object_error(command)
+            return ValidationResult(allowed=reason is None, reason=reason)
         if isinstance(command, (ValidateConfigCommand, ResumeRunCommand)):
             if not (isinstance(command, ResumeRunCommand) and self.status == RunStatus.RUNNING):
                 if not self._snapshot_valid():
@@ -950,6 +974,74 @@ class CampusWorld:
         validation = self.validate(command)
         if not validation.allowed:
             raise CommandRejected(validation.reason or "invalid_run_state")
+
+    def _objects(self) -> ObjectService:
+        options = settings_for(self.config_snapshot)
+        return ObjectService(options, self.world_objects, self._grid_manifest() if options.enabled else None,
+                             self._perception_config()["vision_radius_tiles"])
+
+    def _object_actor(self, agent: AgentRuntime, *, observing: bool = False) -> Actor:
+        return Actor(agent.agent_id, self._agent_arena_and_tile(agent)[1], not sleeping(agent),
+                     not observing and self._is_observer_eligible(agent))
+
+    def _plan_object(self, command: PlaceObjectCommand | RemoveObjectCommand | ProposeActionCommand) -> Change:
+        service = self._objects()
+        if isinstance(command, PlaceObjectCommand):
+            oid = uuid5(NAMESPACE_URL, f"{self.run_id}/objects/{command.command_id}")
+            return service.place_object(
+                oid=f"obj-{oid.hex}", tile=(command.tile_x, command.tile_y), name=command.name,
+                description=command.description, portable=command.portable, visibility=command.visibility,
+            )
+        if isinstance(command, RemoveObjectCommand):
+            return service.remove_object(command.object_id, command.version)
+        p = command.proposal
+        return service.interact(self._object_actor(self.agents[p.agent_id]), action=p.action.value,
+                                oid=p.target or "", version=p.object_version, hide=p.hide)
+
+    def _object_error(self, command: PlaceObjectCommand | RemoveObjectCommand | ProposeActionCommand) -> str | None:
+        try:
+            self._plan_object(command)
+        except CommandRejected as error:
+            return str(error)
+        return None
+
+    def _commit_object(self, change: Change, command_id: str | None) -> EventDraft:
+        payload = change.payload()
+        apply_object_event(self.world_objects, change.kind, payload)
+        self.objects_dirty = True
+        return self._draft(change.kind, payload, command_id)
+
+    def _scan_objects(self, command_id: str | None = None) -> list[EventDraft]:
+        if not self.world_objects or self.status != RunStatus.RUNNING:
+            return []
+        service = self._objects()
+        if not service.settings.reacts:
+            return []
+        actors = (self._object_actor(self.agents[aid], observing=True) for aid in sorted(self.agents))
+        return [self._commit_object(change, command_id) for change in service.observations(actors)]
+
+    def place_object(self, command: PlaceObjectCommand) -> tuple[EventDraft, ...]:
+        self._require(command)
+        placed = self._commit_object(self._plan_object(command), command.command_id)
+        return (placed, *self._scan_objects(command.command_id))
+
+    def remove_object(self, command: RemoveObjectCommand) -> tuple[EventDraft, ...]:
+        self._require(command)
+        return (self._commit_object(self._plan_object(command), command.command_id),)
+
+    def _execute_object_action(self, agent: AgentRuntime, command: ProposeActionCommand) -> tuple[EventDraft, ...]:
+        change = self._plan_object(command)
+        self._apply_dynamic_schedule_updates(agent, command.proposal.schedule_updates)
+        self.mark_agent_dirty(agent.agent_id)
+        agent.plan_version += 1
+        decision = self._build_decision_record(command.proposal)
+        agent.plan.update(last_decision=decision, last_proposal_command_id=command.command_id,
+                          next_evaluation_at_sim_time_ms=self.sim_time_ms + 1)
+        record = self._draft(EventType.DECISION_RECORDED, {
+            "agent_id": agent.agent_id, **decision, "next_evaluation_at_sim_time_ms": self.sim_time_ms + 1,
+        }, command.command_id)
+        event = self._commit_object(change, command.command_id)
+        return (record, event, *self._scan_objects(command.command_id))
 
     def publish_notice(self, command: PublishNoticeCommand) -> tuple[EventDraft, ...]:
         self._require(command)
@@ -1176,6 +1268,7 @@ class CampusWorld:
                 self.mark_agent_dirty(agent.agent_id)
         self._clock_drafts.clear()
         self._clock_drafts.extend(self._expire_stale_conversations())
+        self._clock_drafts.extend(self._scan_objects())
         if self.sim_time_ms // PERCEPTION_SCAN_INTERVAL_MS > prev_bucket:
             self._clock_drafts.extend(self._scan_perception())
         return True
@@ -1262,6 +1355,8 @@ class CampusWorld:
         if not sleeping(agent):
             if remaining:
                 candidates["schedule"] = remaining[0]["at_sim_time_ms"]
+            if proposal.action in (ActionType.PICK_UP, ActionType.PLACE):
+                candidates["reevaluate"] = self.sim_time_ms + 1
             if not agent.action_id and proposal.source == "rule" and self._active_conversation(agent) is None:
                 candidates["reevaluate"] = self.sim_time_ms + 1
         due, reasons = next_evaluation(candidates)
@@ -1284,7 +1379,11 @@ class CampusWorld:
             return self._execute_join_activity(agent, command)
         if proposal.action == ActionType.WAIT:
             return self._execute_wait(agent, command)
-        return self._execute_move(agent, command)
+        if proposal.action in (ActionType.PICK_UP, ActionType.PLACE):
+            return self._execute_object_action(agent, command)
+        if proposal.action == ActionType.MOVE:
+            return self._execute_move(agent, command)
+        raise CommandRejected("invalid_action")
 
     def _build_decision_record(self, proposal, *, default_emoji: str | None = None) -> dict:
         decision = {
@@ -1418,6 +1517,7 @@ class CampusWorld:
                     "agent_id": agent.agent_id, "action_id": f"action-{uuid4().hex}",
                     "location_id": agent.location_id, "schedule_id": schedule_id,
                 }, command.command_id))
+            events.extend(self._scan_objects(command.command_id))
             return tuple(events)
 
         duration = sum(segment["duration_ms"] for segment in segments)
@@ -1811,6 +1911,7 @@ class CampusWorld:
                 "agent_id": agent.agent_id, "action_id": command.action_id,
                 "location_id": agent.location_id, "schedule_id": schedule_id, **experience,
             }, command.command_id)]
+            events.extend(self._scan_objects(command.command_id))
             arrived_arena, _ = self._agent_arena_and_tile(agent)
             if arrived_arena is not None and self._is_hybrid_v3():
                 same_arena_ids = tuple(sorted(
@@ -1867,7 +1968,8 @@ class CampusWorld:
                 "conversation_ended": True,
                 "end_reason": "completed",
             })
-        return (self._draft(EventType.ACTION_COMPLETED, completed_payload, command.command_id),)
+        return (self._draft(EventType.ACTION_COMPLETED, completed_payload, command.command_id),
+                *self._scan_objects(command.command_id))
 
     def create_memento(self) -> WorldMemento:
         return serialize_world_entities(
@@ -1881,6 +1983,7 @@ class CampusWorld:
             agents=self.agents,
             locations=self.locations,
             activities=self.activities,
+            world_objects=self.world_objects,
         )
 
     @classmethod
@@ -1905,6 +2008,7 @@ class CampusWorld:
             recovery_reason=decoded["recovery_reason"],
             has_started=decoded["has_started"],
             activities=decoded["activities"],
+            world_objects=decoded["world_objects"],
         )
         world._read_only = bool(read_only)
         return world
@@ -1922,6 +2026,7 @@ class CampusWorld:
             agents=self.agents,
             locations=self.locations,
             activities=self.activities,
+            world_objects=self.world_objects,
         )
         DEFAULT_REPLAY_PROJECTOR.apply(projected, event)
         self.status = projected.status

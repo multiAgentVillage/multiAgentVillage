@@ -4,6 +4,7 @@ from __future__ import annotations
 from datetime import datetime, timezone
 from typing import Any, Protocol
 
+from app.domain.world_objects import object_views, settings_for
 from app.domain.campus_clock import clock_for, routine_view
 from app.application.workbench import (
     AgentDetail,
@@ -292,6 +293,8 @@ def project_state_to_run_view(
         for act in sorted(state.activities.values(), key=lambda item: (item.starts_at_ms, item.activity_id))
     ]
     return RunView(
+        object_settings=settings_for(config) if config.get("world_objects") else None,
+        world_objects=object_views(state.world_objects),
         replay_schedules={
             a["agent_id"]: [item.model_dump() for item in _pending_schedule_views(
                 state.agents[a["agent_id"]], a, location_configs

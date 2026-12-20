@@ -4,6 +4,8 @@
  * register handlers cleanly without rewriting the playback engine.
  */
 import { campusTime } from '../campus-time.ts';
+import type { WorldObject } from '../../world-objects/types.ts';
+import { objectEvents, projectObject } from '../../world-objects/replay.ts';
 import type { MapPublicView } from '../../../api/maps.ts';
 import type {
   AgentScheduleItem,
@@ -49,6 +51,7 @@ export interface MutableReplayState {
   lastSeq: number;
   recoveryReason: string | null;
   agents: Map<string, ProjectedAgentMutable>;
+  objects: Map<string, WorldObject>;
   locations: Map<string, LocationView>;
   activities: Array<{
     activity_id: string;
@@ -148,6 +151,7 @@ export function cloneMutableReplayState(src: MutableReplayState): MutableReplayS
     locations.set(id, cloneLocationView(loc));
   }
   return {
+    objects: new Map(src.objects),
     status: src.status,
     simTimeMs: src.simTimeMs,
     runEpoch: src.runEpoch,
@@ -187,6 +191,7 @@ export function mutableStateFromRunView(run: RunState): MutableReplayState {
     locations.set(loc.location_id, cloneLocationView(loc));
   }
   return {
+    objects: new Map((run.world_objects ?? []).map(o => [o.object_id, o] as const)),
     status: run.status,
     simTimeMs: run.sim_time_ms,
     runEpoch: run.run_epoch,
@@ -348,6 +353,7 @@ export function createDefaultReplayProjector(): ReplayProjectorRegistry {
     const rawAction = asString(event.payload.action);
     const action: Decision['action'] = (
       rawAction === 'MOVE' || rawAction === 'TALK' || rawAction === 'WAIT' || rawAction === 'JOIN_ACTIVITY'
+      || rawAction === 'PICK_UP' || rawAction === 'PLACE'
     ) ? rawAction : 'WAIT';
     const memoryRefs = Array.isArray(event.payload.memory_refs)
       ? event.payload.memory_refs.filter((v): v is string => typeof v === 'string')
@@ -598,6 +604,10 @@ export function createDefaultReplayProjector(): ReplayProjectorRegistry {
     if (ends !== null) act.ends_at_ms = ends;
   });
 
+  for (const kind of objectEvents) {
+    registry.register(kind, (state, event) => projectObject(state.objects, event));
+  }
+
   // Explicit no-op handlers for timeline/bubble/observation events.
   for (const noopType of [
     'NoticePublished',
@@ -648,6 +658,7 @@ function materializeRunState(
 
   return {
     ...template,
+    world_objects: [...state.objects.values()].sort((a, b) => a.object_id.localeCompare(b.object_id)),
     status: state.status,
     ...(template.campus_clock ? {
       campus_time: campusTime(template.campus_clock, targetTimeMs),

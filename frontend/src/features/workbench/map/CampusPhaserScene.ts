@@ -1,4 +1,5 @@
 import type Phaser from 'phaser';
+import { ObjectRenderer } from '../../world-objects/ObjectRenderer.ts';
 import type { MapPublicView } from '../../../api/maps.ts';
 import type { DomainEvent, RunState } from '../../../api/simulation.ts';
 import {
@@ -70,6 +71,8 @@ export interface SceneBridge {
   pendingCommand: CameraCommand | null;
   replayDrive?: ReplayDrive;
   motionEngine: CampusMotionEngine;
+  pickingObject?: boolean;
+  onObjectTile?: (x: number, y: number) => void;
   onSelectAgent: (agentId: string) => void;
   onUserPanBreakFollow: () => void;
   onFrameProjected: (frame: ProjectedOverlayFrame) => void;
@@ -219,6 +222,7 @@ export function createCampusPhaserScene(
     private initialized = false;
     private frameTime = 0;
     private focusedSpot: string | null = null;
+    private objectRenderer?: ObjectRenderer;
     private spotRing: Phaser.GameObjects.Graphics | null = null;
 
     constructor() {
@@ -340,6 +344,8 @@ export function createCampusPhaserScene(
       this.ambientAnimSprites = [];
       this.selectionRing = null;
       this.spotRing = null;
+      this.objectRenderer?.reset();
+      this.objectRenderer = undefined;
       this.legacyGraphics = null;
     }
 
@@ -594,7 +600,15 @@ export function createCampusPhaserScene(
       const stopDrag = () => {
         this.isDragging = false;
       };
-      this.input.on('pointerup', stopDrag);
+      this.input.on('pointerup', (p: Phaser.Input.Pointer) => {
+        const info = bridge.mapInfo;
+        if (info && this.isDragging && !this.didDrag && bridge.onObjectTile) {
+          const world = cam.getWorldPoint(p.x, p.y);
+          const tile = this.objectRenderer?.hit(world.x, world.y, bridge.pickingObject);
+          if (tile) bridge.onObjectTile(tile.x, tile.y);
+        }
+        stopDrag();
+      });
       this.input.on('pointerupoutside', stopDrag);
 
       this.input.on(
@@ -787,7 +801,7 @@ export function createCampusPhaserScene(
           });
           const capturedId = pose.agentId;
           sprite.on('pointerup', () => {
-            if (!this.didDrag) {
+            if (!this.didDrag && !bridge.pickingObject) {
               bridge.onSelectAgent(capturedId);
             }
           });
@@ -851,6 +865,11 @@ export function createCampusPhaserScene(
         bridge.replayDrive,
       );
       const activeRun = step.activeRun ?? bridge.run;
+      if (bridge.onObjectTile || activeRun.world_objects?.length || this.objectRenderer) {
+        this.objectRenderer ??= new ObjectRenderer();
+        this.objectRenderer.sync(bridge.mapInfo, activeRun.world_objects,
+          () => this.add.graphics().setDepth(PHASER_DEPTH.WORLD_OBJECTS_MIN));
+      }
       const activeEvents = step.activeEvents ?? bridge.events;
 
       if (!bridge.mapInfo) {

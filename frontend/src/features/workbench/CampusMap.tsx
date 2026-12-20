@@ -4,6 +4,7 @@ import type { ReactNode } from 'react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { getMap, type MapPublicView } from '../../api/maps';
 import { activeSpots, groupsForMap } from './map/campus-layout';
+import { useObjectPanel } from '../world-objects/useObjectPanel';
 import { CampusDirectory } from './map/CampusDirectory';
 import './map/campus-atlas.css';
 import type { DomainEvent, RunState } from '../../api/simulation';
@@ -27,11 +28,12 @@ type MapProps = {
   connected: boolean;
   selected?: string;
   onSelect: (id: string) => void;
+  objectEditing?: boolean;
   replayDrive?: ReplayDrive;
   offline?: { map: MapPublicView; controls: ReactNode };
 };
 
-export function CampusMap({ run, events = emptyEvents, connected, selected, onSelect, replayDrive, offline }: MapProps) {
+export function CampusMap({ run, events = emptyEvents, connected, selected, onSelect, replayDrive, offline, objectEditing = false }: MapProps) {
   const mapId = run.map_id ?? null;
   const mapQuery = useQuery({
     queryKey: ['map', mapId],
@@ -170,10 +172,15 @@ export function CampusMap({ run, events = emptyEvents, connected, selected, onSe
   const hasCoordinates = Boolean(mapId) || run.locations.some((location) => location.position);
   const frozen = replayDrive ? !replayDrive.playing : (run.status !== 'RUNNING' || !connected);
 
+  const { controls: objects, picking, onObjectTile } = useObjectPanel(
+    run, offline ? undefined : info, objectEditing && !replayDrive && !offline && connected,
+  );
+
   const extraBadges = atlas && info ? (
-    <span className="atlas-size">{info.width_tiles} × {info.height_tiles} 格</span>
+    <Space>{objects}<span className="atlas-size">{info.width_tiles} × {info.height_tiles} 格</span></Space>
   ) : (
     <Space size={6} wrap>
+      {objects}
       {info && !replayDrive && <Button size="small" onClick={() => setOpen(true)}>专注地图</Button>}
       {replayDrive && <Tag color="purple">零 LLM 回放</Tag>}
       {mapId ? (
@@ -269,6 +276,8 @@ export function CampusMap({ run, events = emptyEvents, connected, selected, onSe
               showAllNameplates={showAllNameplates}
               cameraCommand={cameraCommand}
               replayDrive={replayDrive}
+              pickingObject={picking}
+              onObjectTile={onObjectTile}
               onSelectAgent={onSelect}
               onUserPanBreakFollow={handleUserPanBreakFollow}
               onFrameProjected={handleFrameProjected}

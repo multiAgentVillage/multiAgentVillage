@@ -18,6 +18,7 @@ import { experimentInput, makeDraft, type AgentDraft, type EditorDraft } from '.
 import { campusTime, retimeActivity, simulationTime } from './campus-time';
 import type { CampusClock, RunSummary } from '../../api/simulation';
 import { newRequestId } from './event-state';
+import { ObjectSettingsEditor } from '../world-objects/ObjectSettingsEditor';
 import { AVAILABLE_SPRITE_OPTIONS } from './map/asset-registry';
 import { readSession, writeSession } from './session';
 
@@ -272,6 +273,14 @@ export function ExperimentEditor({ onRunCreated }: { onRunCreated: (run: RunSumm
           <Input id="experiment-name" data-testid="experiment-name" value={draft.name} disabled={locked}
             onChange={(event) => { const name = event.target.value; setDraft({ ...draft, name }); setDirty(true); }} />
         </Form.Item>
+        {draft.config.schema_version === 3 && (
+          <ObjectSettingsEditor value={draft.config.world_objects} disabled={Boolean(locked)}
+            onChange={world_objects => {
+              if (draft.config.schema_version !== 3) return;
+              setDraft({ ...draft, config: { ...draft.config, world_objects } });
+              setDirty(true);
+            }} />
+        )}
         {draft.config.schema_version === 3 && (
           <div className="editor-fields">
             {clock && <>

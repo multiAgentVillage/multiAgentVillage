@@ -42,6 +42,7 @@ class CampusRunState:
             RunStatus.RUNNING: {
                 CommandKind.START, CommandKind.RESUME, CommandKind.PAUSE,
                 CommandKind.STOP, CommandKind.PUBLISH_NOTICE,
+                CommandKind.PLACE_OBJECT, CommandKind.REMOVE_OBJECT,
                 CommandKind.PROPOSE_ACTION, CommandKind.COMPLETE_ACTION,
             },
             RunStatus.PAUSED: {CommandKind.PAUSE, CommandKind.RESUME, CommandKind.STOP},

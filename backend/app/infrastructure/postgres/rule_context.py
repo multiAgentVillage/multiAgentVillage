@@ -5,6 +5,7 @@ from math import hypot
 from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from app.domain.world_objects import load_objects, perceived_objects, settings_for
 from app.cognition.memory import CandidateMemory, MemoryRetriever, build_query_text
 from app.domain.campus_world import normalize_schedule_item
 from app.domain.decisions import (
@@ -151,6 +152,8 @@ def _build_trigger_summary(
         return f"收到{speaker}发来的消息：{data.get('message', '')}"
     if trigger_type == "NoticePublished":
         return f"收到校园通知：{data.get('content', '')}"
+    if trigger_type == "ObjectObserved":
+        return "刚发现一件物体，请按当前可见清单决定行动"
     if trigger_type == "AgentObserved":
         seen_ids = data.get("observed_agent_ids") or ()
         seen_names = [profiles.get(aid, {}).get("name", aid) for aid in seen_ids if isinstance(aid, str)]
@@ -365,6 +368,14 @@ class PostgresRuleContextReader:
             max_message_chars = int(dialogue.get("max_message_chars", 160))
 
             actor_arena, actor_tile = _agent_arena_tile(actor, locations_by_id)
+            world_objects = ()
+            options = settings_for(config)
+            if options.reacts and run.world_objects and not sleeping(actor) and actor_tile:
+                grid = load_map_manifest(config["map_id"])
+                world_objects = perceived_objects(
+                    load_objects(run.world_objects), agent_id, grid.arena_at(*actor_tile), actor_tile,
+                    vision_radius, map_id=grid.map_id,
+                )
             arena_name: str | None = None
             arena_environment_info: list[str] = []
             if schema_version == 3 and actor_arena and isinstance(config.get("map_id"), str):
@@ -634,6 +645,8 @@ class PostgresRuleContextReader:
             arena_id=actor_arena,
             arena_name=arena_name,
             tile=actor_tile,
+            world_objects=world_objects,
+            object_settings=options if world_objects else None,
             nearby_agents=nearby_agents,
             nearby_notes=nearby_notes,
             arena_environment_info=tuple(arena_environment_info),

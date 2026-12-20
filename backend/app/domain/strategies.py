@@ -2,6 +2,7 @@
 from typing import Protocol
 
 from app.domain.routine import routine
+from app.domain.world_objects.reaction import object_reaction
 from app.domain.decisions import ActionProposal, ActionType, DecisionContext
 
 
@@ -13,6 +14,8 @@ class RuleDecisionStrategy:
     async def decide(self, context: DecisionContext) -> ActionProposal:
         item = context.next_schedule()
         clock = context.campus_clock
+        if context.world_objects and (reaction := object_reaction(context)):
+            return reaction
         if clock and not context.active_conversation:
             due = item.at_sim_time_ms if item else None
             if due is None or due > context.sim_time_ms:

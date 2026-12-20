@@ -11,6 +11,8 @@ from copy import deepcopy
 from dataclasses import dataclass, field
 from typing import Any
 
+from app.domain.world_objects import WorldObject, dump_objects, load_objects
+from app.domain.world_objects.events import OBJECT_EVENTS, apply_object_event
 from app.domain.events import DomainEvent, EventType
 from app.domain.maps import (
     GridMapManifest,
@@ -48,6 +50,7 @@ def serialize_world_entities(
     agents: Mapping[str, AgentRuntime],
     locations: Mapping[str, LocationRuntime],
     activities: Mapping[str, ActivityRuntime],
+    world_objects: dict[str, WorldObject] | None = None,
 ) -> WorldMemento:
     """Encode authoritative runtime entities into a deterministic WorldMemento."""
     state: dict[str, Any] = {
@@ -100,6 +103,8 @@ def serialize_world_entities(
             for act in (activities[acid] for acid in sorted(activities))
         ],
     }
+    if world_objects:
+        state["world_objects"] = dump_objects(world_objects)
     encoded, digest = encode_memento_state(state)
     return WorldMemento(
         run_id=run_id,
@@ -175,6 +180,7 @@ def deserialize_world_entities(memento: WorldMemento) -> dict[str, Any]:
         "agents": agents,
         "locations": locations,
         "activities": activities,
+        "world_objects": load_objects(raw.get("world_objects")),
     }
 
 
@@ -193,6 +199,7 @@ class ReplayWorldState:
     agents: dict[str, AgentRuntime] = field(default_factory=dict)
     locations: dict[str, LocationRuntime] = field(default_factory=dict)
     activities: dict[str, ActivityRuntime] = field(default_factory=dict)
+    world_objects: dict[str, WorldObject] = field(default_factory=dict)
     _manifest_cache: GridMapManifest | None = field(default=None, init=False, repr=False)
     _manifest_loaded: bool = field(default=False, init=False, repr=False)
 
@@ -385,6 +392,7 @@ class ReplayWorldState:
             agents=decoded["agents"],
             locations=decoded["locations"],
             activities=decoded["activities"],
+            world_objects=decoded["world_objects"],
         )
 
     def to_memento(self) -> WorldMemento:
@@ -399,6 +407,7 @@ class ReplayWorldState:
             agents=self.agents,
             locations=self.locations,
             activities=self.activities,
+            world_objects=self.world_objects,
         )
 
     def position_at(self, agent_id: str, sim_time_ms: int) -> dict[str, Any]:
@@ -868,6 +877,10 @@ def _handle_activity_time_changed(state: ReplayWorldState, event: DomainEvent) -
         act.resource_version += 1
 
 
+def _handle_object(state: ReplayWorldState, event: DomainEvent) -> None:
+    apply_object_event(state.world_objects, event.type, event.payload.to_dict())
+
+
 def _handle_noop(_state: ReplayWorldState, _event: DomainEvent) -> None:
     return None
 
@@ -912,6 +925,8 @@ def build_default_replay_projector() -> ReplayProjectorRegistry:
     registry.register(EventType.ACTION_INTERRUPTED, _handle_action_interrupted)
     registry.register(EventType.LOCATION_CLOSED, _handle_location_closed)
     registry.register(EventType.ACTIVITY_TIME_CHANGED, _handle_activity_time_changed)
+    for kind in OBJECT_EVENTS:
+        registry.register(kind, _handle_object)
     registry.register(EventType.NOTICE_PUBLISHED, _handle_noop)
     registry.register(EventType.MESSAGE_DELIVERED, _handle_noop)
     registry.register(EventType.AGENT_OBSERVED, _handle_noop)

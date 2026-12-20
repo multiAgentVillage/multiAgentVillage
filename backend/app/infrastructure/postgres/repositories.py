@@ -17,9 +17,11 @@ from sqlalchemy import and_, case, select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from app.domain.world_objects import dump_objects, load_objects
 from app.domain.campus_world import CampusWorld
 from app.domain.commands import (
     CommandEnvelope, CommandKind, CommandReceipt, CommandStatus,
+    PlaceObjectCommand, RemoveObjectCommand,
     PublishNoticeCommand, ValidateConfigCommand, StartRunCommand, PauseRunCommand,
     ResumeRunCommand, StopRunCommand, ProposeActionCommand, CompleteActionCommand, WorldCommand,
 )
@@ -178,6 +180,8 @@ class RuntimeCommandCodec:
         CommandKind.VALIDATE_CONFIG: ValidateConfigCommand,
         CommandKind.START: StartRunCommand, CommandKind.PAUSE: PauseRunCommand,
         CommandKind.RESUME: ResumeRunCommand, CommandKind.STOP: StopRunCommand,
+        CommandKind.PLACE_OBJECT: PlaceObjectCommand,
+        CommandKind.REMOVE_OBJECT: RemoveObjectCommand,
         CommandKind.PUBLISH_NOTICE: PublishNoticeCommand,
         CommandKind.PROPOSE_ACTION: ProposeActionCommand,
         CommandKind.COMPLETE_ACTION: CompleteActionCommand,
@@ -246,6 +250,7 @@ class PostgresWorldRepository:
             last_seq=record.last_seq, agent_ids=tuple(row.agent_id for row in agent_rows),
             config_snapshot=record.config_snapshot, recovery_reason=record.recovery_reason,
             has_started=has_started,
+            world_objects=load_objects(record.world_objects) if record.world_objects else {},
             agents={row.agent_id: AgentRuntime(
                 agent_id=row.agent_id, location_id=row.location_id, plan_version=row.plan_version,
                 plan=deepcopy(row.plan), position=dict(row.position), action_id=row.action_id,
@@ -279,6 +284,8 @@ class PostgresWorldRepository:
             raise ValueError("Only a world loaded by this UnitOfWork can be saved")
         loaded = self.loaded[world.run_id]
         record = loaded.record
+        if world.objects_dirty:
+            record.world_objects = dump_objects(world.world_objects)
         if record.status != world.status.value:
             record.status = world.status.value
         if record.sim_time_ms != world.sim_time_ms:
@@ -490,6 +497,7 @@ class PostgresReadService:
             ).order_by(LocationState.location_id))).all()
             state = {
                 "run_id": run.run_id, "status": run.status, "run_epoch": run.run_epoch,
+                "world_objects": run.world_objects or {},
                 "agents": [{"agent_id": agent.agent_id, "location_id": agent.location_id,
                             "plan_version": agent.plan_version} for agent in agents],
                 "locations": [{"location_id": location.location_id, "name": location.name,

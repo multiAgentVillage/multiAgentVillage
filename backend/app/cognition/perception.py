@@ -7,7 +7,7 @@ MEMORY_EVENTS = (
     EventType.RUN_STARTED,
     EventType.NOTICE_PUBLISHED,
     EventType.MESSAGE_DELIVERED,
-    EventType.AGENT_OBSERVED,
+    EventType.AGENT_OBSERVED, EventType.OBJECT_OBSERVED, EventType.OBJECT_MOVED,
 )
 
 
@@ -29,7 +29,8 @@ class PerceptionService:
             ]
             valid = [aid for aid in participants if isinstance(aid, str) and aid]
             return tuple(dict.fromkeys(valid))
-        if event.type == EventType.AGENT_OBSERVED or (event.type in EXPERIENCE_EVENTS and event.payload.get("experience")):
+        if (event.type in (EventType.AGENT_OBSERVED, EventType.OBJECT_OBSERVED, EventType.OBJECT_MOVED)
+                or (event.type in EXPERIENCE_EVENTS and event.payload.get("experience"))):
             agent_id = event.payload.get("agent_id")
             if isinstance(agent_id, str) and agent_id:
                 return (agent_id,)

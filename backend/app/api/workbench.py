@@ -29,6 +29,7 @@ AgentID = Annotated[str, Path(min_length=1, max_length=128)]
 PUBLIC_COMMANDS = frozenset({
     CommandKind.VALIDATE_CONFIG, CommandKind.START, CommandKind.PAUSE,
     CommandKind.RESUME, CommandKind.STOP, CommandKind.PUBLISH_NOTICE,
+    CommandKind.PLACE_OBJECT, CommandKind.REMOVE_OBJECT,
 })
 
 
@@ -58,6 +59,10 @@ class CommandSubmission(ContractModel):
         kind = info.data.get("type")
         if kind is CommandKind.PUBLISH_NOTICE:
             allowed = {"content", "recipient_agent_ids"}
+        elif kind is CommandKind.PLACE_OBJECT:
+            allowed = {"name", "description", "portable", "tile_x", "tile_y", "visibility"}
+        elif kind is CommandKind.REMOVE_OBJECT:
+            allowed = {"object_id", "version"}
         elif kind in PUBLIC_COMMANDS:
             allowed = set()
         else:

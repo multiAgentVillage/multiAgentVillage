@@ -533,3 +533,22 @@ test('Stage 7 calendar sleep and schedule deltas survive keyframe seeks at ident
     assert.equal(early.current_goal, 'loc-b');
   }
 });
+
+test('Stage 8 object snapshots survive backwards seeking and never alter earlier frames', () => {
+  const initial = { object_id: 'o1', name: '<img src=x>', description: '失物', version: 1, portable: true,
+    tile_x: 2, tile_y: 3, arena_id: 'library', holder_id: null, hidden: false, visibility: 'room' };
+  const store = new ReplayTimelineStore(makeMeta(5000, 5), { keyframeStride: 2 });
+  store.appendEvents([
+    makeEvent(1, 'ObjectPlaced', 1000, initial),
+    makeEvent(2, 'ObjectObserved', 2000, { ...initial, agent_id: 'a1' }),
+    makeEvent(3, 'ObjectMoved', 3000, { ...initial, version: 2, tile_x: null, tile_y: null,
+      holder_id: 'a1', arena_id: null, action: 'PICK_UP', agent_id: 'a1' }),
+    makeEvent(4, 'ObjectMoved', 4000, { ...initial, version: 3, hidden: true, action: 'PLACE', agent_id: 'a1' }),
+    makeEvent(5, 'ObjectRemoved', 5000, { ...initial, version: 3 }),
+  ]);
+  assert.deepEqual(store.projectAtSeq(5).run.world_objects, []);
+  assert.equal(store.projectAtSeq(3).run.world_objects?.[0].holder_id, 'a1');
+  assert.equal(store.projectAtSeq(4).run.world_objects?.[0].hidden, true);
+  assert.deepEqual(store.projectAtSeq(2).run.world_objects, [initial]);
+  assert.deepEqual(store.projectAtSeq(0).run.world_objects, []);
+});

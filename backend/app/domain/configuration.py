@@ -10,6 +10,7 @@ from pydantic import Field, StrictBool, StrictInt, StrictStr, ValidationError
 from app.domain.contract_types import ContractModel, Identifier, NonNegativeInt, PositiveInt
 from app.domain.campus_clock import CampusClock, MealHours, TSINGHUA_MEALS_V1
 from app.domain.maps import MapNotFoundError, load_map_manifest
+from app.domain.world_objects.settings import ObjectSettings
 
 
 class ConfigurationError(ValueError):
@@ -108,6 +109,7 @@ class AgentV3Config(AgentConfig):
 
 
 class CampusV3Config(ContractModel):
+    world_objects: ObjectSettings | None = None
     campus_clock: CampusClock | None = None
     meal_hours: MealHours | None = None
     schema_version: Literal[3]
@@ -188,6 +190,8 @@ def _validate_v2(config: dict) -> dict:
 def _validate_v3(config: dict) -> dict:
     try:
         result = CampusV3Config.model_validate(config).model_dump(mode="json")
+        if result["world_objects"] is None:
+            result.pop("world_objects")
         if result["meal_hours"] is None:
             result.pop("meal_hours")
         if result["campus_clock"] is None:

@@ -8,6 +8,7 @@ from redis.exceptions import ResponseError
 from sqlalchemy import case, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from app.domain.world_objects import load_objects, object_views, settings_for
 from app.domain.campus_clock import clock_for, routine_view
 from app.application.decision_service import DecisionStatus, RuleStatus
 from app.application.workbench import (
@@ -282,7 +283,11 @@ class PostgresWorkbenchQueries:
                 if schema_version == 3
                 else None
             )
+            options = settings_for(config)
             view = RunView(
+                object_settings=options if options.enabled else None,
+                # Keep any pre-settings developer snapshots inspectable read-only.
+                world_objects=object_views(load_objects(run.world_objects)) if run.world_objects else (),
                 campus_clock=clock_for(config),
                 campus_time=clock.format(run.sim_time_ms) if (clock := clock_for(config)) else None,
                 **summary(run).model_dump(),

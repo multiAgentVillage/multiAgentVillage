@@ -4,6 +4,7 @@ from typing import Literal
 
 from pydantic import Field, StrictBool, StrictStr, model_validator
 
+from app.domain.world_objects import ObjectSettings, ObjectView
 from app.domain.campus_clock import CampusClock, MealHours
 from app.domain.configuration import BoundedId, PositionConfig
 from app.domain.contract_types import ContractModel, Identifier, NonNegativeInt, PositiveInt
@@ -13,6 +14,8 @@ ActivityKind = Literal["sleep", "rest", "meal", "wash", "study", "work", "leisur
 
 
 class ActionType(StrEnum):
+    PICK_UP = "PICK_UP"
+    PLACE = "PLACE"
     MOVE = "MOVE"
     TALK = "TALK"
     WAIT = "WAIT"
@@ -155,6 +158,8 @@ class DecisionContext(ContractModel):
     arena_name: StrictStr | None = None
     tile: tuple[int, int] | None = None
     nearby_agents: tuple[NearbyAgentView, ...] = ()
+    object_settings: ObjectSettings | None = None
+    world_objects: tuple[ObjectView, ...] = ()
     nearby_notes: tuple[StrictStr, ...] = ()
     arena_environment_info: tuple[StrictStr, ...] = ()
     known_activities: tuple[KnownActivityView, ...] = ()
@@ -205,6 +210,8 @@ class ActionProposal(ContractModel):
     agent_id: Identifier
     action: ActionType
     target: Identifier | None
+    object_version: PositiveInt | None = None
+    hide: StrictBool = False
     source: Literal["model", "rule"]
     summary: StrictStr
     memory_refs: tuple[Identifier, ...] = ()

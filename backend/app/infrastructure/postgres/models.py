@@ -103,6 +103,9 @@ class Run(Timestamps, Base):
     run_epoch: Mapped[int] = mapped_column(Integer, server_default="0", nullable=False)
     last_seq: Mapped[int] = mapped_column(BigInteger, server_default="0", nullable=False)
     # The application copies editable templates once and treats this as immutable.
+    world_objects: Mapped[dict[str, Any]] = mapped_column(
+        JSONB, nullable=False, server_default=text("'{}'::jsonb"),
+    )
     config_snapshot: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False)
     # Initial suggestions from section 3.7; adjustable limits, no pricing algorithm.
     max_model_requests: Mapped[int] = mapped_column(Integer, server_default="120", nullable=False)
@@ -224,11 +227,12 @@ EVENT_TYPES = (
     "LocationClosed", "ActivityTimeChanged", "AgentObserved", "DecisionRequested",
     "DecisionRecorded", "ActionStarted", "ActionCompleted", "AgentArrived",
     "MessageDelivered", "ActionInterrupted", "ActionRejected",
+    "ObjectPlaced", "ObjectMoved", "ObjectObserved", "ObjectRemoved",
 )
 COMMAND_TYPES = (
     "ValidateConfig", "StartRun", "PauseRun", "ResumeRun", "StopRun",
     "PublishNotice", "CloseLocation", "ChangeActivityTime", "ProposeAction",
-    "CompleteAction",
+    "CompleteAction", "PlaceObject", "RemoveObject",
 )
 
 

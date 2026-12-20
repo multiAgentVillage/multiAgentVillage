@@ -4,6 +4,7 @@ from typing import Literal, Protocol
 
 from pydantic import Field
 
+from app.domain.world_objects import ObjectSettings, ObjectView
 from app.application.decision_service import DecisionStatus, RuleStatus
 from app.domain.commands import CommandReceipt
 from app.domain.configuration import ActivityConfig, PositionConfig, RouteConfig
@@ -67,7 +68,7 @@ class LocationView(ContractModel):
 
 class LastDecisionView(ContractModel):
     source: Literal["rule", "model"]
-    action: Literal["MOVE", "TALK", "WAIT", "JOIN_ACTIVITY"]
+    action: Literal["MOVE", "TALK", "WAIT", "JOIN_ACTIVITY", "PICK_UP", "PLACE"]
     target: Identifier | None
     summary: str
     memory_refs: tuple[Identifier, ...]
@@ -166,6 +167,8 @@ class RunMetricsView(ContractModel):
 
 
 class RunView(RunSummary):
+    object_settings: ObjectSettings | None = None
+    world_objects: tuple[ObjectView, ...] = ()
     replay_schedules: dict[str, list[dict]] | None = None
     campus_clock: CampusClock | None = None
     campus_time: str | None = None

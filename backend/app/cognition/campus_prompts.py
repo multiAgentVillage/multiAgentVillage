@@ -1,5 +1,6 @@
 """Calendar-aware prompts for opted-in v3 runs only."""
 from app.domain.decisions import DecisionContext
+from app.cognition.object_prompts import object_lines, object_rules
 from app.domain.maps import load_map_manifest
 from app.domain.routine import wash_locations
 from app.domain.travel import distance, sector_distances
@@ -120,6 +121,9 @@ def campus_prompts(ctx: DecisionContext, *, planning: bool) -> tuple[str, str]:
         sections["校园活动"].append((4, f"{a.name} {a.activity_id} {a.location_name}({a.location_id}) "
                                      f"{c.format(a.starts_at_ms)}~{c.format(a.ends_at_ms)} {state}"))
     environment = sections["周围环境"]
+    if ctx.world_objects and not planning:
+        system += object_rules(ctx)
+        environment.extend((2, text) for text in object_lines(ctx))
     environment.extend((4, f"邻近 {p.name}({p.agent_id}) {p.status} {p.activity_description or ''}") for p in ctx.nearby_agents)
     environment.extend((6, text) for text in ctx.arena_environment_info)
     environment.extend((6, "便签 " + note) for note in ctx.nearby_notes[-6:])
