@@ -169,6 +169,7 @@ class DecisionService:
         prompt_version: str = PROMPT_VERSION,
         llm_max_concurrency: int | None = None,
     ) -> None:
+        self.personal = {}
         self.preferred = preferred
         self.rule = fallback or RuleDecisionStrategy()
         self.budget = budget
@@ -193,6 +194,19 @@ class DecisionService:
             yield
 
     async def decide(self, context: DecisionContext, *, job_id: str | None = None) -> ActionProposal:
+        if context.personal_preset:
+            if context.budget_exhausted and context.speech_task:
+                return host_speech.continuation(context, "budget_exhausted")
+            scoped = self.personal.get(context.personal_preset)
+            if (context.model_allowed and scoped is not None and
+                    await scoped.preferred.gateway.available(context.run_id)):
+                return await scoped._dispatch(context, job_id=job_id)
+            if context.speech_task:
+                return host_speech.continuation(context, "rule_fallback")
+            return await self.rule.decide(context)
+        return await self._dispatch(context, job_id=job_id)
+
+    async def _dispatch(self, context: DecisionContext, *, job_id: str | None) -> ActionProposal:
         if context.speech_task:
             if context.budget_exhausted:
                 return host_speech.continuation(context, "budget_exhausted")
@@ -285,7 +299,8 @@ class DecisionService:
             resp_version: str | None = None
 
             try:
-                response = await strategy.gateway.generate(plan_request)
+                response = (await strategy.gateway.generate_reserved(plan_request, call_id) if context.personal_preset
+                            else await strategy.gateway.generate(plan_request))
                 status = "succeeded"
                 in_tokens = response.input_tokens
                 out_tokens = response.output_tokens
@@ -439,7 +454,8 @@ class DecisionService:
                 resp_version: str | None = None
 
                 try:
-                    response = await strategy.gateway.generate(request)
+                    response = (await strategy.gateway.generate_reserved(request, call_id) if context.personal_preset
+                                else await strategy.gateway.generate(request))
                     status = "succeeded"
                     in_tokens = response.input_tokens
                     out_tokens = response.output_tokens

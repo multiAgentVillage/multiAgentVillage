@@ -143,6 +143,7 @@ class DecisionContext(ContractModel):
     agent_plan_version: NonNegativeInt
     visible_facts: tuple[StrictStr, ...]
     model_allowed: StrictBool
+    personal_preset: StrictStr | None = Field(default=None, exclude=True)
     sim_time_ms: NonNegativeInt = 0
     context_event_seq: NonNegativeInt = 0
     location_id: Identifier | None = None

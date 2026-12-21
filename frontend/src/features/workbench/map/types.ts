@@ -20,6 +20,9 @@ export interface ResolvedAgentPose {
 }
 
 export interface SpeechBubbleModel {
+  isPublic?: boolean;
+  compactIcon?: boolean;
+  fullText?: string;
   id: string;
   eventId: string;
   agentId: string;
@@ -57,6 +60,7 @@ export interface ProjectedAgentOverlay {
   nameplateOffsetY: number;
   nameplateShifted: boolean;
   nameplateVisible: boolean;
+  badgeVisible: boolean;
   sharedCount?: number;
   visible: boolean;
 }

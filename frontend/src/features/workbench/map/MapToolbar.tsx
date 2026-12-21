@@ -93,7 +93,7 @@ export function MapToolbar({
         </Button>
 
         {hasBackgroundAgents && (
-          <Tooltip title="低缩放(<60%)默认仅显示核心/选中/对话名牌；开启后展示全部角色名牌">
+          <Tooltip title="全景优先选中、发言及主持角色，开启后展示全部名牌">
             <Button
               size="small"
               type={showAllNameplates ? 'primary' : 'default'}

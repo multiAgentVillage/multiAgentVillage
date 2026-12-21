@@ -9,10 +9,11 @@ const status: Record<string, string> = {
   open: '开放参与', interrupted: '中断', ended: '已结束', not_held: '未举办', cancelled: '已取消',
 };
 
-export function ActivityDetails({ run, item, seek }: {
+export function ActivityDetails({ run, item, seek, initiallyOpen=false }: {
+  initiallyOpen?:boolean;
   run: RunState; item: ActivityView; seek?: (e: DomainEvent) => void;
 }) {
-  const [expanded, setExpanded] = useState(false);
+  const [expanded, setExpanded] = useState(initiallyOpen);
   const history = useQuery({
     queryKey: ['public-speech', run.run_id, item.activity_id, item.speech_count],
     queryFn: ({ signal }) => activitySpeeches(run.run_id, item.activity_id, run.last_seq, signal),
@@ -21,7 +22,7 @@ export function ActivityDetails({ run, item, seek }: {
   const time = (ms: number) => run.campus_clock ? campusStamp(run.campus_clock, ms) : `${ms} ms`;
   const person = (id: string) => run.agents.find(a => a.agent_id === id)?.name ?? id;
   const place = (id: string) => run.locations.find(l => l.location_id === id)?.name ?? id;
-  return <details onToggle={e => setExpanded(e.currentTarget.open)}>
+  return <details open={expanded} onToggle={e => setExpanded(e.currentTarget.open)}>
     <summary>{item.name} · {status[item.status ?? 'scheduled'] ?? item.status}</summary>
     <p>{time(item.starts_at_ms)} 至 {time(item.ends_at_ms)}</p>
     {item.description && <p>{item.description}</p>}

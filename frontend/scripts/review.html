@@ -1,0 +1,84 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>校园涌现 · 本地画面对照</title>
+<link rel="stylesheet" href="../node_modules/@fontsource/fusion-pixel-10px-proportional-sc/index.css">
+<style>
+  body {margin:0; background:#233133;color:#fff2d4;font:20px/1.5 "Fusion Pixel 10px Proportional SC",sans-serif}
+  main {padding:16px 3vw;max-width:1500px;margin:auto}
+  header,nav {display:flex;gap:14px;align-items:center;flex-wrap:wrap;margin-bottom:10px}
+  h1 {font-size:30px;font-weight:400;margin:0 auto 0 0;color:#b9dfa3}
+  button, select {font:inherit;background:none;border:0;color:inherit;cursor:pointer;padding:3px}
+  option {background:#2d4040}
+  :focus-visible {outline:2px dashed #a9d39e}
+  button:hover,button[aria-pressed=true],select {color:#edc17b}
+  img {width:100%;display:block;object-fit:contain;max-height:calc(100vh - 190px);image-rendering:pixelated}
+  small {color:#c0cfc0;font-size:16px}
+  [hidden]{display:none}
+</style>
+<main>
+  <header>
+    <h1>校园涌现 · 本地画面对照</h1>
+    <small>仅限本地授权环境　点击画面查看原尺寸</small>
+  </header>
+  <nav aria-label="选择画面"></nav>
+  <header>
+    <select aria-label="画面"></select>
+    <select aria-label="校园时间" hidden></select>
+    <button id="compare" hidden>查看返工前</button>
+  </header>
+  <a id="original" target="_blank" rel="noopener"><img alt="本地截图"></a>
+  <p hidden>暂缺本地截图。请查看 Stage 7.1 验收记录中的复现步骤。</p>
+</main>
+<script>
+const groups = {
+  '界面': {'主菜单':'menu','选择模板':'templates','实验设置':'configuration','人物管理':'characters','活动安排':'activities','回放选择':'archive','回放控制':'replay'},
+  '昼夜': {'全景与路灯':'overview','二校门':'second-gate-arch','礼堂':'auditorium-seats','荷塘':'lotus-pavilion','图书馆':'old-lib-desks','食堂':'canteen-dining-tables','宿舍':'dorm-301-beds','银杏路':'ginkgo-promenade'},
+  '家具与照明': {'咖啡角':'canteen-coffee-lounge','礼堂暖炉':'auditorium-hearth','图书馆':'old-lib-reading-corner','研博 201':'dorm-grad-201-study','辅导员 101':'dorm-counselor-101-office','宿舍大厅':'dorm-lobby-lounge'}
+}
+const [place,time]=document.querySelectorAll('select')
+const nav=document.querySelector('nav'),compare=document.querySelector('#compare')
+const original=document.querySelector('#original'),img=document.querySelector('img'),message=document.querySelector('p')
+let group,previous=false
+for(const min of [315,430,600,750,900,1070,1390,1439,0]){
+  const label=[Math.floor(min/60),min%60].map(n=>String(n).padStart(2,'0')).join(':')
+  time.add(new Option(label,min))
+}
+time.value='1390'
+function draw(){
+  compare.textContent=previous?'查看返工后':'查看返工前'
+  const view=group==='界面'?'pixel-ui/'+place.value:
+    (previous?(group==='昼夜'?'qa2':'qa'):'qa3')+'/evidence/'+(group==='昼夜'?place.value+'-'+time.value:'pose-'+place.value)
+  img.alt=place.selectedOptions[0].text
+  img.src=original.href='../test-results/'+view+'.png'
+}
+function choose(name){
+  group=name
+  previous=false
+  for(const b of nav.children)b.setAttribute('aria-pressed',b.textContent===name)
+  place.replaceChildren(...Object.entries(groups[name]).map(([label,value])=>new Option(label,value)))
+  compare.hidden=name==='界面'
+  time.hidden=name!=='昼夜'
+  draw()
+}
+for(const name of Object.keys(groups)){
+  const b=document.createElement('button')
+  b.textContent=name
+  b.onclick=()=>choose(name)
+  nav.append(b)
+}
+img.onerror=()=>{message.hidden=false}
+img.onload=()=>{message.hidden=true}
+place.onchange=time.onchange=draw
+compare.onclick=()=>{previous=!previous;draw()}
+function openSection(){
+  if(location.hash==='#lamps') {
+    time.value='1390'
+    choose('昼夜')
+  } else choose('界面')
+}
+window.addEventListener('hashchange',openSection)
+openSection()
+</script>
+</html>

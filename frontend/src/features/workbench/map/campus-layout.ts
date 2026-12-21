@@ -64,7 +64,7 @@ export function groupsForMap(info: MapPublicView, spots: MapSpot[]) {
   })).filter(group => group.spots.length > 0);
 }
 
-export function pointBounds(spots: MapSpot[]) {
+export function pointBounds(spots: Pick<MapSpot, 'position'>[]) {
   const xs = spots.map(spot => spot.position.x);
   const ys = spots.map(spot => spot.position.y);
   return {

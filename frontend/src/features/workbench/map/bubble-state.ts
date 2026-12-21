@@ -4,8 +4,7 @@ import type { SpeechBubbleModel } from './types.ts';
 export const BUBBLE_DEFAULT_DURATION_MS = 4_500;
 export const BUBBLE_FADE_MS = 600;
 export const BUBBLE_MAX_CHARS = 160;
-export const MAX_CONCURRENT_BUBBLES = 4;
-const CLOCK_LEAD_TOLERANCE_MS = 1_000;
+export const MAX_CONCURRENT_BUBBLES = 8;
 
 export interface ExtractBubbleOptions {
   durationMs?: number;
@@ -13,6 +12,7 @@ export interface ExtractBubbleOptions {
   previewEvents?: readonly DomainEvent[];
   selectedAgentId?: string;
   maxBubbles?: number;
+  inView?:ReadonlySet<string>;
 }
 
 /**
@@ -69,13 +69,13 @@ export function extractSpeechBubbles(
     const speech = event.payload.public_speech as import('../../../api/simulation').PublicSpeech | undefined;
     if (event.type !== 'MessageDelivered' && !speech) continue;
     const fromAgentId = speech?.speaker_agent_id ?? (typeof event.payload.from_agent_id === 'string' ? event.payload.from_agent_id : '');
-    if (!fromAgentId) continue;
+    if (!fromAgentId || (options.inView && !options.inView.has(fromAgentId))) continue;
     const text = normalizeBubbleText(speech?.message ?? event.payload.message);
     if (!text) continue;
 
     const startedAtMs = event.sim_time_ms;
     const expiresAtMs = startedAtMs + (event.payload.public_speech ? 10_000 : durationMs);
-    if (displayTimeMs < startedAtMs - (speech ? 0 : CLOCK_LEAD_TOLERANCE_MS) || displayTimeMs >= expiresAtMs) {
+    if (displayTimeMs < startedAtMs || displayTimeMs >= expiresAtMs) {
       continue;
     }
 
@@ -101,6 +101,7 @@ export function extractSpeechBubbles(
     bubbles.push({
       id: `${agentId}:${event.event_id}`,
       eventId: event.event_id,
+      isPublic: !!event.payload.public_speech,
       agentId,
       speakerName: (event.payload.public_speech ? '【公开】' : '') + (agentNames.get(agentId) ?? agentId),
       toAgentId,
@@ -118,7 +119,7 @@ export function extractSpeechBubbles(
   if (typeof maxBubbles === 'number' && maxBubbles > 0 && bubbles.length > maxBubbles) {
     bubbles.sort((a, b) =>
       ((b.agentId === selectedId ? 1 : 0) - (a.agentId === selectedId ? 1 : 0))
-      || (Number(b.speakerName.startsWith('【公开】')) - Number(a.speakerName.startsWith('【公开】')))
+      || (Number(b.isPublic) - Number(a.isPublic))
       || (b.startedAtMs - a.startedAtMs)
       || a.agentId.localeCompare(b.agentId),
     );
@@ -216,7 +217,7 @@ export function buildPreviewDialogueEvents(
       seq: baseSeq + idx + 1,
       type: 'MessageDelivered',
       schema_version: 1,
-      sim_time_ms: anchorSimTimeMs + sample.offsetMs,
+      sim_time_ms: Math.max(0,anchorSimTimeMs - sample.offsetMs),
       occurred_at: new Date().toISOString(),
       correlation_id: 'preview-bubbles',
       causation_id: 'preview-bubbles',

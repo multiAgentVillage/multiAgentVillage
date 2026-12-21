@@ -303,6 +303,8 @@ export class CampusMotionEngine {
     }
 
     if (drive.seekVersion !== this.replayLastSeekVersion) {
+      // A later movement must not determine an earlier stationary character's facing.
+      this.lastDirections.clear();
       this.replayLastSeekVersion = drive.seekVersion;
       this.replayTimeMs = Math.max(0, Math.min(drive.targetTimeMs, drive.durationMs));
       this.replayLastNowMs = nowMs;

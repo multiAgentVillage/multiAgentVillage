@@ -5,10 +5,12 @@ from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
 from fastapi.responses import JSONResponse
+from fastapi.exceptions import RequestValidationError
 from sqlalchemy.exc import SQLAlchemyError
 
 from app.api.experiments import router as experiments_router
 from app.api.health import router
+from app.api.model_session import Vault, router as personal_router
 from app.api.maps import router as maps_router
 from app.api.workbench import router as workbench_router
 from app.bootstrap import build_resources
@@ -22,6 +24,8 @@ def create_app(settings: Settings | None = None, *, start_consumers: bool = True
     async def lifespan(app: FastAPI):
         resources = build_resources(settings)
         app.state.resources = resources
+        vault = app.state.vault = Vault(settings)
+        cleaner = asyncio.create_task(vault.cleanup(resources))
         from app.infrastructure.realtime import ConnectionManager
         app.state.connections = ConnectionManager()
         stop = asyncio.Event()
@@ -33,6 +37,11 @@ def create_app(settings: Settings | None = None, *, start_consumers: bool = True
             yield
         finally:
             stop.set()
+            cleaner.cancel()
+            await asyncio.gather(cleaner, return_exceptions=True)
+            await vault.client.aclose()
+            vault.sessions.clear()
+            vault.bindings.clear()
             if consumer_task:
                 try:
                     await asyncio.wait_for(consumer_task, timeout=10)
@@ -47,6 +56,7 @@ def create_app(settings: Settings | None = None, *, start_consumers: bool = True
         lifespan=lifespan,
     )
     app.include_router(router)
+    app.include_router(personal_router)
     app.include_router(maps_router)
     app.include_router(experiments_router)
     app.include_router(workbench_router)
@@ -76,6 +86,13 @@ def create_app(settings: Settings | None = None, *, start_consumers: bool = True
     @app.exception_handler(MapNotFoundError)
     async def missing(request, exc):
         return JSONResponse(status_code=404, content={"detail": "请求的实验、运行、命令、角色或地图不存在"})
+
+    @app.exception_handler(RequestValidationError)
+    async def invalid_request(request, exc):
+        # Keep field locations for the editor, never reflect untrusted request bodies.
+        return JSONResponse(status_code=422, content={"detail": [
+            {k: e[k] for k in ("loc", "msg", "type")} for e in exc.errors()
+        ]})
 
     @app.exception_handler(ConfigurationError)
     async def invalid_configuration(request, exc):

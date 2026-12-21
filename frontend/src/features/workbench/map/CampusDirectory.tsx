@@ -95,7 +95,7 @@ export function CampusDirectory({ run, map, spots, selected, onAgent, onLocation
       <div className="atlas-list" key={'spots' + query}>
         {groups.map(group => <section key={group.sector_id}>
           <h3>{group.name}</h3>
-          {group.spots.map(spot => <button className="atlas-place" key={spot.location_id}
+          {group.spots.map(spot => <button className="atlas-place" data-location-id={spot.location_id} key={spot.location_id}
             aria-pressed={spot.location_id === locationId} onClick={() => onLocation(spot.location_id)}>
             <span>{spot.name}</span><small>{occupants(spot.location_id).length} 人</small>
           </button>)}

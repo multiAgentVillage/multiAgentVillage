@@ -1,6 +1,6 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Alert, Button, Modal, Space } from 'antd';
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { ApiError } from '../../api/client';
 import { getCommand, getRunState, submitCommand } from '../../api/simulation';
 import type { CommandReceipt, ControlKind, ControlRequest, DomainEvent, RunStatus } from '../../api/simulation';
@@ -23,7 +23,8 @@ const controls: { kind: ControlKind; label: string; statuses: RunStatus[] }[] = 
   { kind: 'StopRun', label: '停止', statuses: ['RUNNING', 'PAUSED'] },
 ];
 
-export function RunControls({ runId, status, events, connected }: {
+export function RunControls({ runId, status, events, connected, home }: {
+  home:()=>void;
   runId: string; status: RunStatus; events: DomainEvent[]; connected: boolean;
 }) {
   const client = useQueryClient();
@@ -49,7 +50,7 @@ export function RunControls({ runId, status, events, connected }: {
   const result = receipt.data ?? attempt?.receipt;
   const unchanged = Boolean(attempt && isUnchangedControl(attempt.request.type, result));
   const rejected = result?.status === 'rejected';
-  const accepted = attempt?.phase === 'accepted' && !applied && !rejected && !unchanged;
+  const accepted = attempt?.phase === 'accepted' && result?.status!=='applied' && !applied && !rejected && !unchanged;
   const pending = accepted || attempt?.phase === 'sending' || attempt?.phase === 'uncertain';
 
   function store(value: Attempt) {
@@ -85,23 +86,71 @@ export function RunControls({ runId, status, events, connected }: {
   const label = applied ? '已生效' : unchanged ? '已是目标状态' : rejected ? '已拒绝' : accepted ? '已接收'
     : attempt?.phase === 'sending' ? '提交中' : attempt?.phase === 'uncertain' ? '等待确认' : '提交失败';
 
+  const [menu,setMenu]=useState(false);
+  const [pauseId,setPauseId]=useState('');
+  const [exitId,setExitId]=useState('');
+  const success=Boolean(applied||result?.status==='applied');
+  const confirmingPause = !!pauseId && pauseId===attempt?.request.request_id && success && status==='RUNNING' && !unchanged;
+  const confirmingResume = !!exitId && exitId===attempt?.request.request_id && success && status==='PAUSED';
+  const menuBusy = Boolean(pending || confirmingPause || confirmingResume);
+  const ownPause=status==='PAUSED' && success && !unchanged && pauseId===attempt?.request.request_id;
+  function openMenu(){
+    setMenu(true);
+    setPauseId('');
+    if(status==='RUNNING' && connected && !pending){
+      const id=newRequestId();setPauseId(id);
+      void send({type:'PauseRun',request_id:id,schema_version:1,payload:{}});
+    }
+  }
+  function resumeHome(){
+    const id=newRequestId();setExitId(id);
+    void send({type:'ResumeRun',request_id:id,schema_version:1,payload:{}});
+  }
+  useEffect(()=>{
+    if(exitId && exitId===attempt?.request.request_id && success && status==='RUNNING' && connected){
+      setExitId('');home();
+    }
+  },[exitId,attempt,success,status,connected,home]);
+  useEffect(()=>{
+    if(connected && !pending && status==='DRAFT' && readSession('validate:'+runId)){
+      writeSession('validate:'+runId,undefined);perform('ValidateConfig');
+    }
+  });
+  useEffect(()=>{
+    const listener=(e:KeyboardEvent)=>{
+      if(e.defaultPrevented||e.repeat||menu||confirmStop||document.querySelector('.ant-modal-wrap:not([style*="display: none"])'))return;
+      if((e.target as Element)?.closest('input,textarea,select,[contenteditable=true],.ant-select'))return;
+      if(e.key==='Escape'){e.preventDefault();openMenu()}
+      if(e.code==='Space' && !(e.target as Element)?.closest('button,[role=button],[role=slider]') && connected && !pending && ['RUNNING','PAUSED'].includes(status)){
+        e.preventDefault();perform(status==='RUNNING'?'PauseRun':'ResumeRun')
+      }
+    };
+    window.addEventListener('keydown',listener);
+    return ()=>window.removeEventListener('keydown',listener);
+  });
+  const feedback=attempt && !success && <Alert type={rejected||attempt.phase==='error'?'error':'warning'} showIcon
+    data-testid="control-feedback" title={label} description={result?.reason ?? attempt.reason}
+    action={attempt.phase==='uncertain' && <Button disabled={!connected} onClick={()=>void send(attempt.request)}>重试原命令</Button>}/>;
   return <div className="run-controls">
-    <Space wrap>
-      {controls.map(({ kind, label, statuses }) => <Button key={kind} data-testid={`control-${kind}`}
-        type={kind === 'StartRun' || kind === 'ResumeRun' ? 'primary' : 'default'} danger={kind === 'StopRun'}
-        disabled={!connected || pending || !statuses.includes(status)}
-        onClick={() => kind === 'StopRun' ? setConfirmStop(true) : perform(kind)}>{label}</Button>)}
-    </Space>
+    <Button className="menu-trigger" onClick={openMenu}>☰ 菜单</Button>
+    {controls.filter(c=>c.statuses.includes(status)&&c.kind!=='StopRun'&&!(c.kind==='ValidateConfig'&&status==='READY')).map(c=>
+      <Button key={c.kind} type="primary" disabled={!connected||pending} data-testid={'control-'+c.kind} onClick={()=>perform(c.kind)}>{c.label}</Button>)}
+    {!menu&&feedback}
+    <Modal open={menu} title="校园菜单" footer={null} onCancel={()=>{setExitId('');setMenu(false)}} maskClosable={!menuBusy}>
+      {!connected?<p>连接中断，操作状态待确认。</p>:<p>{menuBusy?'正在等待实验确认…':status==='PAUSED'?'仿真已暂停':status==='RUNNING'?'仿真仍在运行':'当前状态 · '+status}</p>}
+      {feedback}
+      <Space orientation="vertical">
+        <Button type="primary" disabled={menuBusy} onClick={()=>{setMenu(false); if(ownPause&&connected)perform('ResumeRun')}}>{ownPause?'继续实验':'返回校园'}</Button>
+        {status==='RUNNING'&&<Button disabled={menuBusy||!connected} onClick={openMenu}>暂停实验</Button>}
+        <Button disabled={menuBusy||status==='RUNNING'||!connected} onClick={home}>{status==='PAUSED'?'保持暂停并返回主菜单':'返回主菜单'}</Button>
+        {!connected&&<Button onClick={home}>返回主菜单（状态未确认）</Button>}
+        {ownPause&&<Button disabled={menuBusy||!connected} onClick={resumeHome}>保持运行并返回主菜单</Button>}
+        {['RUNNING','PAUSED'].includes(status)&&<Button danger disabled={menuBusy||!connected} data-testid="control-StopRun" onClick={()=>setConfirmStop(true)}>结束实验</Button>}
+      </Space>
+    </Modal>
     <Modal open={confirmStop} title="停止这次运行？" okText="确认停止" cancelText="取消" okButtonProps={{ danger: true, disabled: !connected }}
       onCancel={() => setConfirmStop(false)} onOk={() => { setConfirmStop(false); perform('StopRun'); }}>
       停止后保留当前角色位置和事件记录。
     </Modal>
-    {attempt && <Alert className="editor-feedback" aria-live="polite" data-testid="control-feedback"
-      data-command-id={commandId} data-request-id={attempt.request.request_id} showIcon
-      type={applied || unchanged ? 'success' : rejected || attempt.phase === 'error' ? 'error' : attempt.phase === 'uncertain' ? 'warning' : 'info'}
-      title={label} description={applied ? `事件 #${applied.seq} · ${applied.type}`
-        : unchanged ? attempt.request.type === 'ValidateConfig' ? '配置已校验。' : undefined
-          : accepted ? '等待本次命令的结果事件。' : result?.reason ?? attempt.reason}
-      action={attempt.phase === 'uncertain' && <Button disabled={!connected} onClick={() => void send(attempt.request)}>重试原命令</Button>} />}
   </div>;
 }

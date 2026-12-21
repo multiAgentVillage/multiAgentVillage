@@ -85,11 +85,11 @@ export interface ExperimentSummary { experiment_id: string; name: string; update
 export interface Experiment extends ExperimentSummary { config: CampusConfig | { schema_version?: 1 } }
 export interface ExperimentInput { name: string; config: CampusConfig }
 export interface ExperimentCreation extends ExperimentInput { experiment_id: string }
-export interface RunCreation { run_id: string; experiment_id: string }
+export interface RunCreation { personal?:{preset:string;version:string}; run_id: string; experiment_id: string }
 
 const experimentPath = (id: string) => `/experiments/${encodeURIComponent(id)}`;
 const data = (method: 'POST' | 'PUT', payload: object) => ({
-  method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload),
+  method, headers: { 'X-Campus-Action':'model', 'Content-Type': 'application/json' }, body: JSON.stringify(payload),
 });
 
 export type V3PresetName = 'demo8' | 'demo8_hybrid' | 'town25' | 'tsinghua17' | 'tsinghua17_hybrid';

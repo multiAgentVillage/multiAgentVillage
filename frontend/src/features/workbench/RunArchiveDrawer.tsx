@@ -8,7 +8,6 @@ import {
   Select,
   Space,
   Table,
-  Tag,
   Tooltip,
   Typography,
 } from 'antd';
@@ -43,6 +42,7 @@ function formatCreatedAt(iso?: string | null): string {
 
 export interface RunArchiveDrawerProps {
   open: boolean;
+  historyOnly?: boolean;
   onClose: () => void;
   currentRunId?: string;
   onOpenRun: (runId: string, mode: WorkbenchMode) => void;
@@ -54,7 +54,7 @@ export function RunArchiveDrawer({
   onClose,
   currentRunId,
   onOpenRun,
-  onRunDeleted,
+  onRunDeleted, historyOnly,
 }: RunArchiveDrawerProps) {
   const client = useQueryClient();
   const [searchText, setSearchText] = useState('');
@@ -129,7 +129,7 @@ export function RunArchiveDrawer({
         <div className="archive-run-title">
           <div className="archive-run-name-row">
             <strong>{record.name}</strong>
-            {record.run_id === currentRunId && <Tag color="geekblue">当前</Tag>}
+            {record.run_id === currentRunId && <span className="archive-current">当前</span>}
           </div>
           <Typography.Text type="secondary" className="trace-id">{record.run_id}</Typography.Text>
         </div>
@@ -142,7 +142,7 @@ export function RunArchiveDrawer({
       width: 92,
       render: (status: RunStatus) => {
         const meta = STATUS_META[status] ?? { label: status, color: 'default' };
-        return <Tag color={meta.color}>{meta.label}</Tag>;
+        return <span className={"archive-state "+meta.color}>{meta.label}</span>;
       },
     },
     {
@@ -153,7 +153,10 @@ export function RunArchiveDrawer({
         const version = record.schema_version ?? 1;
         return (
           <span>
-            v{version} · {record.map_id ?? (version === 2 ? '经典折线' : '经典演示')}
+            <span title={record.map_id ?? undefined}>
+              {record.map_id==='tsinghua-grid-v1'?'清华园':record.map_id==='campus-grid-v1'?'校园小镇':
+                record.map_id ?? (version === 2 ? '经典折线' : '经典演示')} · v{version}
+            </span>
           </span>
         );
       },
@@ -172,7 +175,7 @@ export function RunArchiveDrawer({
     {
       title: '时长 / 事件',
       key: 'progress',
-      width: 120,
+      width: 146,
       render: (_: unknown, record: RunSummary) => (
         <span className="archive-num">
           {simTime(record.sim_time_ms)} · #{record.last_seq}
@@ -193,20 +196,20 @@ export function RunArchiveDrawer({
       title: '创建时间',
       dataIndex: 'created_at',
       key: 'created_at',
-      width: 130,
+      width: 176,
       render: (value?: string | null) => <span className="archive-num">{formatCreatedAt(value)}</span>,
     },
     {
       title: '操作',
       key: 'actions',
       fixed: 'right',
-      width: 210,
+      width: historyOnly ? 96 : 210,
       render: (_: unknown, record: RunSummary) => {
         const isRunning = record.status === 'RUNNING';
         const replayDisabled = record.last_seq === 0 && (record.status === 'DRAFT' || record.status === 'READY');
         return (
           <Space size={6}>
-            <Button
+            {!historyOnly && <Button
               size="small"
               data-testid={`archive-live-${record.run_id}`}
               onClick={() => {
@@ -215,7 +218,7 @@ export function RunArchiveDrawer({
               }}
             >
               实时
-            </Button>
+            </Button>}
             <Tooltip title={replayDisabled ? '该运行尚未产生任何事件，启动后再回放' : '零 LLM 全过程回放'}>
               <Button
                 size="small"
@@ -231,7 +234,7 @@ export function RunArchiveDrawer({
                 回放
               </Button>
             </Tooltip>
-            <Tooltip title={isRunning ? '运行中的仿真不可删除，请先暂停或停止' : '删除本次仿真记录（不影响实验模板）'}>
+            {!historyOnly && <Tooltip title={isRunning ? '运行中的仿真不可删除，请先暂停或停止' : '删除本次仿真记录（不影响实验模板）'}>
               <Button
                 size="small"
                 danger
@@ -241,7 +244,7 @@ export function RunArchiveDrawer({
               >
                 删除
               </Button>
-            </Tooltip>
+            </Tooltip>}
           </Space>
         );
       },
@@ -253,11 +256,11 @@ export function RunArchiveDrawer({
 
   return (
     <>
-      <Drawer
-        title={`历史仿真存档（共 ${total} 条）`}
+      <Drawer rootClassName="campus-archive"
+        title={historyOnly ? "历史回放 · 只读" : `历史仿真存档（共 ${total} 条）`}
         open={open}
         onClose={onClose}
-        width="min(92vw, 1060px)"
+        width="min(96vw, 1320px)"
         data-testid="archive-drawer"
         extra={
           <Button
@@ -348,7 +351,7 @@ export function RunArchiveDrawer({
             loading={archiveQuery.isPending}
             columns={columns}
             dataSource={items}
-            scroll={{ x: 960 }}
+            scroll={{ x: 1170 }}
             pagination={{ pageSize: 12, hideOnSinglePage: true, showTotal: (count) => `共 ${count} 条` }}
           />
         </Space>

@@ -11,7 +11,33 @@ export interface LandmarkOverlaySpec {
   foreground_depth_y: number | null;
 }
 
+export type FurniturePose={
+  location?:string;
+  kind:string;
+  head:[number,number];
+  facing:FacingDirection;
+  sleep?:[number,number];
+  sleepBox?:[number,number,number,number];
+  bedBox?:[number,number,number,number];
+};
+export type GardenLighting = {
+  rooms: Record<string,[number,number,number,number][]>;
+  lights: [number,number,number][];
+  trees: [number,number][];
+  posts?: [number,number][];
+  url?: string;
+  masks?: Record<string,[number,number,number,number,number]>;
+};
 export interface ExternalMapSkinConfig {
+  idle?:Record<string,number>;
+  pose_url?:string;
+  poses?:Record<string,FurniturePose>;
+  ambient?:string;
+  sceneObjects?:{kind:string;x:number;y:number;offset:number;count:number;depth:number}[];
+  lighting?:GardenLighting;
+  pond?:string;
+  still?:string;
+  still_fg?:string;
   base_url: string;
   foreground_url: string | null;
   water_frames_url: string;

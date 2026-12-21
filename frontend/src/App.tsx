@@ -1,141 +1,96 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { Alert, Button, Empty, Layout, Select, Space, Spin, Typography } from 'antd';
-import { useEffect, useState } from 'react';
-import { listRuns } from './api/simulation';
-import type { RunListResponse, RunSummary } from './api/simulation';
+import { useEffect, useRef, useState } from 'react';
+import { listRuns, type RunSummary } from './api/simulation';
 import { ExperimentEditor } from './features/workbench/ExperimentEditor';
 import { RunArchiveDrawer } from './features/workbench/RunArchiveDrawer';
 import { readSession, writeSession } from './features/workbench/session';
 import { Workbench } from './features/workbench/Workbench';
-import { useUiStore } from './stores/ui-store';
-import type { WorkbenchMode } from './stores/ui-store';
+import { MenuVista } from './features/workbench/MenuVista';
+import { useUiStore, type WorkbenchMode } from './stores/ui-store';
 
-const { Content, Header, Footer } = Layout;
-
+function route() {
+  const [page,id] = location.hash.slice(1).split('/');
+  try {
+    return {page, id:id && decodeURIComponent(id)};
+  } catch {
+    return {page:'', id:undefined};
+  }
+}
 export default function App() {
-  const client = useQueryClient();
-  const [archiveOpen, setArchiveOpen] = useState(false);
-  const runs = useQuery({
-    queryKey: ['runs'],
-    queryFn: ({ signal }) => listRuns({ limit: 100 }, signal),
-    refetchInterval: 10_000,
-    refetchOnWindowFocus: true,
-  });
-  const runId = useUiStore((state) => state.selectedRunId);
-  const selectRun = useUiStore((state) => state.selectRun);
-  const openRun = useUiStore((state) => state.openRun);
-
-  useEffect(() => {
-    if (!runId && runs.data?.items[0]) {
-      const saved = readSession<string>('campus-run');
-      selectRun(runs.data.items.find((run) => run.run_id === saved)?.run_id ?? runs.data.items[0].run_id);
-    }
-  }, [runs.data, runId, selectRun]);
-
-  function chooseRun(id: string, mode: WorkbenchMode = 'live') {
-    writeSession('campus-run', id);
-    openRun(id, mode);
+  const [view,setView]=useState(route);
+  const [archive,setArchive]=useState<'archive'|'history'>();
+  const dirty=useRef(false);
+  const restoring=useRef(false);
+  const client=useQueryClient();
+  const open=useUiStore(s=>s.openRun);
+  const mode=useUiStore(s=>s.workbenchMode);
+  const id=useUiStore(s=>s.selectedRunId);
+  const runs=useQuery({queryKey:['runs'],queryFn:({signal})=>listRuns({limit:100},signal),
+    refetchInterval:10000,enabled:!view.id});
+  function navigate(path='') {
+    if(dirty.current && !confirm('当前配置尚未保存，确定离开？')) return;
+    dirty.current=false;
+    history.pushState(null,'',location.pathname+location.search+'#'+path);
+    setView(route());
   }
-
-  function created(run: RunSummary) {
-    client.setQueryData<RunListResponse>(['runs'], (current) => {
-      const rest = current?.items.filter((item) => item.run_id !== run.run_id) ?? [];
-      return {
-        items: [run, ...rest],
-        total: (current?.total ?? rest.length) + 1,
-      };
-    });
-    chooseRun(run.run_id, 'live');
-    void client.invalidateQueries({ queryKey: ['runs'] });
-  }
-
-  function handleRunDeleted(deletedId: string) {
-    const remaining = runs.data?.items.filter((item) => item.run_id !== deletedId) ?? [];
-    client.setQueryData<RunListResponse>(['runs'], (current) => {
-      if (!current) return { items: [], total: 0 };
-      const filtered = current.items.filter((item) => item.run_id !== deletedId);
-      return {
-        items: filtered,
-        total: Math.max(0, current.total - 1),
-      };
-    });
-    if (runId === deletedId) {
-      const fallback = remaining[0]?.run_id;
-      if (fallback) {
-        writeSession('campus-run', fallback);
-        openRun(fallback, 'live');
-      } else {
-        selectRun(undefined);
+  useEffect(()=>{
+    const back=()=>{
+      if(restoring.current){restoring.current=false;return}
+      if(dirty.current && !confirm('放弃未保存的修改？')) {
+        restoring.current=true;
+        history.forward();
+        return;
       }
+      dirty.current=false; setArchive(undefined); setView(route());
+    };
+    const unload=(event:BeforeUnloadEvent)=>{if(dirty.current)event.preventDefault()};
+    window.addEventListener('popstate',back);
+    window.addEventListener('beforeunload',unload);
+    return ()=>{window.removeEventListener('popstate',back);window.removeEventListener('beforeunload',unload)};
+  },[]);
+  const runPage=view.id && (view.page==='live'||view.page==='replay');
+  useEffect(()=>{
+    if(runPage && view.id) {
+      open(view.id,view.page as WorkbenchMode);
+      writeSession('campus-run',view.id);
     }
+  },[view,open,runPage]);
+  function choose(run:string, target:WorkbenchMode='live') { navigate(target+'/'+encodeURIComponent(run)); }
+  function created(run:RunSummary) {
+    dirty.current=false;
+    if(run.status==='DRAFT')writeSession('validate:'+run.run_id,true);
+    void client.invalidateQueries({queryKey:['runs']});
+    choose(run.run_id);
   }
-
-  const totalRuns = runs.data?.total ?? runs.data?.items.length ?? 0;
-
-  return (
-    <Layout className="app-shell">
-      <Header className="app-header">
-        <a className="brand" href="/">校园涌现<span>CAMPUS EMERGENCE</span></a>
-      </Header>
-      <Content className="app-content">
-        <div className="workspace-heading">
-          <div>
-            <Typography.Text className="eyebrow">多智能体仿真沙盒</Typography.Text>
-            <h1>校园工作台</h1>
-          </div>
-          <div className="run-selector">
-            <label className="field-label" htmlFor="run-select">选择运行</label>
-            <div className="run-selector-row">
-              <Select
-                id="run-select"
-                aria-label="选择运行"
-                value={runId}
-                onChange={(value) => chooseRun(value, 'live')}
-                virtual={false}
-                loading={runs.isPending}
-                placeholder="选择一个运行"
-                style={{ flex: 1, minWidth: 0 }}
-                options={runs.data?.items.map((run) => ({
-                  value: run.run_id,
-                  label: `${run.name} · ${run.run_id.slice(0, 8)}`,
-                }))}
-              />
-              <Button
-                data-testid="open-archive-drawer"
-                onClick={() => setArchiveOpen(true)}
-              >
-                <Space size={4}>
-                  <span>历史存档</span>
-                  {totalRuns > 0 && <span>({totalRuns})</span>}
-                </Space>
-              </Button>
-            </div>
-          </div>
-        </div>
-        {runs.isPending && <Spin description="正在读取运行列表…" />}
-        {runs.isError && (
-          <Alert
-            className="page-alert"
-            type="error"
-            showIcon
-            title="暂时无法获取运行列表"
-            description={runs.error.message}
-            action={<Button onClick={() => void runs.refetch()}>重新连接</Button>}
-          />
-        )}
-        <ExperimentEditor onRunCreated={created} />
-        {runId ? <Workbench key={runId} runId={runId} /> : !runs.isPending && !runs.isError && (
-          <div className="empty-workspace"><Empty description="还没有运行。打开校园模板，保存实验后即可创建。" /></div>
-        )}
-        <RunArchiveDrawer
-          open={archiveOpen}
-          onClose={() => setArchiveOpen(false)}
-          currentRunId={runId}
-          onOpenRun={chooseRun}
-          onRunDeleted={handleRunDeleted}
-        />
-      </Content>
-      <Footer className="app-footer">校园涌现</Footer>
-    </Layout>
-  );
+  function home(){void client.invalidateQueries({queryKey:['runs']});navigate()}
+  if(runPage) return id===view.id && mode===view.page
+    ? <Workbench key={id+mode} runId={id!} home={home} switchMode={target=>choose(id!,target)}/>
+    : <div className="loading-campus">正在进入校园…</div>;
+  if(view.page==='setup'||view.page==='manage') return <main className="setup-room">
+    <header><button className="wood" onClick={home}>‹ 主菜单</button>
+    <h1>{view.page==='setup'?'新建实验':'实验管理'}</h1>
+    <button className="wood" onClick={()=>setArchive('archive')}>运行存档</button></header>
+    <ExperimentEditor onRunCreated={created} onDirty={dirty}/>
+    <RunArchiveDrawer open={!!archive} onClose={()=>setArchive(undefined)} onOpenRun={choose}
+      onRunDeleted={()=>void client.invalidateQueries({queryKey:['runs']})}/>
+  </main>;
+  const items=runs.data?.items??[];
+  const current=items.find(item=>item.run_id===readSession('campus-run'))??items[0];
+  return <main className="title-screen">
+    <MenuVista/>
+    <section className="menu-board">
+      <h1>校园涌现</h1>
+      <nav>{['新建实验','继续实验','历史回放','实验管理'].map((label,i)=>
+        <button className="wood" key={label} disabled={i===1&&!current}
+          onClick={()=>[()=>navigate('setup'),()=>choose(current.run_id),()=>setArchive('history'),()=>navigate('manage')][i]()}>
+          {label}</button>)}</nav>
+      {runs.isError?<button onClick={()=>void runs.refetch()}>运行列表读取失败 · 重试</button>:
+        current&&<small>最近实验　{current.name}</small>}
+    </section>
+    <aside>{items.filter(item=>item.status==='RUNNING').map(r=>
+      <button key={r.run_id} onClick={()=>choose(r.run_id)}>● {r.name} 正在运行　{r.simulation_mode==='hybrid'?
+        '预算 '+r.model_requests_used+' / '+r.max_model_requests:'纯规则'}</button>)}</aside>
+    <RunArchiveDrawer key={archive} open={!!archive} historyOnly={archive==='history'} onClose={()=>setArchive(undefined)}
+      currentRunId={current?.run_id} onOpenRun={choose} onRunDeleted={()=>void client.invalidateQueries({queryKey:['runs']})}/>
+  </main>
 }

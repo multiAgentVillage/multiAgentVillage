@@ -73,6 +73,12 @@ class OpenAICompatibleProviderAdapter:
         }
         if self.url == "https://api.deepseek.com/chat/completions" and self.model == "deepseek-flash":
             body["thinking"] = {"type": "disabled"}
+        if self.provider_name == "openai":
+            body["max_completion_tokens"] = body.pop("max_tokens")
+            body.pop("temperature")
+            body["reasoning_effort"] = "none"
+        if self.provider_name == "qwen":
+            body["enable_thinking"] = False
         if request.json_mode:
             body["response_format"] = {"type": "json_object"}
 
@@ -90,6 +96,8 @@ class OpenAICompatibleProviderAdapter:
             response = await self._post(fallback_body)
 
         latency_ms = max(0, int((time.monotonic() - started) * 1000))
+        if response.status_code == 429 and "insufficient_quota" in response.text:
+            raise ModelUnavailable("quota depleted", retryable=False, error_code="insufficient_quota")
         if response.status_code == 429:
             raise ModelUnavailable("upstream rate limited", retryable=True, error_code="http_429")
         if response.status_code >= 500:

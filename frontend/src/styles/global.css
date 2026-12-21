@@ -1,7 +1,8 @@
 @import 'antd/dist/reset.css';
 
 :root {
-  font-family: Inter, 'Microsoft YaHei', system-ui, sans-serif;
+  --pixel: "Fusion Pixel 10px Proportional SC", "Microsoft YaHei", "PingFang SC", sans-serif;
+  font-family: var(--pixel);
   color: #233e47; background: #f4f7f6;
   font-synthesis: none; text-rendering: optimizeLegibility;
   /* Stage 6 centralized z-index layering tokens */
@@ -49,7 +50,7 @@ h2 { color: #173e45; font-size: 20px; font-weight: 650; line-height: 1.5; margin
 .composer-actions .ant-btn { flex-shrink: 0; }
 .notice-feedback { margin-top: 18px; }
 .notice-feedback .ant-alert-description { overflow-wrap: anywhere; }
-.trace-id { display: block; color: #819497; font-size: 11px; font-family: 'Cascadia Code', Consolas, monospace; overflow-wrap: anywhere; }
+.trace-id { display: block; color: #819497; font-size: 11px; font-family: var(--pixel); overflow-wrap: anywhere; }
 .section-intro { font-size: 12px; margin-bottom: 18px !important; }
 .event-timeline { list-style: none; margin: 0; padding: 0; }
 .event-timeline li { display: flex; position: relative; padding-bottom: 23px; }
@@ -128,7 +129,7 @@ h2 { color: #173e45; font-size: 20px; font-weight: 650; line-height: 1.5; margin
   --pixel-bubble-shadow: #152b3140;
   --pixel-accent: #d8b67c;
   --pixel-selected: #235d6e;
-  --pixel-font: 'Microsoft YaHei', 'PingFang SC', Inter, system-ui, sans-serif;
+  --pixel-font: var(--pixel);
 }
 
 .campus-map-loading {

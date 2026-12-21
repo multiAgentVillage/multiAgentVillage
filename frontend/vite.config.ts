@@ -37,6 +37,10 @@ export default defineConfig(({ mode }) => {
         '/api': {
           target,
           changeOrigin: true,
+          headers: { 'X-Campus-Service': '' },
+          bypass(req) {
+            if (req.url?.startsWith('/api/_internal/')) return false;
+          },
           rewrite: (path) => path.replace(/^\/api(?=\/|$)/, ''),
         },
         '/ws': {

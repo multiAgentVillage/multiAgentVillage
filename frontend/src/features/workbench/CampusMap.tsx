@@ -28,10 +28,13 @@ type MapProps = {
   selected?: string;
   onSelect: (id: string) => void;
   replayDrive?: ReplayDrive;
+  onGroup?:(ids:string[])=>void; onSpeech?:(id:string)=>void;
+  onFrameTime?: (ms: number) => void;
+  destination?:{id:string}; onBlank?:()=>void;
   offline?: { map: MapPublicView; controls: ReactNode };
 };
 
-export function CampusMap({ run, events = emptyEvents, connected, selected, onSelect, replayDrive, offline }: MapProps) {
+export function CampusMap({ run, events = emptyEvents, connected, selected, onSelect, replayDrive, offline, onFrameTime, destination, onBlank,onGroup,onSpeech }: MapProps) {
   const mapId = run.map_id ?? null;
   const mapQuery = useQuery({
     queryKey: ['map', mapId],
@@ -69,6 +72,7 @@ export function CampusMap({ run, events = emptyEvents, connected, selected, onSe
   const [overlayContent, setOverlayContent] = useState<OverlayContentSnapshot>(initialOverlayContent);
   const [previewBundle, setPreviewBundle] = useState<PreviewDialogueBundle | null>(null);
 
+  const lastClick=useRef({id:'',time:0});
   const commandSeqRef = useRef(0);
   const overlayRef = useRef<MapOverlayHandle | null>(null);
   const stageShellRef = useRef<HTMLDivElement | null>(null);
@@ -154,19 +158,21 @@ export function CampusMap({ run, events = emptyEvents, connected, selected, onSe
 
   const handleContainerMetrics = useCallback((simTimeMs: number, frozen: boolean, zoom: number) => {
     latestDisplayTimeRef.current = simTimeMs;
+    onFrameTime?.(simTimeMs);
     const shell = stageShellRef.current;
     if (!shell) return;
     shell.dataset.simTimeMs = String(Math.floor(simTimeMs));
     shell.dataset.frozen = String(frozen);
     shell.dataset.zoom = zoom.toFixed(2);
-  }, []);
+  }, [onFrameTime]);
 
   const handleZoomChange = useCallback((zoom: number) => {
     setZoomPercent(Math.round(zoom * 100));
   }, []);
 
+  useEffect(()=>{if(destination)locate('locate',destination.id)},[destination]);
   const selectedAgentName = run.agents.find((agent) => agent.agent_id === selected)?.name;
-  const hasBackgroundAgents = run.agents.some((agent) => agent.tier === 'background');
+  const hasBackgroundAgents = run.agents.length>0;
   const hasCoordinates = Boolean(mapId) || run.locations.some((location) => location.position);
   const frozen = replayDrive ? !replayDrive.playing : (run.status !== 'RUNNING' || !connected);
 
@@ -248,6 +254,7 @@ export function CampusMap({ run, events = emptyEvents, connected, selected, onSe
           />
           <div
             ref={stageShellRef}
+            onClick={e=>{if(e.target instanceof HTMLCanvasElement&&e.detail===1&&e.target.dataset.hit!=='yes')onBlank?.()}}
             className={`campus-stage-shell${expanded ? ' is-expanded' : ''}`}
             data-testid="campus-map"
             data-map-mode={mapId ? 'grid' : 'legacy'}
@@ -269,7 +276,12 @@ export function CampusMap({ run, events = emptyEvents, connected, selected, onSe
               showAllNameplates={showAllNameplates}
               cameraCommand={cameraCommand}
               replayDrive={replayDrive}
-              onSelectAgent={onSelect}
+              onSelectAgent={id=>{
+                const now=performance.now();
+                if(lastClick.current.id===id&&now-lastClick.current.time<400)follow(id);
+                else onSelect(id);
+                lastClick.current={id,time:now};
+              }}
               onUserPanBreakFollow={handleUserPanBreakFollow}
               onFrameProjected={handleFrameProjected}
               onOverlayContentChange={setOverlayContent}
@@ -279,6 +291,7 @@ export function CampusMap({ run, events = emptyEvents, connected, selected, onSe
               ref={overlayRef}
               content={overlayContent}
               onSelectAgent={onSelect}
+              onFollow={follow} onSpeech={onSpeech} onGroup={onGroup}
               onContainerMetrics={handleContainerMetrics}
             />
           </div>

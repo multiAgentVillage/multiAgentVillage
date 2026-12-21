@@ -1,5 +1,7 @@
 """Cognition entry point: durable observation and concurrent LLM/rule decision worker pool."""
 import asyncio
+from copy import copy
+from app.infrastructure.providers.personal import PRESETS, PersonalGateway
 
 from app.application.decision_service import DecisionService
 from app.application.rule_jobs import RuleJobWorker
@@ -53,6 +55,7 @@ def build_cognition_loops(resources: Resources, *, adapter: OpenAICompatibleProv
     reader = PostgresRuleContextReader(
         sessions,
         llm_enabled=settings.llm_enabled,
+        personal_enabled=settings.byok_enabled,
         memory_retriever=retriever,
     )
     decisions = DecisionService(
@@ -64,6 +67,16 @@ def build_cognition_loops(resources: Resources, *, adapter: OpenAICompatibleProv
         model_name=settings.llm_model,
         llm_max_concurrency=settings.llm_max_concurrency,
     )
+    personal_gateway = PersonalGateway(settings) if settings.byok_enabled else None
+    if personal_gateway:
+        for preset, (_, model) in PRESETS.items():
+            # Share the original semaphore, budget coordinator and importance writer.
+            scoped = copy(decisions)
+            scoped.personal = {}
+            scoped.provider_name = preset
+            scoped.model_name = model
+            scoped.preferred = LLMDecisionStrategy(gateway=personal_gateway)
+            decisions.personal[preset] = scoped
     job_store = PostgresRuleJobStore(
         sessions,
         lease_seconds=settings.decision_job_lease_seconds,
@@ -81,6 +94,8 @@ def build_cognition_loops(resources: Resources, *, adapter: OpenAICompatibleProv
         try:
             await worker.run(stop, poll_interval_seconds=settings.worker_poll_interval_seconds)
         finally:
+            if personal_gateway:
+                await personal_gateway.client.aclose()
             if llm_adapter is not None:
                 await llm_adapter.aclose()
             if embedding_adapter is not None:

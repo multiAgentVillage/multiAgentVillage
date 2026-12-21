@@ -37,7 +37,7 @@
 3. **外部 I/O 在事务外**：大模型 API 调用与 Redis 发布/消费严禁持有数据库世界锁或世界事务。
 4. **不可原地修改历史迁移**：禁止修改已发布的 `0001_baseline.py`、`0002_core_schema.py`、`0003_w2_runtime.py`、`0004_v3_interaction.py`、`0005_memory_embeddings.py`；数据库变更只能新增 `0006_*` 及后续迁移，并通过 `alembic check`。
 5. **前端只读与冻结语义**：无论采用何种渲染引擎（Phaser/PixiJS），前端只消费后端权威状态与事件做平滑插值；进入 `PAUSED`、`FINISHED`、`FAILED` 或断线时必须立刻冻结动画与时钟外推。模型生成文本一律按纯文本渲染，禁止注入 HTML。
-6. **密钥与素材合规**：模型密钥仅放后端 `.env`，严禁通过 `VITE_*` 暴露；第三方美术素材必须合规并登记至 [THIRD_PARTY_ASSETS.md](THIRD_PARTY_ASSETS.md)。
+6. **密钥与素材合规**：服务器模型密钥仅放后端 `.env`，个人凭据按 v4 §4.2 仅限 API 临时内存，严禁通过 `VITE_*` 暴露；第三方美术素材必须合规并登记至 [THIRD_PARTY_ASSETS.md](THIRD_PARTY_ASSETS.md)。
 
 ---
 
@@ -74,7 +74,7 @@
 
 按 **Stage 5 → 6 → 6.1 → 7 → 7.1 → 8 → 9 → 10** 推进。每个阶段开工前须先通过 `/grill-me` → `/plan` 冻结 [v4-contracts.md](v4-contracts.md) 对应章节，通过该阶段 DoD 后合并回 `main`。
 
-Issue [#4](https://github.com/multiAgentVillage/multiAgentVillage/issues/4) 分三个批次验收。Phase 1 已独立通过，Phase 2 按负责人决定以本批验证和最终核查收口，不再另设独立验收。Stage 7.1 通过后再关闭并进入 Stage 8。
+Issue [#4](https://github.com/multiAgentVillage/multiAgentVillage/issues/4) 分三个批次验收。Phase 1 已独立通过，Phase 2 按负责人决定以本批验证和最终核查收口，不再另设独立验收。Stage 7.1 通过后由负责人决定关闭 Issue #4 和进入 Stage 8。
 
 | 阶段 | 状态 | 对应 Issue | 推荐协作/编排模式 | 核心交付物 | 量化过关门槛（DoD） |
 | --- | --- | --- | --- | --- | --- |
@@ -83,7 +83,7 @@ Issue [#4](https://github.com/multiAgentVillage/multiAgentVillage/issues/4) 分�
 | **Stage 6.1** | ✅ 已完成 | Stage 6 专项 | 已确认计划 | [家具落点、端点寻路与朝向](v4-contracts.md#36-stage-61-家具落点与通行已批准)，Hana v4 | [验收记录](#stage61) · 129 个使用位，66,822 条有向路径，零中途穿越，零不可达 |
 | **Stage 7 Phase 1** | 已独立验收通过（负责人确认） | #4 | 独立施工与验收 | [校园时间、日程、作息、睡眠与经历记忆](v4-contracts.md#stage7) | 17 人两日规则运行、混合决策、预算与降级、睡眠隔离、并发、零 LLM 精确日程回放；真实模型观察单列。 |
 | **Stage 7 Phase 2** | ✅ 验收通过，已同步原服务器 | #4 | 本批最终核查 | [公共活动真实性与群体知识传播 · 验收结论与实盘证据](stage7-phase2-acceptance.md#phase2-final) | 525 项后端和 55 项前端测试通过。三轮全日与专项合计 9 份归档，87 个回放位置一致，43 段公开发言对应 307 条来源记忆。 |
-| **Stage 7.1** | 可进入需求讨论，尚未冻结 | [#4](https://github.com/multiAgentVillage/multiAgentVillage/issues/4) | `/grill-me` → `/plan` → 浏览器验收 | [前端美术优化](v4-contracts.md#stage71)。Phaser 天色与局部灯光、睡眠姿态、界面与地图美术。 | 核对全天光影过渡、夜间可读性、暂停/断线冻结、刷新与倍速回放同步。覆盖双皮肤、多分辨率、专注地图和 17/25 人场景。 |
+| **Stage 7.1** | ✅ 本地与美术验收通过（BYOK 保持默认关闭） | [#4](https://github.com/multiAgentVillage/multiAgentVillage/issues/4) | 游戏工作台、Hana v5、昼夜与动作、个人密钥 | **2026-12-22 负责人确认验收通过**，详见[验收记录](stage71-acceptance.md)。覆盖游戏式主菜单与三组配置中心（含 v3 人物增删，清华园上限 18 人）、Hana v5 昼夜光照与 9 盏路灯、18 张床数据驱动躺卧对齐、全套 2px 阶梯像素气泡/微章/标签详情、回放日程零请求与记忆零闪烁刷新；前端 `typecheck + 62 tests + build`、后端离线 `439 passed, 20 skipped`、`verify_hana_motion.py`、`workbench_check.py` 与 `visual_matrix.py qa3` 全绿。个人密钥保持 `BYOK_ENABLED=false` 默认关闭，待隔离 PG/Redis 与完整 Worker 联调后再按需启用。 |
 | **Stage 8** | ⏳ 待开始 | [#5](https://github.com/multiAgentVillage/multiAgentVillage/issues/5) | Orchestrator + `/plan` | 增量迁移 `0006_world_objects`、`PlaceObject` 上帝模式实时投放/移除物体、角色 `PICK_UP` / `PLACE` 动作（硬编码禁销毁）、房间局部 `ObjectObserved` 感知写入记忆与前端物体图标渲染 | 用户运行中可向指定房间投放自定义物体、AI 进屋触发 `ObjectObserved` 并在对话/行动中引用、AI 可拾取藏匿但无法销毁、回放兼容物体轨迹、`alembic check` 通过 |
 | **Stage 9** | ⏳ 待开始 | [#6](https://github.com/multiAgentVillage/multiAgentVillage/issues/6) | Orchestrator + `/plan` + `/browser` 验收 | 复用 `AgentState` 扩展 `tier="player"` + `source="human"`、`MOVE` 任意可通行格 `target_tile` A\* 寻路、`RuleJobWorker` 跳过玩家不抢控、含玩家对话租约放宽（60–90s）、前端第一人称点地行走/实时聊天回复栏/身边拿放物体 | 玩家在清华园自由走动、被 AI 主动发现搭话并实现多轮真实打字交流、身边拿放物体可被进入房间的 AI 感知、整局互动可由 Stage 5 零 LLM 回放且零 XSS/锁冲突 |
 | **Stage 10** | ⏳ 待开始 | [#7](https://github.com/multiAgentVillage/multiAgentVillage/issues/7) | `/plan` + `/boost` + 实盘调优 | 核心角色认知升级为有界多轮 `messages[]` 对话线程 + 反思式定时 `/compact` 压缩（含规则回退同步补写）、私密目标/记忆隔离、权威物证校验 `ACCUSE` 定罪动作、`tsinghua_mystery` 悬疑破案与栽赃剧本预设 | 多轮 DeepSeek 实盘稳定跑通「初始犯错藏匿 → 对话排查时间线 → 进屋触发 `ObjectObserved` → 凭权威物证定罪」及「用户投放伪证栽赃 / 亲身探案」闭环，无幻觉物证定罪，并沉淀可零 LLM 离线回放的示范存档 |

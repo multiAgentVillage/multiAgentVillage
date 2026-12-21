@@ -366,7 +366,7 @@ export function listRuns(
 }
 
 export const deleteRun = (runId: string) =>
-  jsonRequest<DeleteRunResult>(runPath(runId), { method: 'DELETE' });
+  jsonRequest<DeleteRunResult>(runPath(runId), { method: 'DELETE', headers:{'X-Campus-Action':'model'} });
 export const getRunState = (runId: string, signal?: AbortSignal) =>
   jsonRequest<RunState>(`${runPath(runId)}/state`, { signal });
 export const getRunMetrics = (runId: string, signal?: AbortSignal) =>
@@ -428,7 +428,7 @@ export function getReplayAgent(
 }
 export const submitCommand = (runId: string, request: NoticeRequest | ControlRequest) =>
   jsonRequest<CommandReceipt>(`${runPath(runId)}/commands`, {
-    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(request),
+    method: 'POST', headers: { 'X-Campus-Action':'model', 'Content-Type': 'application/json' }, body: JSON.stringify(request),
   });
 export const publishNotice = (runId: string, request: NoticeRequest) => submitCommand(runId, request);
 export const getCommand = (runId: string, commandId: string, signal?: AbortSignal) =>

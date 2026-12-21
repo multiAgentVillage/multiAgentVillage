@@ -257,11 +257,17 @@ class PostgresRuleContextReader:
         sessions: async_sessionmaker[AsyncSession],
         *,
         llm_enabled: bool = False,
+        personal_enabled: bool = False,
         memory_retriever: MemoryRetriever | None = None,
     ) -> None:
         self.sessions = sessions
         self.llm_enabled = llm_enabled
+        self.personal_enabled = personal_enabled
         self.memory_retriever = memory_retriever or MemoryRetriever()
+
+    def retriever_for(self, personal: bool) -> MemoryRetriever:
+        # Never attach the server's embedding adapter or vector writer to personal runs.
+        return MemoryRetriever() if personal else self.memory_retriever
 
     async def load(
         self,
@@ -287,6 +293,7 @@ class PostgresRuleContextReader:
                 raise RuleActorNotFound(agent_id)
 
             config = run.config_snapshot
+            personal = config.get("model_access")
             clock = clock_for(config)
             last_step = actor.plan.get("last_routine_step")
             missed_until = actor.plan.get("missed_until_ms")
@@ -532,7 +539,7 @@ class PostgresRuleContextReader:
             known_activities = tuple(known)
 
             model_allowed = _should_allow_model(
-                llm_enabled=self.llm_enabled,
+                llm_enabled=self.personal_enabled if personal else self.llm_enabled,
                 schema_version=schema_version,
                 simulation_mode=simulation_mode,
                 agent_tier=agent_tier,
@@ -618,7 +625,8 @@ class PostgresRuleContextReader:
             goals=snapshot_goals,
             interests=snapshot_interests,
         )
-        retrieved_memories = await self.memory_retriever.retrieve(
+        retriever = self.retriever_for(bool(personal))
+        retrieved_memories = await retriever.retrieve(
             run_id=run_id,
             agent_id=agent_id,
             sim_time_ms=snapshot_sim_time_ms,
@@ -630,6 +638,7 @@ class PostgresRuleContextReader:
         )
 
         return DecisionContext(
+            personal_preset=personal["preset"] if personal else None,
             wake_reasons=extra_reasons, budget_exhausted=budget_exhausted,
             **request_history, campus_clock=clock, map_id=config.get("map_id"), seed=config.get("seed", 0),
             meal_hours=meal_hours_for(config) if clock else None,

@@ -1,3 +1,4 @@
+import { useState } from 'react';
 import { Alert, Button, Input, Select, Space } from 'antd';
 import type { ActivityConfig, CampusConfigV3 } from '../../api/experiments';
 import { campusTime, simulationTime } from './campus-time';
@@ -17,30 +18,44 @@ export function conflicts(items: ActivityConfig[]) {
   return warnings;
 }
 
-export function ActivityEditor({ config, locked, update }: {
-  config: CampusConfigV3; locked: boolean; update: (items: ActivityConfig[]) => void;
+export function ActivityEditor({ config, agents: liveAgents, locked, update }: {
+  config: CampusConfigV3;
+  agents?: ReadonlyArray<{ agent_id: string; name: string }>;
+  locked: boolean;
+  update: (items: ActivityConfig[]) => void;
 }) {
+  const [justAddedId, setJustAddedId] = useState<string | null>(null);
   const clock = config.campus_clock!;
   const items = config.activities;
   const locations = config.locations.map(l => ({ label: l.name, value: l.location_id }));
-  const agents = config.agents.map(a => ({ label: a.name, value: a.agent_id }));
+  const agents = (liveAgents ?? config.agents).map(a => ({ label: a.name, value: a.agent_id }));
   const add = (source?: ActivityConfig) => {
     const location_id = locations[0].value;
+    const id = newRequestId();
     const item: ActivityConfig = source ? { ...source, name: source.name + '（副本）' } : {
       name: '新活动', activity_type: 'open', location_id, participant_location_ids: [location_id],
       starts_at_ms: 0, ends_at_ms: Math.ceil(3600000 / clock.time_multiplier), activity_id: '',
     };
-    update([...items, { ...item, activity_id: newRequestId() }]);
+    setJustAddedId(id);
+    update([...items, { ...item, activity_id: id }]);
   };
   const warnings = conflicts(items);
   return <section className="public-activities">
-    <div className="activity-row"><strong>校园活动 · {items.length}/20</strong>
-      <Button disabled={locked || items.length >= 20} onClick={() => add()}>添加活动</Button></div>
+    <div className="activity-row activity-toolbar">
+      <strong>校园活动 · {items.length}/20</strong>
+      <Button type="primary" className="activity-add-btn" data-testid="activity-add"
+        disabled={locked || items.length >= 20} onClick={() => add()}>＋ 添加活动</Button>
+    </div>
     {warnings.length > 0 && <Alert type="warning" title={warnings.join(' ')} />}
-    {items.map(a => {
+    {[...items].sort((a,b)=>a.starts_at_ms-b.starts_at_ms).map(a => {
       const patch = (fields: Partial<ActivityConfig>) => update(items.map(b => a === b ? { ...a, ...fields } : b));
-      return <details key={a.activity_id}>
-        <summary>{a.name} · {campusTime(clock, a.starts_at_ms).replace('T', ' ')} · {a.activity_type === 'hosted' ? '主持型' : a.activity_type ? '自由参与' : '历史规则'}</summary>
+      return <details key={a.activity_id} open={a.activity_id === justAddedId ? true : undefined}
+        onToggle={e => { if (!e.currentTarget.open && a.activity_id === justAddedId) setJustAddedId(null); }}>
+        <summary>
+          <time>{campusTime(clock,a.starts_at_ms).replace('T',' ')}</time>
+          <span>{a.name}</span>
+          <small>{a.activity_type === 'hosted' ? '主持型' : a.activity_type ? '自由参与' : '历史规则'}</small>
+        </summary>
         <fieldset disabled={locked}>
           <label>名称<Input value={a.name} onChange={e => patch({ name: e.target.value })} /></label>
           <label>简介<Input.TextArea maxLength={300} value={a.description ?? ''} onChange={e => patch({ description: e.target.value })} /></label>

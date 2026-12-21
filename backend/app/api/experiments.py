@@ -25,7 +25,13 @@ class ExperimentCreation(ExperimentInput):
     experiment_id: RecordID
 
 
+class BindingIntent(ContractModel):
+    preset: str
+    version: str
+
+
 class RunCreation(ContractModel):
+    personal: BindingIntent | None = None
     run_id: RecordID
     experiment_id: RecordID
 
@@ -80,7 +86,15 @@ async def replace_experiment(experiment_id: ExperimentID, body: ExperimentInput,
 
 @router.post("/runs", response_model=RunSummary, status_code=201,
              responses={200: {"model": RunSummary}})
-async def create_run(body: RunCreation, response: Response, service: Runs) -> RunSummary:
-    result = await service.create(body.run_id, body.experiment_id)
+async def create_run(body: RunCreation, request: Request, response: Response, service: Runs) -> RunSummary:
+    if body.personal:
+        vault = request.app.state.vault
+        owner = vault.owner(request)
+        cred = vault.credential(owner, body.personal.preset, body.personal.version)
+        result = await service.create(body.run_id, body.experiment_id, access=cred.metadata(owner))
+        if vault.sessions.get(owner) is cred and result.run.status in ("DRAFT", "READY"):
+            vault.bindings.setdefault(body.run_id, (owner, cred))
+    else:
+        result = await service.create(body.run_id, body.experiment_id)
     response.status_code = 201 if result.created else 200
     return RunSummary.model_validate(result.run.model_dump())

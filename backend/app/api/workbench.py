@@ -6,6 +6,7 @@ from fastapi import APIRouter, Depends, Header, Path, Query, Request, WebSocket,
 from pydantic import Field, ValidationInfo, field_validator
 
 from app.application.replay_service import ReplayService
+from app.api.model_session import guard
 from app.application.simulation_facade import SimulationFacade
 from app.application.workbench import (
     AgentDetail,
@@ -67,7 +68,10 @@ class CommandSubmission(ContractModel):
         return value
 
 
-def facade(request: Request) -> SimulationFacade:
+async def facade(request: Request, run_id: RunID) -> SimulationFacade:
+    if request.method == "POST":
+        data = await request.json()
+        await guard(request, run_id, isinstance(data, dict) and data.get("type") in ("StartRun", "ResumeRun"))
     from app.bootstrap import build_facade
     return build_facade(request.app.state.resources)
 
@@ -113,7 +117,11 @@ async def delete_run(
     request: Request,
     archive: Annotated[RunArchiveStore, Depends(archive_service)],
 ) -> DeleteRunResult:
+    if hasattr(request.app.state, "vault"):
+        await guard(request, run_id)
     deleted_id = await archive.delete_run(run_id)
+    if hasattr(request.app.state, "vault"):
+        request.app.state.vault.bindings.pop(run_id, None)
     connections = getattr(request.app.state, "connections", None)
     if connections is not None:
         await connections.close_run(deleted_id)

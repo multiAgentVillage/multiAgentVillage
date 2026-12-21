@@ -9,7 +9,7 @@ interface UiState {
   selectRun: (runId: string | undefined) => void;
   openRun: (runId: string, mode?: WorkbenchMode) => void;
   setWorkbenchMode: (mode: WorkbenchMode) => void;
-  selectAgent: (agentId: string) => void;
+  selectAgent: (agentId: string | undefined) => void;
   focusRequestSeq: number;
   focusAndFollowAgent: (agentId: string) => void;
   showConnectionDetails: boolean;
@@ -46,7 +46,10 @@ export const useUiStore = create<UiState>((set) => ({
     workbenchMode: mode,
   })),
   setWorkbenchMode: (workbenchMode) => set({ workbenchMode }),
-  selectAgent: (selectedAgentId) => set({ selectedAgentId }),
+  selectAgent: (selectedAgentId) => set((state) => ({
+    selectedAgentId,
+    followSelectedAgent: !!selectedAgentId && state.selectedAgentId === selectedAgentId && state.followSelectedAgent,
+  })),
   focusRequestSeq: 0,
   focusAndFollowAgent: (selectedAgentId) => set((state) => ({
     selectedAgentId,

@@ -114,7 +114,14 @@ class AgentV3Config(AgentConfig):
     )
 
 
+class PersonalAccess(ContractModel):
+    owner: Annotated[StrictStr, Field(pattern=r"^[a-f0-9]{64}$")]
+    version: Annotated[StrictStr, Field(pattern=r"^[a-f0-9]{32}$")]
+    preset: Literal["deepseek", "openai", "qwen"]
+
+
 class CampusV3Config(ContractModel):
+    model_access: PersonalAccess | None = None
     campus_clock: CampusClock | None = None
     meal_hours: MealHours | None = None
     schema_version: Literal[3]
@@ -195,6 +202,10 @@ def _validate_v2(config: dict) -> dict:
 def _validate_v3(config: dict) -> dict:
     try:
         result = CampusV3Config.model_validate(config).model_dump(mode="json")
+        if result["model_access"] is None:
+            result.pop("model_access")
+        elif result["simulation_mode"] != "hybrid":
+            raise ConfigurationError("纯规则实验不可绑定模型")
         if result["meal_hours"] is None:
             result.pop("meal_hours")
         if result["campus_clock"] is None:
@@ -291,6 +302,8 @@ def validate_config(config: dict) -> dict:
 def normalize_config(name: str, config: dict) -> dict:
     if not isinstance(config, dict):
         raise ConfigurationError("config必须为JSON对象")
+    if "model_access" in config:
+        raise ConfigurationError("实验模板不能设置运行凭据")
     normalized = deepcopy(config)
     normalized["name"] = name
     normalized = validate_config(normalized)
