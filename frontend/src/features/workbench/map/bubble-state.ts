@@ -16,7 +16,7 @@ export interface ExtractBubbleOptions {
 }
 
 /**
- * Pre-filters only recent MessageDelivered events when the feed changes so the
+ * Pre-filters recent private and public speech events when the feed changes so the
  * 60fps Phaser loop never scans thousands of historical events every frame.
  */
 export function indexDialogueEvents(
@@ -26,7 +26,7 @@ export function indexDialogueEvents(
   const result: DomainEvent[] = [];
   for (let i = events.length - 1; i >= 0 && result.length < maxEvents; i -= 1) {
     const event = events[i];
-    if (event.type === 'MessageDelivered') {
+    if (event.type === 'MessageDelivered' || event.payload.public_speech) {
       result.push(event);
     }
   }
@@ -38,12 +38,12 @@ export function normalizeBubbleText(raw: unknown): string {
   if (typeof raw !== 'string') return '';
   const cleaned = raw.replace(/\r\n?/g, '\n').trim();
   if (!cleaned) return '';
-  if (cleaned.length <= BUBBLE_MAX_CHARS) return cleaned;
-  return `${cleaned.slice(0, BUBBLE_MAX_CHARS - 1)}…`;
+  if (Array.from(cleaned).length <= BUBBLE_MAX_CHARS) return cleaned;
+  return `${Array.from(cleaned).slice(0, BUBBLE_MAX_CHARS - 1).join('')}…`;
 }
 
 /**
- * Extracts active speech bubbles strictly from authoritative `MessageDelivered`
+ * Extracts active speech bubbles strictly from authoritative speech
  * events (plus optional DEV-only read-only preview events) using simulation display time.
  * Because expiration is tied to `displayTimeMs`, bubbles freeze automatically on pause/offline.
  */
@@ -61,20 +61,21 @@ export function extractSpeechBubbles(
     ...(options.previewEvents ?? []).map((event) => ({ event, isPreview: true })),
   ];
 
-  // Keep only the latest visible MessageDelivered per speaker.
+  // Keep only the latest visible speech per speaker.
   const latestBySpeaker = new Map<string, { event: DomainEvent; isPreview: boolean; text: string }>();
 
   for (const entry of combined) {
     const { event } = entry;
-    if (event.type !== 'MessageDelivered') continue;
-    const fromAgentId = typeof event.payload.from_agent_id === 'string' ? event.payload.from_agent_id : '';
+    const speech = event.payload.public_speech as import('../../../api/simulation').PublicSpeech | undefined;
+    if (event.type !== 'MessageDelivered' && !speech) continue;
+    const fromAgentId = speech?.speaker_agent_id ?? (typeof event.payload.from_agent_id === 'string' ? event.payload.from_agent_id : '');
     if (!fromAgentId) continue;
-    const text = normalizeBubbleText(event.payload.message);
+    const text = normalizeBubbleText(speech?.message ?? event.payload.message);
     if (!text) continue;
 
     const startedAtMs = event.sim_time_ms;
-    const expiresAtMs = startedAtMs + durationMs;
-    if (displayTimeMs < startedAtMs - CLOCK_LEAD_TOLERANCE_MS || displayTimeMs >= expiresAtMs) {
+    const expiresAtMs = startedAtMs + (event.payload.public_speech ? 10_000 : durationMs);
+    if (displayTimeMs < startedAtMs - (speech ? 0 : CLOCK_LEAD_TOLERANCE_MS) || displayTimeMs >= expiresAtMs) {
       continue;
     }
 
@@ -89,7 +90,7 @@ export function extractSpeechBubbles(
   const bubbles: SpeechBubbleModel[] = [];
   for (const [agentId, { event, isPreview, text }] of latestBySpeaker.entries()) {
     const startedAtMs = event.sim_time_ms;
-    const expiresAtMs = startedAtMs + durationMs;
+    const expiresAtMs = startedAtMs + (event.payload.public_speech ? 10_000 : durationMs);
     const remainingMs = expiresAtMs - displayTimeMs;
     const opacity = remainingMs >= fadeMs ? 1 : Math.max(0, Math.min(1, remainingMs / fadeMs));
     const toAgentId = typeof event.payload.to_agent_id === 'string' ? event.payload.to_agent_id : null;
@@ -101,7 +102,7 @@ export function extractSpeechBubbles(
       id: `${agentId}:${event.event_id}`,
       eventId: event.event_id,
       agentId,
-      speakerName: agentNames.get(agentId) ?? agentId,
+      speakerName: (event.payload.public_speech ? '【公开】' : '') + (agentNames.get(agentId) ?? agentId),
       toAgentId,
       text,
       emoji,
@@ -117,6 +118,7 @@ export function extractSpeechBubbles(
   if (typeof maxBubbles === 'number' && maxBubbles > 0 && bubbles.length > maxBubbles) {
     bubbles.sort((a, b) =>
       ((b.agentId === selectedId ? 1 : 0) - (a.agentId === selectedId ? 1 : 0))
+      || (Number(b.speakerName.startsWith('【公开】')) - Number(a.speakerName.startsWith('【公开】')))
       || (b.startedAtMs - a.startedAtMs)
       || a.agentId.localeCompare(b.agentId),
     );

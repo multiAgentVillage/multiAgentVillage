@@ -262,7 +262,7 @@ class PostgresWorldRepository:
                 activity_id=row.activity_id, location_id=row.location_id, name=row.name,
                 starts_at_ms=row.starts_at_ms, ends_at_ms=row.ends_at_ms, status=row.status,
                 resource_version=row.resource_version, participants=list(row.participants),
-                state=row.state,
+                state=deepcopy(row.state),
             ) for row in activity_rows},
         )
         self.loaded[run_id] = _LoadedWorld(

@@ -706,3 +706,13 @@ h2 { color: #173e45; font-size: 20px; font-weight: 650; line-height: 1.5; margin
 .archive-run-title { display: flex; flex-direction: column; gap: 2px; }
 .archive-run-name-row { display: flex; align-items: center; gap: 6px; }
 .archive-num { font-variant-numeric: tabular-nums; white-space: nowrap; font-size: 12px; }
+
+.campus-stamp { color: #244f56; margin-top: 12px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.public-activities { min-width: 0; overflow-wrap: anywhere; }
+.public-activities details { padding: 10px 0; border-bottom: 1px solid #e4eae8; }
+.public-activities summary { cursor: pointer; font-weight: 600; color: #244f56; }
+.public-activities fieldset { margin: 12px 0; padding: 0; border: 0; display: grid; gap: 10px; min-width: 0; }
+.public-activities label, .public-activities .ant-select { display: block; width: 100%; min-width: 0; }
+.public-activities article { border-left: 3px solid #4c8b85; padding-left: 12px; margin: 12px 0; }
+.public-activities p { margin: 6px 0; white-space: pre-wrap; }
+.public-activities small { color: #546f74; }

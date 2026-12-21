@@ -1,3 +1,4 @@
+import { ActivityEditor } from './ActivityEditor';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Alert, Button, Card, Dropdown, Form, Input, Select, Space, Tabs, Tag, Typography } from 'antd';
 import type { MenuProps } from 'antd';
@@ -174,7 +175,7 @@ export function ExperimentEditor({ onRunCreated }: { onRunCreated: (run: RunSumm
   function changeClock(next: CampusClock) {
     if (!clock || !draft || draft.config.schema_version !== 3 || next.start_at.length !== 16
       || !Number.isInteger(next.time_multiplier) || next.time_multiplier < 1 || next.time_multiplier > 120) return;
-    const activities = draft.config.activities.map(item => retimeActivity(item, clock, next));
+    const activities = draft.config.activities.map(item => retimeActivity(item, clock, next, !draft.experimentId));
     const agents = draft.agents.map(a => ({ ...a, schedule: a.schedule.map(s => ({
       ...s, at_sim_time_ms: s.at_sim_time_ms === null ? null : simulationTime(next, campusTime(clock, s.at_sim_time_ms)),
     })) }));
@@ -283,9 +284,10 @@ export function ExperimentEditor({ onRunCreated }: { onRunCreated: (run: RunSumm
                 <Input type="number" min={1} max={120} disabled={locked} value={clock.time_multiplier}
                   onChange={event => changeClock({ ...clock, time_multiplier: Number(event.target.value) })} />
               </Form.Item>
-              <Typography.Paragraph type="secondary">
-                {draft.config.activities.map(a => <span key={a.activity_id}>{a.name} {campusTime(clock, a.starts_at_ms).replace('T', ' ')}–{campusTime(clock, a.ends_at_ms).replace('T', ' ')}<br /></span>)}
-              </Typography.Paragraph>
+              <ActivityEditor config={draft.config} locked={locked} update={activities => {
+                setDraft({ ...draft, config: { ...draft.config, activities } });
+                setDirty(true);
+              }} />
               {draft.config.simulation_mode === 'hybrid' && draft.config.budget.max_output_tokens_per_call < 2048 &&
                 <Alert type="warning" message="输出上限低于 2048 Token，较长规划可能被截断。" />}
             </>}

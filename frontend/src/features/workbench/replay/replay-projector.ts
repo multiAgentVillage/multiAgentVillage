@@ -39,6 +39,7 @@ interface ProjectedAgentMutable {
   schedule?: AgentScheduleItem[];
   activeActionType: 'MOVE' | 'TALK' | 'WAIT' | 'JOIN_ACTIVITY' | null;
   activeActionId: string | null;
+  participationEnd?: number;
   activeConversation: ActiveConversationTrack | null;
 }
 
@@ -50,13 +51,7 @@ export interface MutableReplayState {
   recoveryReason: string | null;
   agents: Map<string, ProjectedAgentMutable>;
   locations: Map<string, LocationView>;
-  activities: Array<{
-    activity_id: string;
-    name: string;
-    location_id: string;
-    starts_at_ms: number;
-    ends_at_ms: number;
-  }>;
+  activities: NonNullable<RunState['activities']>;
 }
 
 export type ReplayEventHandler = (state: MutableReplayState, event: DomainEvent) => void;
@@ -126,6 +121,7 @@ function cloneAgentMutable(src: ProjectedAgentMutable): ProjectedAgentMutable {
     schedule: src.schedule?.slice(),
     activeActionType: src.activeActionType,
     activeActionId: src.activeActionId,
+    participationEnd: src.participationEnd,
     activeConversation: src.activeConversation ? { ...src.activeConversation } : null,
   };
 }
@@ -199,6 +195,9 @@ export function mutableStateFromRunView(run: RunState): MutableReplayState {
 }
 
 function clearAction(entry: ProjectedAgentMutable): void {
+  entry.agent.activity_id = null;
+  entry.agent.activity_role = null;
+  entry.participationEnd = undefined;
   entry.agent.is_sleeping = false;
   entry.agent.expected_wake_at_sim_time_ms = null;
   entry.agent.activity_kind = null;
@@ -287,6 +286,15 @@ export class ReplayProjectorRegistry {
   apply(state: MutableReplayState, event: DomainEvent): void {
     state.lastSeq = Math.max(state.lastSeq, event.seq);
     state.simTimeMs = Math.max(state.simTimeMs, event.sim_time_ms);
+    const activity = state.activities.find(a => a.activity_id === event.payload.activity_id);
+    if (activity) {
+      const facts = event.payload.activity_state as Record<string, number> | undefined;
+      if (facts) {
+        activity.first_started_at_ms = facts.first_started_at_ms ?? null;
+        activity.speech_count = facts.speech_count ?? 0;
+      }
+      if (typeof event.payload.participant_count === 'number') activity.participant_count = event.payload.participant_count;
+    }
     const handler = this.handlers.get(event.type);
     if (handler) {
       handler(state, event);
@@ -474,6 +482,12 @@ export function createDefaultReplayProjector(): ReplayProjectorRegistry {
     }
 
     const actionKind = rawType === 'JOIN_ACTIVITY' ? 'JOIN_ACTIVITY' : 'WAIT';
+    if (actionKind === 'JOIN_ACTIVITY') {
+      entry.agent.activity_id = asString(event.payload.activity_id);
+      entry.agent.activity_role = event.payload.activity_role === 'host' ? 'host'
+        : event.payload.activity_role === 'participant' ? 'participant' : null;
+      entry.participationEnd = endsAtMs;
+    }
     entry.agent.activity_kind = actionKind === 'WAIT' ? asString(event.payload.activity_kind) ?? 'other' : null;
     entry.agent.is_sleeping = entry.agent.activity_kind === 'sleep';
     entry.agent.expected_wake_at_sim_time_ms = entry.agent.is_sleeping ? endsAtMs : null;
@@ -549,7 +563,8 @@ export function createDefaultReplayProjector(): ReplayProjectorRegistry {
     const entry = state.agents.get(agentId);
     if (!entry) return;
     const reason = asString(event.payload.reason);
-    if (reason === 'conversation_partner_left' || reason === 'conversation_timeout') {
+    if (typeof event.payload.plan_version === "number") entry.agent.plan_version = event.payload.plan_version;
+    if (reason === 'conversation_partner_left' || reason === 'conversation_timeout' || reason === 'conversation_failed') {
       releaseConversation(
         state,
         agentId,
@@ -640,6 +655,8 @@ function materializeRunState(
     }
     return {
       ...entry.agent,
+      ...(entry.participationEnd !== undefined && targetTimeMs >= entry.participationEnd
+        ? { activity_id: null, activity_role: null } : {}),
       position,
       current_goal: entry.agent.action?.to_location_id ?? (entry.schedule ? entry.schedule[0]?.target_location_id ?? null : entry.agent.current_goal),
       chatting_with: chattingWith,
@@ -659,7 +676,22 @@ function materializeRunState(
     recovery_reason: state.recoveryReason,
     locations,
     agents,
-    activities: state.activities,
+    activities: state.activities.map(item => {
+      const present = [...state.agents.values()].filter(a => a.agent.activity_id === item.activity_id
+        && (a.participationEnd ?? 0) > targetTimeMs && targetTimeMs < item.ends_at_ms
+        && item.starts_at_ms <= targetTimeMs).map(a => a.agent.agent_id).sort();
+      const host = item.host_agent_id;
+      const active = host && present.includes(host) ? host : null;
+      let status = item.status;
+      if (item.activity_type && status !== 'cancelled') {
+        if (targetTimeMs >= item.ends_at_ms) status = host && item.first_started_at_ms == null ? 'not_held' : 'ended';
+        else if (targetTimeMs < item.starts_at_ms) status = 'not_started';
+        else if (!host) status = 'open';
+        else status = active ? 'active' : item.first_started_at_ms == null ? 'waiting_host' : 'interrupted';
+      }
+      return { ...item, status, active_host_agent_id: active,
+        listener_agent_ids: host && !active ? [] : present.filter(id => id !== host) };
+    }),
   };
 }
 
@@ -824,7 +856,8 @@ export class ReplayTimelineStore {
   }
 
   projectAtSeq(targetSeq: number, simTimeMs?: number): ReplayProjectedFrame {
-    const count = this.countEventsAtOrBeforeSeq(Math.max(0, targetSeq));
+    const count = Math.min(this.countEventsAtOrBeforeSeq(Math.max(0, targetSeq)),
+      simTimeMs === undefined ? Infinity : this.countEventsAtOrBefore(Math.max(0, Math.min(simTimeMs, this.meta.duration_ms))));
     const projected = this.stateAtEventCount(count);
     const seq = count > 0 ? this.events[count - 1].seq : 0;
     const effectiveTime = simTimeMs !== undefined

@@ -84,6 +84,8 @@ class OpenAICompatibleProviderAdapter:
             and "response_format" in body
             and "response_format" in response.text.lower()
         ):
+            if request.single_attempt:
+                raise ModelUnavailable("format unsupported", retryable=False, error_code="unsupported_format")
             fallback_body = {k: v for k, v in body.items() if k != "response_format"}
             response = await self._post(fallback_body)
 

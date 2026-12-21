@@ -3,7 +3,7 @@ from app.domain.events import DomainEvent, EventType
 
 EXPERIENCE_EVENTS = (EventType.AGENT_ARRIVED, EventType.ACTION_COMPLETED, EventType.ACTION_INTERRUPTED)
 MEMORY_EVENTS = (
-    *EXPERIENCE_EVENTS,
+    *EXPERIENCE_EVENTS, EventType.ACTION_STARTED, EventType.DECISION_RECORDED,
     EventType.RUN_STARTED,
     EventType.NOTICE_PUBLISHED,
     EventType.MESSAGE_DELIVERED,
@@ -13,6 +13,8 @@ MEMORY_EVENTS = (
 
 class PerceptionService:
     def visible_agents(self, event: DomainEvent) -> tuple[str, ...]:
+        if speech := event.payload.get("public_speech"):
+            return tuple(speech["recipient_agent_ids"])
         if event.type == EventType.NOTICE_PUBLISHED:
             if "perceived_agent_ids" in event.payload:
                 return tuple(event.payload["perceived_agent_ids"])

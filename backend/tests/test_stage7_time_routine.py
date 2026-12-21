@@ -322,6 +322,9 @@ def test_join_caps_end_and_records_experience_and_talk_limits():
     sim.advance(a.action_ends_at_ms-w.sim_time_ms)
     sim.finish(a)
     sim.advance(269000-w.sim_time_ms)
+    # Exercise the historical, untyped Phase 1 activity contract.
+    for key in ("activity_type", "host_agent_id", "participant_location_ids", "description"):
+        sim.cfg["activities"][0].pop(key, None)
     join = waiting(action="JOIN_ACTIVITY", target="tsinghua-lecture", duration_ms=30000)
     sim.propose(join)
     assert a.action_ends_at_ms == 270000

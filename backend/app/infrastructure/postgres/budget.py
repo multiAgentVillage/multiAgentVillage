@@ -30,6 +30,9 @@ async def campus_history(session, run, actor, clock) -> dict:
             continue
         ok = status == "succeeded" and not error
         if entry["plan"]:
+            # The alternate wire format is another paid HTTP attempt within one logical plan.
+            if error == "unsupported_format":
+                continue
             if entry["cycle"] == current_cycle:
                 plans.append((entry["sim_ms"], ok))
         elif status not in ("running", "cancelled"):
@@ -149,7 +152,7 @@ class PostgresBudgetCoordinator:
                 call.model_version = model_version[:128]
 
             run.model_requests_reserved = max(0, run.model_requests_reserved - 1)
-            if request_status != "cancelled":
+            if request_status != "cancelled" or run.config_snapshot.get("campus_clock"):
                 run.model_requests_used += 1
             await session.flush()
             return True
@@ -238,6 +241,8 @@ class PostgresBudgetCoordinator:
                     call.error_code = "lease_reclaimed"
                     call.finished_at = now
                 run.model_requests_reserved = max(0, run.model_requests_reserved - len(orphans))
+                if run.config_snapshot.get("campus_clock"):
+                    run.model_requests_used += len(orphans)
                 reclaimed_total += len(orphans)
                 logger.info(
                     "Reclaimed orphaned model reservations run_id=%s count=%s",

@@ -59,12 +59,19 @@ class AgentConfig(ContractModel):
     schedule: tuple[ScheduleConfig, ...]
 
 
-class ActivityConfig(ContractModel):
+class LegacyActivityConfig(ContractModel):
     activity_id: BoundedId
     name: Name
     location_id: BoundedId
     starts_at_ms: NonNegativeInt
     ends_at_ms: NonNegativeInt
+
+
+class ActivityConfig(LegacyActivityConfig):
+    activity_type: Literal["hosted", "open"] | None = None
+    description: Annotated[str, Field(max_length=300)] | None = None
+    host_agent_id: BoundedId | None = None
+    participant_location_ids: Annotated[tuple[BoundedId, ...], Field(min_length=1)] | None = None
 
 
 class CampusConfig(ContractModel):
@@ -74,7 +81,7 @@ class CampusConfig(ContractModel):
     locations: Annotated[tuple[LocationConfig, ...], Field(min_length=5, max_length=5)]
     routes: tuple[RouteConfig, ...]
     agents: Annotated[tuple[AgentConfig, ...], Field(min_length=8, max_length=8)]
-    activities: Annotated[tuple[ActivityConfig, ...], Field(min_length=1, max_length=1)]
+    activities: Annotated[tuple[LegacyActivityConfig, ...], Field(min_length=1, max_length=1)]
 
 
 class BudgetConfig(ContractModel):
@@ -247,6 +254,26 @@ def _validate_v3(config: dict) -> dict:
     for index, activity in enumerate(result["activities"]):
         if activity["location_id"] not in locations:
             raise ConfigurationError("活动地点不存在", ("activities", index, "location_id"))
+        for key in list(activity):
+            if activity[key] is None:
+                del activity[key]
+        path = ("activities", index)
+        if "activity_type" in activity:
+            if not result.get("campus_clock") or activity["starts_at_ms"] >= activity["ends_at_ms"]:
+                raise ConfigurationError("新活动需要校园时钟及有效时间窗口", path)
+            host = activity.get("host_agent_id")
+            if (activity["activity_type"] == "hosted") != bool(host) or (
+                host and host not in {a["agent_id"] for a in result["agents"]}
+            ):
+                raise ConfigurationError("主持人配置与活动性质或角色列表不符", (*path, "host_agent_id"))
+            main = activity["location_id"]
+            places = activity.setdefault("participant_location_ids", [main])
+            if len(set(places)) != len(places) or any(
+                p not in locations or spots[p].arena_id != spots[main].arena_id for p in places
+            ):
+                raise ConfigurationError("参与地点须在同一区域内且不能重复", (*path, "participant_location_ids"))
+        elif "host_agent_id" in activity or "participant_location_ids" in activity:
+            raise ConfigurationError("请先指定活动性质", path)
         if activity["ends_at_ms"] < activity["starts_at_ms"]:
             raise ConfigurationError("活动结束时间不能早于开始时间", ("activities", index, "ends_at_ms"))
     return result
@@ -661,11 +688,8 @@ def _build_tsinghua17_config(
             "shen-zhixing", "沈知行", "zhaolan-prof-1-bed", "student-1",
             "清华建筑与人文学院教授，居住在照澜园西苑，长期研究清华大学早期建筑与园林美学，温和博学且乐于启发后辈。",
             ["建筑史", "清华园林", "古典文献", "跨学科对话"],
-            ["前往清华学堂与大礼堂准备跨学科讲座，并与陆明远教授及建筑系学生交流二校门与老馆空间历史"],
-            [
-                "近期大礼堂演讲台（auditorium-stage）有前沿跨学科讲座，我准备以清华老馆与二校门空间格局为例作开场发言。",
-                "住在照澜园东苑的陆明远教授也受邀在清华学堂研讨圆桌（xuetang-seminar-table）主持 AI 与人文研讨。",
-            ],
+            ["与师生交流早期校园建筑与园林的空间历史"],
+            ["我喜欢和同学们交流建筑与园林。"],
             {"陆明远": "照澜园近邻与跨学科合作教授", "孙可": "建筑系博士生", "林夏": "常来请教古典文献的人文系硕士生"},
             "习惯晨读，三餐规律，晚间整理讲稿。",
         ),
@@ -673,11 +697,8 @@ def _build_tsinghua17_config(
             "lu-mingyuan", "陆明远", "zhaolan-prof-2-bed", "student-2",
             "清华计算机与人工智能系教授，居住在照澜园东苑，思维敏锐务实，关注多智能体系统与人机协作。",
             ["人工智能", "多智能体系统", "学术研讨", "手冲咖啡"],
-            ["主持清华学堂 AI 与人文研讨会，并与博士生陈宇及沈知行教授探讨多智能体仿真实验"],
-            [
-                "近期清华学堂研讨圆桌（xuetang-seminar-table）有一场 AI 与人文研讨会，我需要和博士生陈宇确认演示提纲。",
-                "沈知行教授提到大礼堂有前沿讲座，结束后可以约他在紫荆咖啡角聊合作课题。",
-            ],
+            ["与陈宇、沈知行探讨多智能体仿真实验"],
+            ["我关注人机协作研究。"],
             {"沈知行": "照澜园近邻与跨学科合作教授", "陈宇": "计算机系直博生", "苏晴": "计算机系优秀本科生"},
             "科研繁忙时晚睡，喜欢午后喝咖啡。",
         ),
@@ -685,46 +706,35 @@ def _build_tsinghua17_config(
             "zhou-ning", "周宁", "dorm-counselor-101-bed", "student-3",
             "紫荆学生宿舍楼驻楼辅导员，居住在一楼 101 办公室单间，细心亲和，熟悉楼里每位本科生和研博生的近况。",
             ["学生联络", "活动统筹", "心理谈心", "校园公益"],
-            ["在宿舍公告栏更新本周大礼堂讲座与荷塘诗会通知，并巡查紫荆楼与大草坪关心同学们的状态"],
-            [
-                "收到校团委通知：近期大礼堂有跨学科讲座，荷塘八角亭（lotus-pavilion）还有秋日诗会与写生，需要在宿舍公告栏同步给同学们。",
-                "303 宿舍留出了一张空床位，之后可能会迎来新加入的同学。",
-            ],
+            ["巡查紫荆楼与大草坪，关心同学们的状态"],
+            ["我熟悉紫荆宿舍的同学。"],
             {"陈宇": "热心帮忙的研博骨干", "李沐": "301 宿舍活跃的新闻记者", "苏晴": "302 宿舍学委"},
             "早起巡楼，晚间常在宿舍与学生交流。",
         ),
         (
             "chen-yu", "陈宇", "dorm-grad-201-bed", "student-4",
-            "计算机系博士生，住在紫荆楼研博 201 单间，做事条理清晰，协助陆明远教授组织算法与人文研讨会。",
+            "计算机系博士生，住在紫荆楼研博 201 单间，做事条理清晰，研究算法与人文的交叉问题。",
             ["多智能体研究", "开源工具", "学术分享", "读书会"],
-            ["先去老馆研习间整理研讨提纲，再前往清华学堂研讨圆桌与陆明远教授和同学们对接"],
-            [
-                "陆明远教授约我在清华学堂研讨圆桌（xuetang-seminar-table）碰头准备 AI 与人文研讨会。",
-                "老馆研习间（old-lib-carrel-desks）很适合静心核对实验数据。",
-            ],
+            ["整理实验数据，与导师交流研究进度"],
+            ["老馆研习间适合核对实验数据。"],
             {"陆明远": "博士导师", "林夏": "同楼研博好友", "苏晴": "常请教科研问题的本科生"},
             "常早起做实验，有时熬夜调试。",
         ),
         (
             "lin-xia", "林夏", "dorm-grad-202-bed", "student-5",
-            "人文学院硕士生，住在紫荆楼研博 202 单间，热爱现当代文学与水木荷塘风景，是荷塘秋日诗会的发起人之一。",
+            "人文学院硕士生，住在紫荆楼研博 202 单间，热爱现当代文学与水木荷塘风景。",
             ["现当代文学", "诗歌朗诵", "荷塘漫步", "手冲咖啡"],
-            ["去老馆查阅诗会参考集，并在荷塘八角亭主持秋日诗会与写生交流"],
-            [
-                "近期荷塘八角亭（lotus-pavilion）有秋日诗会与写生，我打算邀请喜欢摄影的李沐和画画的王悦一起来记录。",
-                "老馆二层阅览桌窗边视野极佳，可以先去整理朗诵选段。",
-            ],
-            {"沈知行": "常请教的人文系教授", "陈宇": "同楼研博好友", "王悦": "一起策划诗会写生的本科生"},
+            ["查阅诗歌选集，练习朗诵与写生"],
+            ["我喜欢在荷塘边读诗。"],
+            {"沈知行": "常请教的人文系教授", "陈宇": "同楼研博好友", "王悦": "一起写生的本科生"},
             "喜欢安静的早晨，午间常小憩。",
         ),
         (
             "sun-ke", "孙可", "dorm-grad-203-bed", "student-6",
             "建筑学院博士生，住在紫荆楼研博 203 单间，沉稳专注，随身携带速写本测绘二校门与大礼堂尺度。",
             ["历史建筑测绘", "校园速写", "文献检索", "园林摄影"],
-            ["先到老馆藏书架借阅建筑图录，再去二校门与大礼堂现场观察秋日斜阳下的空间尺度"],
-            [
-                "沈知行教授近期在大礼堂演讲台讲清华老建筑史，我想提前去二校门牌坊（second-gate-arch）画一张实景速写带过去。",
-            ],
+            ["借阅建筑图录，观察二校门的空间尺度"],
+            ["我常随身携带速写本。"],
             {"沈知行": "博士导师", "宋琪": "对工业与建筑设计都感兴趣的本科生"},
             "偏好傍晚散步，夜里整理材料。",
         ),
@@ -732,10 +742,8 @@ def _build_tsinghua17_config(
             "li-mu", "李沐", "dorm-301-beds", "student-7",
             "301 宿舍本科生，校园新媒体与校报活跃记者，好奇心强，喜欢拿着相机穿梭在紫荆食堂、大草坪和荷塘之间采风。",
             ["校园新闻", "纪实摄影", "人物专访", "美食打卡"],
-            ["先去紫荆食堂吃早午餐并和大草坪公告牌前的同学聊新闻线索，再去荷塘和大礼堂拍摄活动素材"],
-            [
-                "近期要写一篇清华秋日校园生活纪实，大草坪公告牌、荷塘八角亭诗会和大礼堂讲座都是绝佳选题。",
-            ],
+            ["采访同学，拍摄校园生活纪实素材"],
+            ["我正在整理校园生活纪实。"],
             {"王悦": "301 同寝室兼摄影搭档", "周宁": "紫荆宿舍辅导员", "顾泽": "校刊文字搭档"},
             "采访时作息灵活，常与同学约饭。",
         ),
@@ -743,21 +751,17 @@ def _build_tsinghua17_config(
             "wang-yue", "王悦", "dorm-301-beds", "student-8",
             "301 宿舍本科生，美术与视觉设计爱好者，性格开朗，喜欢边喝拿铁边在水木荷塘与银杏大道写生。",
             ["水彩写生", "海报视觉", "咖啡文化", "校园漫步"],
-            ["去紫荆咖啡吧台买一杯热拿铁，然后前往荷塘八角亭参加秋日诗会与写生"],
-            [
-                "荷塘月色近期水波清亮、银杏初黄，林夏学姐约大家在荷塘八角亭（lotus-pavilion）一起写生。",
-            ],
-            {"李沐": "301 室友与采风搭档", "林夏": "荷塘诗会组织者"},
+            ["探索水彩配色，记录荷塘风景"],
+            ["我常用水彩记录风景。"],
+            {"李沐": "301 室友与采风搭档", "林夏": "爱好文学的学姐"},
             "早餐后喜欢采风，晚间画画。",
         ),
         (
             "zhao-hang", "赵航", "dorm-301-beds", "student-9",
             "301 宿舍本科生，自动化系大三学生，作息规律踏实，课余热衷机器人控制和图书馆刷题。",
             ["控制理论", "嵌入式硬件", "图书馆自习", "长跑"],
-            ["前往清华学堂听课自习，随后到老馆阅览桌整理实验报告"],
-            [
-                "上午在清华学堂课桌区（xuetang-desks）有专业课，下课后打算去老馆阅览桌完成控制实验代码。",
-            ],
+            ["整理控制实验报告"],
+            ["我喜欢在图书馆刷题。"],
             {"何然": "经常一起刷题的 302 同学", "许安": "301 室友"},
             "早睡早起，习惯饭后散步。",
         ),
@@ -765,10 +769,8 @@ def _build_tsinghua17_config(
             "xu-an", "许安", "dorm-301-beds", "student-10",
             "301 宿舍本科生，吉他与校园民谣社成员，性格随和幽默，常在宿舍起居厅和大草坪弹唱放松。",
             ["民谣吉他", "音频制作", "大草坪晒太阳", "社团演出"],
-            ["先在宿舍起居厅练一会儿和弦，再去大礼堂和荷塘湖畔找灵感"],
-            [
-                "听说大礼堂近期有讲座，荷塘八角亭有诗会，想去听听大家的故事顺便构思新歌旋律。",
-            ],
+            ["练习和弦，在校园里寻找创作灵感"],
+            ["散步常带给我旋律灵感。"],
             {"赵航": "301 室友", "白露": "同样活跃于文艺社团的 303 同学"},
             "偶尔晚起，傍晚练琴。",
         ),
@@ -776,10 +778,8 @@ def _build_tsinghua17_config(
             "su-qing", "苏晴", "dorm-302-beds", "student-11",
             "302 宿舍本科生，计算机系学委，逻辑严密又热心助人，正准备加入陆明远教授的本科生科研计划。",
             ["算法竞赛", "系统架构", "学术研讨", "咖啡社交"],
-            ["先去清华学堂上专业课，再到研讨圆桌旁听陆明远教授和陈宇学长的 AI 研讨会"],
-            [
-                "我很想加入陆明远教授课题组，近期在清华学堂研讨圆桌（xuetang-seminar-table）可以当面向教授和陈宇学长请教。",
-            ],
+            ["完成专业课学习，了解本科科研机会"],
+            ["我希望加入陆明远教授的课题组。"],
             {"陆明远": "心仪的本科生科研导师", "陈宇": "计算机系博士生学长", "顾泽": "302 室友"},
             "晨间复习，按时进餐。",
         ),
@@ -787,10 +787,8 @@ def _build_tsinghua17_config(
             "gu-ze", "顾泽", "dorm-302-beds", "student-12",
             "302 宿舍本科生，中文系大二学生兼校刊副主编，语气温和健谈，喜欢在咖啡角沙发和老馆阅读角构思特稿。",
             ["校刊编辑", "人文随笔", "咖啡茶话", "古典文学"],
-            ["去紫荆咖啡角沙发座约稿整理选题，再到老馆阅读沙发角与同学交流书单"],
-            [
-                "紫荆咖啡角午后有学术茶话会（canteen-coffee-lounge），我想顺便向李沐收集近期的校园纪实照片。",
-            ],
+            ["约稿整理选题，与同学交流书单"],
+            ["我正在为校刊收集选题。"],
             {"李沐": "校报摄影记者", "苏晴": "302 室友", "唐墨": "常讨论历史书单的 303 同学"},
             "喜欢睡前阅读，偶尔熬夜写作。",
         ),
@@ -798,10 +796,8 @@ def _build_tsinghua17_config(
             "he-ran", "何然", "dorm-302-beds", "student-13",
             "302 宿舍本科生，物理系学生，专注严谨，习惯在老馆静谧研习间推导公式并偶尔去大草坪散步放空。",
             ["理论物理", "数学推导", "安静自习", "观星"],
-            ["前往清华学堂听课后，转场老馆研习间完成本周量子力学作业"],
-            [
-                "老馆静谧研习间（old-lib-carrel-desks）灯光柔和安静，最适合连续推导物理习题。",
-            ],
+            ["完成量子力学作业"],
+            ["老馆适合独立思考。"],
             {"赵航": "常一起讨论数理问题的同学", "沈一": "302 室友"},
             "午饭后常休息，晚上习惯独自推演。",
         ),
@@ -809,10 +805,8 @@ def _build_tsinghua17_config(
             "shen-yi", "沈一", "dorm-302-beds", "student-14",
             "302 宿舍本科生，电子工程系大二学生，充满活力，喜欢先在紫荆食堂补充能量再去大草坪和学堂活动。",
             ["芯片设计", "电子DIY", "食堂探索", "户外散步"],
-            ["先去紫荆食堂打餐台品尝今日特色窗口，再去大草坪与同学们汇合参加校园活动"],
-            [
-                "紫荆食堂近期有现炒浇头和热豆浆，吃完打算去大草坪中央广场看看社团展位。",
-            ],
+            ["探索特色窗口，和同学交流电子制作"],
+            ["我喜欢动手组装电路。"],
             {"何然": "302 室友", "宋琪": "一起做硬件外壳设计的同学"},
             "早起锻炼，偏好早点吃晚饭。",
         ),
@@ -820,10 +814,8 @@ def _build_tsinghua17_config(
             "song-qi", "宋琪", "dorm-303-beds", "student-15",
             "303 宿舍本科生，工业与交互设计专业，审美敏锐，喜欢观察校园里的光影、建筑曲线与人们的动线。",
             ["交互设计", "产品草图", "荷塘摄影", "咖啡社交"],
-            ["去紫荆食堂吃简餐后，漫步荷塘石桥与瀑布观景台寻找设计灵感"],
-            [
-                "荷塘石桥（lotus-stone-bridge）与西北瀑布观景台的水景层次感很适合做交互界面配色参考。",
-            ],
+            ["观察校园水景寻找设计灵感"],
+            ["荷塘水景是很好的配色参考。"],
             {"孙可": "经常交流建筑美学的博士生", "唐墨": "303 室友", "白露": "303 室友"},
             "设计忙时晚睡，喜欢下午茶。",
         ),
@@ -831,10 +823,8 @@ def _build_tsinghua17_config(
             "tang-mo", "唐墨", "dorm-303-beds", "student-16",
             "303 宿舍本科生，历史系大三学生，博闻强记，热爱研究清华校史、二校门旧闻与老馆善本。",
             ["校史研究", "近现代史", "旧书收藏", "银杏漫步"],
-            ["先去老馆藏书架检索校史档案，再走过二校门牌坊去大礼堂听沈知行教授的讲座"],
-            [
-                "沈知行教授近期在大礼堂讲清华早期建筑史，我想提前去老馆藏书架（old-lib-stacks）翻翻旧校志。",
-            ],
+            ["检索校史档案，研究二校门旧闻"],
+            ["老馆藏有校史资料。"],
             {"沈知行": "十分敬仰的历史建筑学者", "顾泽": "校刊历史专栏约稿人", "宋琪": "303 室友"},
             "早起查阅资料，晚饭后散步。",
         ),
@@ -842,10 +832,8 @@ def _build_tsinghua17_config(
             "bai-lu", "白露", "dorm-303-beds", "student-17",
             "303 宿舍本科生，外语与话剧社成员，表达流利富有感染力，喜欢在大礼堂观演并在银杏大道朗读。",
             ["舞台表演", "双语主持", "银杏散步", "人文讲座"],
-            ["先前往大礼堂听跨学科讲座并感受舞台声场，午后沿银杏林荫大道散步去咖啡角聊天"],
-            [
-                "大礼堂红砖穹顶下的讲座氛围一直很迷人，听完讲座可以去银杏大道和荷塘边排练台词。",
-            ],
+            ["练习舞台发声和双语台词"],
+            ["我喜欢在银杏大道朗读。"],
             {"许安": "文艺社团好友", "宋琪": "303 室友", "唐墨": "303 室友"},
             "排练后偶尔吃夜宵，早晨喜欢慢慢醒来。",
         ),
@@ -894,27 +882,42 @@ def _build_tsinghua17_config(
         "activities": [
             {
                 "activity_id": "tsinghua-lecture",
+                "activity_type": "hosted",
+                "description": "从二校门和老馆探讨建筑空间与校园历史。",
+                "participant_location_ids": ["auditorium-seats", "auditorium-hearth"],
+                "host_agent_id": "shen-zhixing",
                 "name": "大礼堂前沿跨学科讲座",
                 "location_id": "auditorium-stage",
                 **clock.window(540, 630),
             },
             {
                 "activity_id": "lotus-poetry-salon",
+                "activity_type": "hosted",
+                "description": "在荷塘边交流秋日诗歌、写生与观察。",
+                "participant_location_ids": ["lotus-pavilion", "lotus-stone-bridge", "lotus-shore-bench"],
+                "host_agent_id": "lin-xia",
                 "name": "荷塘月色秋日诗会与写生",
                 "location_id": "lotus-pavilion",
                 **clock.window(1140, 1230),
             },
             {
                 "activity_id": "xuetang-ai-seminar",
+                "activity_type": "hosted",
+                "description": "探讨多智能体仿真中的人文问题与研究方法。",
+                "participant_location_ids": ["xuetang-seminar-table"],
+                "host_agent_id": "lu-mingyuan",
                 "name": "清华学堂 AI 与人文研讨会",
                 "location_id": "xuetang-seminar-table",
                 **clock.window(840, 930),
             },
             {
                 "activity_id": "zijing-coffee-chat",
+                "activity_type": "open",
+                "description": "自由交换读书心得与校园见闻，可独自小坐。",
+                "participant_location_ids": ["canteen-coffee-lounge", "canteen-coffee-bar"],
                 "name": "紫荆咖啡角学术茶话会",
                 "location_id": "canteen-coffee-lounge",
-                **clock.window(960, 1020),
+                **clock.window(870, 960),
             },
         ],
     })

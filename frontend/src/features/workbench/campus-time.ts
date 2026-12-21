@@ -12,30 +12,22 @@ export function simulationTime(clock: CampusClock, stamp: string) {
   return Math.ceil((epoch(stamp) - epoch(clock.start_at)) / clock.time_multiplier);
 }
 
-const windows: Record<string, [string, string]> = {
-  'tsinghua-lecture': ['09:00', '10:30'],
-  'xuetang-ai-seminar': ['14:00', '15:30'],
-  'zijing-coffee-chat': ['16:00', '17:00'],
-  'lotus-poetry-salon': ['19:00', '20:30'],
-};
-
-function presetWindow(clock: CampusClock, id: string) {
-  if (!windows[id]) return null;
-  const [start, end] = windows[id];
-  const date = clock.start_at.slice(0, 10);
-  const offset = start < clock.start_at.slice(11) ? 86400000 : 0;
-  const at = (time: string) => Math.ceil((epoch(date + 'T' + time) + offset - epoch(clock.start_at)) / clock.time_multiplier);
-  return { starts_at_ms: at(start), ends_at_ms: at(end) };
+export function campusStamp(clock: CampusClock, ms: number) {
+  const d = new Date(epoch(clock.start_at) + Math.floor(ms * clock.time_multiplier));
+  const iso = d.toISOString();
+  return `${iso.slice(0, 10)} 星期${'日一二三四五六'[d.getUTCDay()]} ${iso.slice(11, 19)}`;
 }
 
-export function retimeActivity(item: ActivityConfig, old: CampusClock, next: CampusClock) {
-  const prev = presetWindow(old, item.activity_id);
-  if (prev && prev.starts_at_ms === item.starts_at_ms && prev.ends_at_ms === item.ends_at_ms) {
-    return { ...item, ...presetWindow(next, item.activity_id) };
-  }
+export function retimeActivity(item: ActivityConfig, old: CampusClock, next: CampusClock, template = true) {
+  const start = epoch(campusTime(old, item.starts_at_ms));
+  const end = epoch(campusTime(old, item.ends_at_ms));
+  const origin = epoch(next.start_at);
+  // A fresh template may move to another date. Saved experiments keep absolute dates.
+  const day = 86400000;
+  const shift = template && start < origin ? Math.ceil((origin - start) / day) * day : 0;
   return {
     ...item,
-    starts_at_ms: simulationTime(next, campusTime(old, item.starts_at_ms)),
-    ends_at_ms: simulationTime(next, campusTime(old, item.ends_at_ms)),
+    starts_at_ms: Math.ceil((start + shift - origin) / next.time_multiplier),
+    ends_at_ms: Math.ceil((end + shift - origin) / next.time_multiplier),
   };
 }

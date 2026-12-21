@@ -27,12 +27,12 @@ from app.infrastructure.postgres.repositories import PostgresTransactionalComman
 from app.infrastructure.postgres.rule_context import is_broadcast_notice
 
 logger = logging.getLogger(__name__)
-CONVERSATION_INTERRUPT_REASONS = ("conversation_partner_left", "conversation_timeout")
+WAKE_INTERRUPTS = ("conversation_partner_left", "conversation_timeout", "conversation_failed", "host_left")
 DECISION_EVENTS = (
     EventType.RUN_STARTED, EventType.RUN_RESUMED, EventType.AGENT_ARRIVED,
     EventType.ACTION_COMPLETED, EventType.ACTION_INTERRUPTED, EventType.ACTION_REJECTED,
     EventType.RUN_STOPPED, EventType.NOTICE_PUBLISHED, EventType.MESSAGE_DELIVERED,
-    EventType.AGENT_OBSERVED,
+    EventType.AGENT_OBSERVED, EventType.ACTION_STARTED,
 )
 RULE_EVENTS = DECISION_EVENTS
 ACTIVE = ("pending", "running")
@@ -165,6 +165,12 @@ class PostgresRuleJobStore:
         self, session: AsyncSession, run: Run, event: DomainEvent,
     ) -> list[AgentState]:
         base = select(AgentState).where(AgentState.run_id == run.run_id)
+        if event.type == EventType.ACTION_STARTED:
+            ids = event.payload.get("perceived_agent_ids", ())
+            if not ids or not event.payload.get("activity_transition"):
+                return []
+            return list((await session.scalars(base.where(AgentState.agent_id.in_(ids))
+                                               .order_by(AgentState.agent_id))).all())
         if event.type in (EventType.RUN_STARTED, EventType.RUN_RESUMED):
             return list((await session.scalars(base.order_by(AgentState.agent_id))).all())
         if event.type in (EventType.AGENT_ARRIVED, EventType.ACTION_REJECTED):
@@ -188,13 +194,13 @@ class PostgresRuleJobStore:
             )).all())
         if event.type is EventType.ACTION_INTERRUPTED:
             reason = event.payload.get("reason")
-            if reason not in CONVERSATION_INTERRUPT_REASONS:
+            if reason not in WAKE_INTERRUPTS:
                 return []
             target_ids = []
             aid = event.payload.get("agent_id")
             if isinstance(aid, str) and aid:
                 target_ids.append(aid)
-            if reason == "conversation_timeout":
+            if reason in ("conversation_timeout", "conversation_failed"):
                 pid = event.payload.get("partner_agent_id")
                 if isinstance(pid, str) and pid and pid not in target_ids:
                     target_ids.append(pid)
@@ -248,7 +254,10 @@ class PostgresRuleJobStore:
             return list((await session.scalars(base.where(AgentState.agent_id == aid))).all())
         return []
 
-    async def _event_task(self, session: AsyncSession, run: Run, actor: AgentState, event: DomainEvent) -> bool:
+    async def _event_task(
+        self, session: AsyncSession, run: Run, actor: AgentState, event: DomainEvent, *,
+        activity_stimuli: dict[str, int] | None = None,
+    ) -> bool:
         if sleeping(actor) or event.seq <= actor.plan.get("sleep_through_seq", -1):
             logger.info("sleep_suppressed agent=%s event=%s", actor.agent_id, event.type)
             return False
@@ -267,6 +276,10 @@ class PostgresRuleJobStore:
             if not any(item["schedule_id"] not in handled for item in schedule_source):
                 return False
 
+        if event.type == EventType.ACTION_STARTED and (
+            actor.action_type == "TALK" or _in_active_conversation(actor, run.sim_time_ms)
+        ):
+            return False
         # Ignore stale AgentObserved stimuli if the actor is already busy or conversing.
         if event.type is EventType.AGENT_OBSERVED:
             if actor.action_id is not None or _in_active_conversation(actor, run.sim_time_ms):
@@ -292,7 +305,7 @@ class PostgresRuleJobStore:
                     return False
 
         if event.type is EventType.ACTION_INTERRUPTED:
-            if event.payload.get("reason") not in CONVERSATION_INTERRUPT_REASONS:
+            if event.payload.get("reason") not in WAKE_INTERRUPTS:
                 return False
             if event.payload.get("run_epoch") != run.run_epoch:
                 return False
@@ -336,7 +349,11 @@ class PostgresRuleJobStore:
                 return False
         # NoticePublished & AgentObserved carry no run_epoch; _rule_run(run) guarantees non-terminal run.
 
+        stimuli = dict(activity_stimuli or {})
+        if aid := event.payload.get("activity_id"):
+            stimuli[aid] = max(event.seq, stimuli.get(aid, 0))
         context = {
+            "activity_stimuli": stimuli,
             "source_event_seq": event.seq,
             "source_event_type": event.type.value,
             "rejection_count": rejection_count,
@@ -379,7 +396,13 @@ class PostgresRuleJobStore:
                 # a committed message/completion, even when deliveries arrive out of order.
                 reasons = sorted({*active.input_context.get("wake_reasons", ()),
                                   *context.get("wake_reasons", ()), context["source_event_type"]})
-                watermark = max(event.seq, active.input_context.get("stimulus_seq", 0))
+                stimuli = dict(active.input_context.get("activity_stimuli", {}))
+                for aid, seq in context.get("activity_stimuli", {}).items():
+                    stimuli[aid] = max(seq, stimuli.get(aid, 0))
+                if stimuli:
+                    active.input_context = {**active.input_context, "activity_stimuli": stimuli}
+                watermark = max(event.seq, active.input_context.get("stimulus_seq", 0),
+                                active.input_context.get("source_event_seq", 0))
                 if reasons != active.input_context.get("wake_reasons") or watermark != active.input_context.get("stimulus_seq"):
                     active.input_context = {**active.input_context, "wake_reasons": reasons, "stimulus_seq": watermark}
                 if not merge:
@@ -430,6 +453,11 @@ class PostgresRuleJobStore:
                         EventRecord.causation_id == actor.plan.get("last_proposal_command_id"),
                         EventRecord.payload["agent_id"].astext == actor.agent_id,
                     ).order_by(EventRecord.seq.desc()).limit(1))
+                    if record is None and run.config_snapshot.get("campus_clock"):
+                        # A restored host can have a due reminder but no prior decision.
+                        record = await session.scalar(select(EventRecord).where(
+                            EventRecord.run_id == run_id, EventRecord.type.in_(("RunStarted", "RunResumed"))
+                        ).order_by(EventRecord.seq.desc()).limit(1))
                     if record is None:
                         continue
                     key = task_key("wake", run_id, run.run_epoch, actor.agent_id, actor.plan_version,
@@ -439,7 +467,9 @@ class PostgresRuleJobStore:
                     created += await self._enqueue(
                         session, run, actor, event_from_record(record), key,
                         {"source_event_seq": record.seq, "source_event_type": trigger, "rejection_count": 0,
-                         "wake_reasons": reasons},
+                         "wake_reasons": reasons,
+                         "activity_stimuli": {reason.split(":", 1)[1]: record.seq for reason in reasons
+                                              if reason.startswith(("host:", "speech:"))}},
                         merge=False,
                     )
         return created
@@ -507,6 +537,11 @@ class PostgresRuleJobStore:
                         continue
                     if job.input_context.get("rejection_count", 0) >= 3:
                         source_type = "RuleRecovery"
+                if (source_type == EventType.ACTION_STARTED.value and actor
+                        and _in_active_conversation(actor, run.sim_time_ms)):
+                    self._cancel(job, now, "conversation_protected")
+                    await self._promote_stimulus(session, run, job)
+                    continue
                 if source_type in (EventType.AGENT_OBSERVED.value, "ScheduleDue"):
                     actor = await session.get(AgentState, (run_id, job.agent_id))
                     if actor is not None:
@@ -538,6 +573,8 @@ class PostgresRuleJobStore:
                     job.attempts,
                     source_event_id=job.source_event_id,
                     source_event_type=source_type,
+                    wake_reasons=tuple(job.input_context.get("wake_reasons", ())),
+                    activity_stimuli=tuple(sorted(job.input_context.get("activity_stimuli", {}))),
                 )
                 break
 
@@ -590,6 +627,13 @@ class PostgresRuleJobStore:
             _, job, _ = owned
             if (context.run_id, context.agent_id, context.run_epoch) != (claim.run_id, claim.agent_id, claim.run_epoch):
                 raise ValueError("rule context does not match its claim")
+            # A normal stimulus merged between claim and context capture must get
+            # a general decision. Reclaim the same job before reserving any budget.
+            if context.speech_task and tuple(job.input_context.get("wake_reasons", ())) != claim.wake_reasons:
+                job.status = "pending"
+                job.claimed_by = job.lease_expires_at = None
+                job.attempts -= 1
+                return False
             job.input_context = {**job.input_context, "context": context.model_dump(mode="json")}
             job.agent_plan_version = context.agent_plan_version
             job.context_event_seq = context.context_event_seq
@@ -629,7 +673,7 @@ class PostgresRuleJobStore:
                 )
 
             item = effective_context.next_schedule()
-            if proposal.routine_step or proposal.continue_current:
+            if proposal.routine_step or proposal.continue_current or proposal.release_turn:
                 schedule_id = None
             elif proposal.source == "rule":
                 schedule_id = item.schedule_id if item is not None else None
@@ -644,7 +688,15 @@ class PostgresRuleJobStore:
                 schedule_id = None
 
             observed = context.current_action or context.ongoing_action
-            proposal_data = proposal.model_dump(mode="json")
+            proposal_data = proposal.model_dump(mode="json", exclude_none=False)
+            if context.campus_clock:
+                proposal_data["observed_at_ms"] = context.sim_time_ms
+                if proposal.action == ActionType.JOIN_ACTIVITY:
+                    activity = next((a for a in context.known_activities if a.activity_id == proposal.target), None)
+                    if activity and activity.activity_type:
+                        proposal_data["transition_version"] = activity.transition_version
+                        if proposal.continue_current or proposal.message:
+                            proposal_data["opportunity_index"] = activity.opportunity_index
             command = CommandEnvelope(
                 command_id=f"cmd-{uuid4().hex}", request_id=f"proposal:{job.job_id}",
                 run_id=run.run_id, type=CommandKind.PROPOSE_ACTION,
@@ -724,7 +776,14 @@ class PostgresRuleJobStore:
             ):
                 return
             await session.flush()
-            await self._event_task(session, run, actor, event_from_record(record))
+            # Only one event owns the follow-up job. Preserve every activity
+            # that changed after the model's context was read, even out of order.
+            unseen = {
+                aid: seq for aid, seq in job.input_context.get("activity_stimuli", {}).items()
+                if seq > actor.plan.get("sleep_through_seq", -1)
+                and (job.status != "completed" or seq > job.context_event_seq)
+            }
+            await self._event_task(session, run, actor, event_from_record(record), activity_stimuli=unseen)
 
     async def _retry(self, session: AsyncSession, run: Run, job: DecisionJob, now: datetime, reason: str) -> None:
         job.claimed_by = job.lease_expires_at = None

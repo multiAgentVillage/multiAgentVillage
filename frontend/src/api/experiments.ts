@@ -29,6 +29,10 @@ export interface LocationConfig {
 }
 
 export interface ActivityConfig {
+  activity_type?: 'hosted' | 'open' | null;
+  host_agent_id?: string | null;
+  description?: string | null;
+  participant_location_ids?: string[] | null;
   activity_id: string;
   name: string;
   location_id: string;

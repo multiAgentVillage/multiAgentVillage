@@ -153,7 +153,12 @@ async def receipt(run_id: RunID, command_id: Annotated[str, Path(min_length=1, m
 @router.get("/runs/{run_id}/events", response_model=EventPage)
 async def events(run_id: RunID, reads: Annotated[WorkbenchQueries, Depends(queries)],
                  after_seq: Annotated[int, Query(ge=0)] = 0,
-                 limit: Annotated[int, Query(ge=1, le=200)] = 100) -> EventPage:
+                 limit: Annotated[int, Query(ge=1, le=200)] = 100,
+                 activity_id: str | None = None, public_speech: bool = False,
+                 to_seq: Annotated[int | None, Query(ge=0)] = None) -> EventPage:
+    if activity_id or public_speech or to_seq is not None:
+        return await reads.events(run_id, after_seq, limit, activity_id=activity_id,
+                                  public_speech=public_speech, to_seq=to_seq)
     return await reads.events(run_id, after_seq, limit)
 
 

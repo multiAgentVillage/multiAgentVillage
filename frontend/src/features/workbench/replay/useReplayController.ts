@@ -400,7 +400,7 @@ export function useReplayController(
     queryFn: ({ signal }) => getReplayAgent(runId, effectiveAgentId!, agentQuerySeq, agentQueryTimeMs, signal),
     enabled: Boolean(enabled && meta && effectiveAgentId),
     staleTime: 30_000,
-    placeholderData: (previous) => previous,
+    // A backward seek must never retain a later agent memory while refetching.
     refetchOnWindowFocus: false,
   });
 
@@ -525,7 +525,8 @@ export function useReplayController(
     remoteOnlyMode,
     isSeekingRemote,
     replayDrive,
-    selectedAgentDetail: agentQuery.data,
+    selectedAgentDetail: agentQuerySeq <= currentSeq && agentQueryTimeMs <= currentTimeMs
+      ? agentQuery.data : undefined,
     selectedAgentLoading: agentQuery.isPending,
     play,
     pause,

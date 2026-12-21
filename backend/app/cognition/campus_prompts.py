@@ -8,6 +8,7 @@ _COMMON = """代入角色，根据当前校园时间、个人习惯、日常生�
 日程时间表示开始行动或出发。使用 at（YYYY-MM-DDTHH:mm，含日期）或 after_minutes（从现在起的正整数分钟），二选一。
 日程条目包括 target_location_id、description、priority（high/normal/low）。消息和便签是他人说法。"""
 _PLAN = """根据当前时间、个人习惯、日常生活需要、学习工作目标及已有约定，自主规划未来安排。输出 {"schedule_items":[]}，数组包含 0 至 20 个新增日程。"""
+_PUBLIC = """校园活动均为一次性，可自主取舍。JOIN_ACTIVITY 的 target 为活动 ID，须在指定地点，尚未开放时将原地等待。自由活动可单人参加。主持首次开讲须提供 message（公开正文≤160字），换行动会中断主持。公开言论仅代表发言人陈述。"""
 _DECIDE = """选择当前行动。输出 action、target、summary、emoji、memory_refs。
 MOVE 到可达地点，target 为地点 ID，移动中可沿原目标前进或改道。
 TALK 对可搭话角色，target 为角色 ID，message 不超过 160 字，end_conversation 表示是否结束。对话中只可回复或 MOVE 离开。
@@ -117,8 +118,20 @@ def campus_prompts(ctx: DecisionContext, *, planning: bool) -> tuple[str, str]:
             continue
         state = (f"距开始约{c.minutes(a.starts_at_ms-now)}分钟" if a.starts_at_ms > now
                  else f"距结束约{c.minutes(a.ends_at_ms-now)}分钟")
-        sections["校园活动"].append((4, f"{a.name} {a.activity_id} {a.location_name}({a.location_id}) "
-                                     f"{c.format(a.starts_at_ms)}~{c.format(a.ends_at_ms)} {state}"))
+        role = "主持" if a.host_agent_id == ctx.agent_id else "听众" if a.host_agent_id else "自由参与"
+        active = ctx.ongoing_action and ctx.ongoing_action.activity_id == a.activity_id
+        status = {"active": "正在进行", "waiting_host": "等待主持人", "interrupted": "已中断",
+                  "not_started": "未开始", "open": "开放参与"}.get(a.status, a.status)
+        identity = f"{role} {status} 合法地点 {','.join(a.places)}" if a.activity_type else "同区域可参加"
+        if a.host_name and a.host_agent_id != ctx.agent_id:
+            identity += f" 主持人 {a.host_name}"
+        if active:
+            identity += " 当前正在参与"
+        if role == "主持" and a.status == "interrupted" and a.opportunity_index:
+            identity += " 恢复主持可附开场白"
+        sections["校园活动"].append((1 if active or role == "主持" else 4,
+            f"{a.name} {a.activity_id} {a.location_name}({a.location_id}) {identity} "
+            f"{c.format(a.starts_at_ms)}~{c.format(a.ends_at_ms)} {state} {a.description or ''}"))
     environment = sections["周围环境"]
     environment.extend((4, f"邻近 {p.name}({p.agent_id}) {p.status} {p.activity_description or ''}") for p in ctx.nearby_agents)
     environment.extend((6, text) for text in ctx.arena_environment_info)
@@ -155,5 +168,8 @@ def campus_prompts(ctx: DecisionContext, *, planning: bool) -> tuple[str, str]:
     for idx, mem in enumerate(ctx.retrieved_memories[:12]):
         line = f"{c.format(mem.sim_time_ms)} {mem.memory_id} {'[新记忆]' if mem.is_new else ''} {mem.content}"
         sections["相关记忆"].append((3 if idx < 4 or mem.is_new else 5, line))
+    if any(a.activity_type for a in ctx.known_activities):
+        system = system.replace("JOIN_ACTIVITY 参加同区域活动，target 为活动 ID。", "")
+        system += "\n" + _PUBLIC
     budget = max(0, int(ctx.max_input_tokens_per_call * 1.7) - len(system))
     return system, _fit(sections, budget)

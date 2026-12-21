@@ -57,11 +57,31 @@ async def campus(request):
             for field in ("starts_at_ms", "ends_at_ms"):
                 act[field] = act[field]*60//factor
         cfg["campus_clock"]["time_multiplier"] = factor
+    elif factor == "overlap":
+        locations = {"shen-zhixing": "auditorium-stage", "lu-mingyuan": "auditorium-stage",
+                     "chen-yu": "auditorium-seats"}
+        cfg["agents"] = [dict(a, initial_location_id=locations[a["agent_id"]], relationships={})
+                         for a in cfg["agents"] if a["agent_id"] in locations]
+        cfg["activities"] = [
+            dict(cfg["activities"][0], activity_id=aid, host_agent_id=host, starts_at_ms=1000, ends_at_ms=91000)
+            for aid, host in (("first", "shen-zhixing"), ("second", "lu-mingyuan"))
+        ]
+    elif factor == "public":
+        locations = dict(zip(
+            ("shen-zhixing", "chen-yu", "li-mu", "gu-ze", "lin-xia", "wang-yue", "zhao-hang"),
+            ("auditorium-stage", "auditorium-hearth", "auditorium-seats", "auditorium-hearth",
+             "dorm-301-beds", "auditorium-seats", "dorm-301-beds"),
+        ))
+        cfg["agents"] = [dict(a, initial_location_id=locations[a["agent_id"]], relationships={})
+                         for a in cfg["agents"] if a["agent_id"] in locations]
+        cfg["activities"] = [dict(cfg["activities"][0], starts_at_ms=1000, ends_at_ms=91000)]
     elif factor is None:
         cfg["agents"] = cfg["agents"][:1]
+        cfg["activities"] = [a for a in cfg["activities"]
+                             if a.get("host_agent_id") in (None, cfg["agents"][0]["agent_id"])]
     await build_experiment_service(sessions).create(exp, exp, cfg)
     await build_run_creation_service(sessions).create(run_id, exp)
-    processor = CommandProcessor(lambda: PostgresUnitOfWork(sessions), RuntimeCommandCodec(), snapshot_interval=100)
+    processor = CommandProcessor(lambda: PostgresUnitOfWork(sessions), RuntimeCommandCodec(), snapshot_interval=5 if factor == "public" else 100)
     inbox = PostgresCommandInbox(sessions)
 
     async def send(kind, payload=None):
@@ -92,6 +112,80 @@ async def events(sessions, run_id, after=0):
             EventRecord.run_id == run_id, EventRecord.seq > after).order_by(EventRecord.seq))).all()]
 
 
+@pytest.mark.parametrize("campus", ["overlap"], indirect=True)
+async def test_public_overlapping_openings_during_model_call(campus):
+    from app.domain.decisions import ActionProposal
+
+    sessions, rid, processor, send, _ = campus
+    view = await PostgresWorkbenchQueries(sessions).state(rid)
+    student = next(a.agent_id for a in view.agents if a.name == "陈宇")
+    jobs = PostgresRuleJobStore(sessions)
+    reader = PostgresRuleContextReader(sessions, llm_enabled=True)
+    await send(CommandKind.PUBLISH_NOTICE, {"content": "开始", "recipient_agent_ids": [student]})
+    await jobs.observe(next(e for e in await events(sessions, rid) if e.type == EventType.NOTICE_PUBLISHED))
+    claim = await jobs.claim()
+    assert claim.agent_id == student
+    ctx = await reader.load(rid, student)
+    assert await jobs.record_context(claim, ctx)
+    await processor.advance_time(rid, 1000)
+    for activity in view.activities:
+        host = await reader.load(rid, activity.host_agent_id)
+        await send(CommandKind.PROPOSE_ACTION, dict(
+            run_epoch=host.run_epoch, agent_plan_version=host.agent_plan_version,
+            expires_at_sim_time_ms=60000, resource_revisions=[],
+            proposal=dict(agent_id=host.agent_id, source="model", action="JOIN_ACTIVITY",
+                          target=activity.activity_id, summary="开讲", message=activity.activity_id)))
+    openings = [e for e in await events(sessions, rid) if e.payload.get("public_speech")]
+    assert len(openings) == 2 and openings[0].sim_time_ms == openings[1].sim_time_ms
+    for event in reversed(openings):
+        await jobs.observe(event)
+    assert await jobs.complete(claim, ctx, ActionProposal(
+        agent_id=student, source="model", action="WAIT", target=None, duration_ms=5000, summary="阅读"))
+    async with sessions() as session:
+        pending, = (await session.scalars(select(DecisionJob).where(
+            DecisionJob.run_id == rid, DecisionJob.agent_id == student, DecisionJob.job_id != claim.job_id))).all()
+        assert pending.input_context["activity_stimuli"] == {
+            e.payload["activity_id"]: e.seq for e in openings}
+
+
+@pytest.mark.parametrize("campus", [60, 120], indirect=True)
+async def test_public_midnight_paused_scheduler_restart(campus):
+    from app.application.scheduler import Scheduler
+
+    sessions, rid, processor, send, factor = campus
+    queries = PostgresWorkbenchQueries(sessions)
+    midnight = 18 * 3600000 // factor
+    hour = 3600000 // factor
+    await processor.advance_time(rid, midnight - hour)
+    view = await queries.state(rid)
+    assert len(view.agents) == 17
+    for agent in view.agents:
+        await send(CommandKind.PROPOSE_ACTION, dict(
+            run_epoch=view.run_epoch, agent_plan_version=agent.plan_version,
+            expires_at_sim_time_ms=midnight, resource_revisions=[],
+            proposal=dict(agent_id=agent.agent_id, source="model", action="WAIT", activity_kind="sleep",
+                          duration_ms=2 * hour, target=None, summary="跨日睡眠")))
+    await processor.advance_time(rid, hour)
+    await send(CommandKind.PAUSE)
+    wall = 0
+    scheduler = Scheduler(PostgresSchedulerSource(sessions),
+                          CommandProcessor(lambda: PostgresUnitOfWork(sessions), RuntimeCommandCodec()),
+                          monotonic=lambda: wall)
+    await scheduler.recover()
+    wall = 300
+    await scheduler.tick()
+    paused = await queries.state(rid)
+    assert paused.status == "PAUSED" and paused.sim_time_ms == midnight
+    assert all(a.is_sleeping and a.expected_wake_at_sim_time_ms == midnight + hour for a in paused.agents)
+    await send(CommandKind.RESUME)
+    await scheduler.tick()
+    assert (await queries.state(rid)).sim_time_ms == midnight
+    wall += hour // 1000
+    await scheduler.tick()
+    awake = await queries.state(rid)
+    assert awake.sim_time_ms == midnight + hour and not any(a.is_sleeping for a in awake.agents)
+
+
 async def test_planning_sleep_replay_and_quota(campus):
     sessions, rid, processor, send, _ = campus
     budget = PostgresBudgetCoordinator(sessions)
@@ -117,7 +211,7 @@ async def test_planning_sleep_replay_and_quota(campus):
         snapshot = (await session.get(Run, rid)).config_snapshot
         assert snapshot["meal_hours"]["lunch"] == ["11:00", "13:30"]
         versions = (await session.scalars(select(ModelCall.prompt_version).where(ModelCall.run_id == rid))).all()
-        assert len(versions) == 2 and all(v.endswith("-routine-1") for v in versions)
+        assert len(versions) == 2 and all(v.endswith("-routine-2") for v in versions)
     assert (await processor.process_next(rid)).status == ProcessStatus.APPLIED
     view = await PostgresWorkbenchQueries(sessions).state(rid)
     assert view.campus_time == "2026-09-07T06:00"
@@ -346,3 +440,232 @@ async def test_run_budget_2000_concurrent_reservations_without_provider(campus):
     async with sessions() as session:
         row = await session.get(Run, rid)
         assert row.model_requests_reserved == 2000 and row.model_requests_used == 0
+
+
+@pytest.mark.parametrize("campus", ["public"], indirect=True)
+async def test_public_early_join_is_success_then_one_fresh_host_decision(campus):
+    sessions, rid, processor, send, _ = campus
+    queries = PostgresWorkbenchQueries(sessions)
+    host = (await queries.state(rid)).activities[0].host_agent_id
+    jobs = PostgresRuleJobStore(sessions)
+    reader = PostgresRuleContextReader(sessions, llm_enabled=True)
+    source = PostgresSchedulerSource(sessions)
+    actions = []
+
+    class Fake:
+        async def generate(self, request):
+            if request.max_output_tokens == 2048:
+                text = '{"schedule_items":[]}'
+            else:
+                actions.append(request)
+                words = "过早发言" if len(actions) == 1 else "正式开场"
+                text = '{"action":"JOIN_ACTIVITY","target":"tsinghua-lecture","message":"' + words + '"}'
+            return ModelResponse(text=text, input_tokens=1, output_tokens=1)
+
+    worker = RuleJobWorker(jobs, reader, DecisionService(LLMDecisionStrategy(Fake()),
+                                                        budget=PostgresBudgetCoordinator(sessions)))
+    await send(CommandKind.PUBLISH_NOTICE, {"content": "讲座", "recipient_agent_ids": [host]})
+    notice = next(e for e in await events(sessions, rid) if e.type == EventType.NOTICE_PUBLISHED)
+    assert await jobs.observe(notice)
+    assert await worker.process_once() == 1
+    assert (await processor.process_next(rid)).status == ProcessStatus.APPLIED
+    ctx = await reader.load(rid, host)
+    assert ctx.consecutive_failures == 0 and ctx.ongoing_action.type == "WAIT"
+    assert ctx.ongoing_action.ends_at_ms == 1000 and not ctx.ongoing_action.activity_id
+    assert not (await queries.state(rid)).activities[0].participant_count
+    await processor.advance_time(rid, 1000)
+    assert await jobs.wake_due() == 0
+    due, = await source.due_actions(rid)
+    await source.enqueue_completion(due)
+    assert (await processor.process_next(rid)).status == ProcessStatus.APPLIED
+    done = next(e for e in await events(sessions, rid) if e.type == EventType.ACTION_COMPLETED)
+    assert await jobs.observe(done) and not await jobs.observe(done)
+    assert await jobs.wake_due() == 0
+    assert await worker.process_once() == 1
+    assert (await processor.process_next(rid)).status == ProcessStatus.APPLIED
+    assert await worker.process_once() == 0
+    committed = await events(sessions, rid)
+    assert len(actions) == 2 and all("过早发言" not in e.model_dump_json() for e in committed)
+    opened, = [e for e in committed if e.payload.get("public_speech")]
+    assert opened.payload["public_speech"]["message"] == "正式开场"
+    async with sessions() as session:
+        calls = (await session.scalars(select(ModelCall).where(ModelCall.run_id == rid))).all()
+        assert all(c.request_status == "succeeded" and not c.error_code for c in calls)
+        assert sum(c.prompt_version == "campus-v3-unified-2-routine-2" for c in calls) == 2
+        assert (await session.get(Run, rid)).model_requests_reserved == 0
+    replay = ReplayService.from_source(PostgresReplayStore(sessions))
+    assert (await replay.view_at(rid, seq=opened.seq-1)).state.activities[0].speech_count == 0
+    assert (await replay.view_at(rid, seq=opened.seq)).state.activities == (await queries.state(rid)).activities
+
+
+@pytest.mark.parametrize("campus", ["public"], indirect=True)
+async def test_public_speech_delivery_and_replay(campus):
+    import json
+    from app.cognition.prompts import build_decision_request
+
+    sessions, rid, processor, send, _ = campus
+    queries = PostgresWorkbenchQueries(sessions)
+    run = await queries.state(rid)
+    ids = {a.name: a.agent_id for a in run.agents}
+    assert run.activities[0].host_agent_id == ids["沈知行"]
+    jobs = PostgresRuleJobStore(sessions)
+    reader = PostgresRuleContextReader(sessions, llm_enabled=True)
+    source = PostgresSchedulerSource(sessions)
+    messages = ["青梧47", "松影26", "北窗计划"]
+    stage = 0
+
+    class Scripted:
+        async def generate(self, request):
+            name = ("沈知行" if request.prompt.startswith("主持人 沈知行") else
+                    request.prompt.split("【我的身份】")[1].strip().split("(")[0])
+            if request.max_output_tokens == 2048:
+                result = {"schedule_items": []}
+            elif stage == 0:
+                assert not any(m in request.prompt for m in messages)
+                result = dict(action="WAIT", duration_minutes=120, activity_kind="sleep" if name == "王悦" else "study")
+            elif name == "沈知行":
+                result = dict(action="JOIN_ACTIVITY", target="tsinghua-lecture") if stage == 1 else {}
+                if stage > 1:
+                    assert "只返回一个 JSON 对象" in request.system_prompt
+                result["message"] = messages[stage-1]
+            elif name in ("陈宇", "李沐", "林夏"):
+                result = dict(action="JOIN_ACTIVITY", target="tsinghua-lecture")
+                if name == "李沐":
+                    result["duration_minutes"] = 5
+            else:
+                result = dict(continue_current=True)
+            return ModelResponse(text=json.dumps(result), input_tokens=1, output_tokens=1)
+
+    worker = RuleJobWorker(jobs, reader, DecisionService(LLMDecisionStrategy(Scripted()),
+                                                        budget=PostgresBudgetCoordinator(sessions)))
+
+    async def drain():
+        while await worker.process_once():
+            while (res := await processor.process_next(rid)).status != ProcessStatus.IDLE:
+                assert res.status == ProcessStatus.APPLIED, res
+
+    async def complete():
+        for due in await source.due_actions(rid):
+            await source.enqueue_completion(due)
+            assert (await processor.process_next(rid)).status == ProcessStatus.APPLIED
+
+    async def move(name, target="auditorium-seats"):
+        ctx = await reader.load(rid, ids[name])
+        await send(CommandKind.PROPOSE_ACTION, dict(
+            run_epoch=ctx.run_epoch, agent_plan_version=ctx.agent_plan_version,
+            expires_at_sim_time_ms=ctx.sim_time_ms + 60000, resource_revisions=[[target, 0]],
+            proposal=dict(agent_id=ids[name], source="model", action="MOVE",
+                          target=target, summary="入场")))
+        moving = (await reader.load(rid, ids[name])).current_action
+        await processor.advance_time(rid, moving.ends_at_ms-ctx.sim_time_ms)
+        await complete()
+
+    for event in await events(sessions, rid):
+        await jobs.observe(event)
+    await drain()
+    for stage in (1, 2, 3):
+        now = (await queries.state(rid)).sim_time_ms
+        await processor.advance_time(rid, 1000+(stage-1)*25000-now)
+        await complete()
+        async with sessions() as session:
+            host = await session.get(AgentState, (rid, ids["沈知行"]))
+            debug = (stage, host.action_type, host.plan.get("wake_reasons"), host.plan.get("next_evaluation_at_sim_time_ms"))
+        assert await jobs.wake_due() == 1, debug
+        assert await jobs.wake_due() == 0
+        await drain()
+        speech = (await queries.events(rid, 0, 10, activity_id="tsinghua-lecture", public_speech=True)).items
+        assert len(speech) == stage
+        event = speech[-1]
+        assert event.payload["public_speech"]["message"] == messages[stage-1]
+        # Read before cognition receipt to exercise the transactional gap repair.
+        ctx = await reader.load(rid, ids["陈宇"])
+        assert messages[stage-1] in build_decision_request(ctx).prompt
+        store = PostgresObservationStore(sessions)
+        if stage == 2 and os.getenv("RUN_REDIS_TESTS") == "1":
+            from redis.asyncio import Redis
+            from app.infrastructure.redis.transport import EventHub, RedisStreamTransport
+            redis = Redis.from_url(Settings().redis_url.get_secret_value(), decode_responses=True)
+            stream = "campus:test:speech:" + rid
+            recorded = []
+            class FailAfterCommit:
+                observer_id = "cognition"
+
+                async def on_event(self, delivered):
+                    recorded.append(await store.record(delivered, ()))
+                    if len(recorded) == 1:
+                        raise ConnectionError("before ack")
+            try:
+                hub = EventHub()
+                hub.subscribe(event.type, FailAfterCommit())
+                transport = RedisStreamTransport(redis, stream_name=stream, retry_idle_ms=0)
+                await transport.publish(event)
+                assert await transport.consume_once("cognition", "first", hub) == 0
+                assert await transport.consume_once("cognition", "next", hub) == 1
+                assert recorded == [True, False]
+                assert (await redis.xpending(stream, "cognition"))["pending"] == 0
+            finally:
+                await redis.delete(stream)
+                await redis.aclose()
+        elif stage == 3:
+            from app.cognition.observers import CognitionObserver
+            from app.infrastructure.redis.transport import EventHub, reconcile_once
+            hub = EventHub()
+            hub.subscribe(event.type, CognitionObserver(store))
+            assert await reconcile_once(sessions, "cognition", hub, limit=1000) > 0
+            assert await reconcile_once(sessions, "cognition", hub, limit=1000) == 0
+        else:
+            assert await store.record(event, ())
+        assert not await store.record(event, ())
+        if stage == 1:
+            await jobs.observe(event)
+            await drain()
+        if stage == 2:
+            await move("林夏")
+            arrival = [e for e in await events(sessions, rid) if e.type == EventType.AGENT_ARRIVED][-1]
+            await jobs.observe(arrival)
+            await drain()
+
+    replay = ReplayService.from_source(PostgresReplayStore(sessions))
+    class NoSnapshots(PostgresReplayStore):
+        async def load_nearest_snapshot(self, run_id, seq):
+            return None
+    live = await queries.state(rid)
+    snap = await replay.view_at(rid, seq=live.last_seq)
+    full = await ReplayService.from_source(NoSnapshots(sessions)).view_at(rid, seq=live.last_seq)
+    assert snap.snapshot_seq_used and live.activities == full.state.activities == snap.state.activities
+    assert live.agents == full.state.agents == snap.state.agents
+    matrix = {"沈知行": "111", "陈宇": "111", "李沐": "100", "林夏": "001",
+              "顾泽": "100", "王悦": "000", "赵航": "000"}
+    for name, bits in matrix.items():
+        ctx = await reader.load(rid, ids[name])
+        prompt = build_decision_request(ctx).prompt
+        for bit, event, text in zip(bits, speech, messages):
+            assert (ids[name] in event.payload["public_speech"]["recipient_agent_ids"]) == (bit == "1")
+            assert (text in prompt) == (bit == "1")
+            early = await replay.agent_at(rid, ids[name], at_seq=event.seq-1)
+            assert not any(text in m.content for m in early.memories)
+        async with sessions() as session:
+            rows = (await session.scalars(select(Memory).where(
+                Memory.run_id == rid, Memory.agent_id == ids[name],
+                Memory.source_event_id.in_([e.event_id for e in speech])))).all()
+            assert len(rows) == bits.count("1")
+            assert all(m.importance == 6 and m.topics == ["public_speech", "tsinghua-lecture", ids["沈知行"]]
+                       for m in rows)
+    await move("赵航", "auditorium-hearth")
+    ctx = await reader.load(rid, ids["陈宇"])
+    await send(CommandKind.PROPOSE_ACTION, dict(
+        run_epoch=ctx.run_epoch, agent_plan_version=ctx.agent_plan_version,
+        expires_at_sim_time_ms=ctx.sim_time_ms+60000, resource_revisions=[],
+        proposal=dict(agent_id=ids["陈宇"], source="model", action="TALK",
+                      target=ids["赵航"], message="我听到松影26", summary="转述")))
+    talk = next(e for e in await events(sessions, rid) if e.type == EventType.MESSAGE_DELIVERED)
+    await jobs.observe(talk)
+    listener = await reader.load(rid, ids["赵航"])
+    assert any("陈宇" in m.content and "松影26" in m.content for m in listener.retrieved_memories)
+    assert "我听到松影26" not in build_decision_request(await reader.load(rid, ids["顾泽"])).prompt
+    if os.getenv("EXPORT_PHASE2_FIXTURE") == "1":
+        from pathlib import Path
+        from runpy import run_path
+        backend = Path(__file__).resolve().parents[1]
+        report = run_path(str(backend / "scripts" / "phase2_report.py"))
+        await report["export"](sessions, rid, backend.parent / "docs" / "stage7-phase2-fixture.html", fixture=True)

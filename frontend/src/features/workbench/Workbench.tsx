@@ -1,4 +1,6 @@
-import { campusTime } from './campus-time';
+import { ActivityDetails } from './ActivityDetails';
+import type { PublicSpeech } from '../../api/simulation';
+import { campusStamp, campusTime } from './campus-time';
 import { useQuery } from '@tanstack/react-query';
 import { Alert, Button, Card, Col, Empty, Input, Row, Segmented, Select, Space, Spin, Switch, Tag, Tooltip, Typography } from 'antd';
 import { useMemo, useState } from 'react';
@@ -29,7 +31,7 @@ const priorityColors: Record<'high' | 'normal' | 'low', string | undefined> = { 
 
 type AgentStatusFilter = 'all' | 'talking' | 'moving' | 'activity' | 'idle';
 type AgentTierFilter = 'all' | 'core' | 'background';
-type TimelineFilter = 'all' | 'dialogue' | 'notice' | 'movement' | 'rejected';
+type TimelineFilter = 'public' | 'speech' | 'all' | 'dialogue' | 'notice' | 'movement' | 'rejected';
 
 const TIMELINE_PAGE_SIZE = 100;
 
@@ -52,6 +54,9 @@ function agentStatusKind(agent: AgentSummary): Exclude<AgentStatusFilter, 'all'>
 function agentLocation(run: RunState, agent: AgentSummary) {
   if (agent.action) return `前往${locationLabel(run, agent.action.to_location_id)}`;
   if (agent.chatting_with) return `与${agentNameById(run, agent.chatting_with)}交谈`;
+  if (agent.is_sleeping) return '睡眠中';
+  if (agent.activity_id) return (agent.activity_role === 'host' ? '主持 · ' : '参加 · ')
+    + (run.activities?.find(a => a.activity_id === agent.activity_id)?.name ?? agent.activity_id);
   if (agent.activity_description) return agent.activity_description;
   if (!agent.location_id && run.status === 'FINISHED' && agent.position) return '途中停止';
   return agent.location_name ?? '位置未知';
@@ -72,6 +77,8 @@ function eventHeading(type: string) {
 
 function eventDescription(event: DomainEvent, run: RunState) {
   const { payload } = event;
+  const speech = payload.public_speech as PublicSpeech | undefined;
+  if (speech) return `${agentNameById(run, speech.speaker_agent_id)} 公开发言 · ${speech.message}`;
   if (event.type === 'NoticePublished') {
     const text = typeof payload.content === 'string' ? payload.content : '';
     const recipients = Array.isArray(payload.recipient_agent_ids) ? payload.recipient_agent_ids : [];
@@ -119,6 +126,8 @@ function eventDescription(event: DomainEvent, run: RunState) {
     if (payload.reason === 'schedule_changed') return `${agent ?? '角色'}的新日程已到，结束原路线。`;
     if (payload.reason === 'conversation_started') return `${agent ?? '角色'}被搭话，暂停当前停留活动。`;
     if (payload.reason === 'conversation_partner_left') return `${agent ?? '角色'}因对方离开，结束了刚才的对话。`;
+    if (payload.reason === 'host_left') return `${agent ?? '角色'}因主持人离场结束参与。`;
+    if (payload.reason === 'conversation_failed') return `${agent ?? '角色'}未能继续回复，对话已结束。`;
     if (payload.reason === 'conversation_timeout') return `${agent ?? '角色'}等待回复超时，对话已自动结束。`;
     return `${agent ?? '角色'}停在当前位置。`;
   }
@@ -129,6 +138,8 @@ function eventDescription(event: DomainEvent, run: RunState) {
 
 function matchesTimelineFilter(event: DomainEvent, filter: TimelineFilter): boolean {
   if (filter === 'all') return true;
+  if (filter === 'speech') return !!event.payload.public_speech;
+  if (filter === 'public') return !!event.payload.activity_id || !!(event.payload.experience as {activity_id?: string})?.activity_id;
   if (filter === 'dialogue') return event.type === 'MessageDelivered';
   if (filter === 'notice') return event.type === 'NoticePublished';
   if (filter === 'movement') {
@@ -141,6 +152,9 @@ function matchesTimelineFilter(event: DomainEvent, filter: TimelineFilter): bool
 }
 
 function eventInvolvesAgent(event: DomainEvent, agentId: string): boolean {
+  const speech = event.payload.public_speech as PublicSpeech | undefined;
+  if (speech?.recipient_agent_ids.includes(agentId)) return true;
+  if (Array.isArray(event.payload.perceived_agent_ids) && event.payload.perceived_agent_ids.includes(agentId)) return true;
   const { payload } = event;
   if (payload.agent_id === agentId || payload.from_agent_id === agentId || payload.to_agent_id === agentId || payload.partner_agent_id === agentId) {
     return true;
@@ -180,12 +194,16 @@ function EventTimeline({
     const out: DomainEvent[] = [];
     for (let i = sourceEvents.length - 1; i >= 0; i -= 1) {
       const ev = sourceEvents[i];
+      if (activeSeq !== undefined && (ev.seq > activeSeq || ev.sim_time_ms > run.sim_time_ms)) {
+        if (filter === 'all' && !onlySelected) out.push({ ...ev, payload: {}, causation_id: '' });
+        continue;
+      }
       if (!matchesTimelineFilter(ev, filter)) continue;
       if (onlySelected && selectedAgentId && !eventInvolvesAgent(ev, selectedAgentId)) continue;
       out.push(ev);
     }
     return out;
-  }, [sourceEvents, filter, onlySelected, selectedAgentId]);
+  }, [sourceEvents, filter, onlySelected, selectedAgentId, activeSeq, run.sim_time_ms]);
 
   const displayed = filtered.slice(0, visibleLimit);
   const hiddenCount = Math.max(0, filtered.length - displayed.length);
@@ -206,6 +224,8 @@ function EventTimeline({
               { value: 'all', label: '全部事件' },
               { value: 'dialogue', label: '角色对话' },
               { value: 'notice', label: '活动通知' },
+              { value: 'public', label: '公共活动' },
+              { value: 'speech', label: '公开发言' },
               { value: 'movement', label: '移动与活动' },
               { value: 'rejected', label: '提案拒绝' },
             ]}
@@ -250,7 +270,7 @@ function EventTimeline({
                 <div className="event-marker" />
                 <div className="event-body">
                   <div className="event-heading">
-                    <strong>{eventHeading(event.type)}</strong>
+                    <strong>{event.payload.public_speech ? '公开发言' : eventHeading(event.type)}</strong>
                     <Space size={8}>
                       <span>#{event.seq} · {simTime(event.sim_time_ms)}</span>
                       {onSelectEvent && (
@@ -265,8 +285,8 @@ function EventTimeline({
                       )}
                     </Space>
                   </div>
-                  {eventDescription(event, run) && <p className="notice-text">{eventDescription(event, run)}</p>}
-                  <Typography.Text type="secondary" className="event-cause">来源 {event.causation_id}</Typography.Text>
+                  {event.causation_id && eventDescription(event, run) && <p className="notice-text">{eventDescription(event, run)}</p>}
+                  {event.causation_id && <Typography.Text type="secondary" className="event-cause">来源 {event.causation_id}</Typography.Text>}
                 </div>
               </li>
             ))}
@@ -509,6 +529,9 @@ export function Workbench({ runId }: { runId: string }) {
             )}
           </div>
         </div>
+        {run.campus_clock && <div className="campus-stamp" data-testid="campus-clock">
+          {campusStamp(run.campus_clock, displaySimTimeMs)}　·　校园时间 ×{run.campus_clock.time_multiplier}
+        </div>}
         <div className="run-stats">
           <div><span>{isReplay ? '回放态运行状态' : '运行状态'}</span><strong data-testid="run-status" data-status={run.status}>{statusNames[run.status]}</strong></div>
           <div><span>{isReplay ? '回放时钟' : '仿真时间'}</span><strong data-testid="sim-time" data-sim-time-ms={Math.floor(displaySimTimeMs)}>{simTime(displaySimTimeMs)}</strong></div>
@@ -736,6 +759,9 @@ export function Workbench({ runId }: { runId: string }) {
                 <div><dt>位置</dt><dd>{agentLocation(run, selected)}</dd></div>
                 {selected.arena_id && <div><dt>所在区域</dt><dd>{selected.arena_id}</dd></div>}
                 <div><dt>当前目标</dt><dd>{locationLabel(run, selectedGoal)}</dd></div>
+                {selected.is_sleeping && run.campus_clock && selected.expected_wake_at_sim_time_ms != null &&
+                  <div><dt>预计醒来</dt><dd>{campusStamp(run.campus_clock, selected.expected_wake_at_sim_time_ms)}</dd></div>}
+                {selected.activity_id && <div><dt>活动身份</dt><dd>{agentLocation(run, selected)}</dd></div>}
                 {selected.activity_description && <div><dt>当前活动</dt><dd>{selected.emoji ? `${selected.emoji} ` : ''}{selected.activity_description}</dd></div>}
                 {selected.chatting_with && <div><dt>对话对象</dt><dd>{agentNameById(run, selected.chatting_with)}</dd></div>}
                 {!isReplay && <div><dt>规则评估</dt><dd>{selected.decision_status ? decisionNames[selected.decision_status.status] : '—'}</dd></div>}
@@ -777,10 +803,9 @@ export function Workbench({ runId }: { runId: string }) {
                 </Card>
               </>
             )}
-            {run.activities && run.activities.length > 0 && <Card title="校园活动">
-              {run.activities.map((item) => <div className="activity-row" key={item.activity_id}>
-                <strong>{item.name}</strong><span>{locationLabel(run, item.location_id)} · {run?.campus_clock ? campusTime(run.campus_clock, item.starts_at_ms).replace('T', ' ') : simTime(item.starts_at_ms)}–{run?.campus_clock ? campusTime(run.campus_clock, item.ends_at_ms).replace('T', ' ') : simTime(item.ends_at_ms)}</span>
-              </div>)}
+            {!!run.activities?.length && <Card title="校园活动" className="public-activities">
+              {run.activities.map(item => <ActivityDetails key={item.activity_id} run={run} item={item}
+                seek={isReplay ? replay.seekToEvent : undefined} />)}
             </Card>}
             {selected && <Card title={isReplay ? `${selected.name}的参考日程` : `${selected.name}的后续日程`} extra={<Tag>{displayedAgentDetail?.schedule?.length ?? 0}条</Tag>}>
               {agentDetailPending ? <Spin description="正在读取日程…" />

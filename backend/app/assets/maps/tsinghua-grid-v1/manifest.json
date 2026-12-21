@@ -579,7 +579,7 @@
           "facing": null
         }
       ],
-      "info_text": "大礼堂讲台备有立式话筒与讲稿夹，今日预告将举行跨学科主题学术讲座。"
+      "info_text": "大礼堂讲台备有立式话筒与讲稿夹，适合进行学术报告。"
     },
     {
       "location_id": "auditorium-seats",
@@ -1865,7 +1865,7 @@
           "facing": null
         }
       ],
-      "info_text": "大草坪主公告牌张贴今日校园活动总览：老馆读书会、大礼堂学术讲座、荷塘摄影采风与学堂研讨沙龙。"
+      "info_text": "大草坪主公告牌供师生张贴校园资讯。"
     },
     {
       "location_id": "plaza-benches",

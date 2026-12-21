@@ -8,6 +8,7 @@ import logging
 import time
 from typing import Literal, Protocol
 
+from app.cognition import host_speech
 from app.cognition.llm_strategy import LLMDecisionStrategy
 from app.cognition.prompts import PROMPT_VERSION
 from app.domain.campus_world import apply_schedule_updates_to_items
@@ -20,6 +21,12 @@ from app.ports.model_gateway import InvalidModelOutput, ModelTimeout, ModelUnava
 
 logger = logging.getLogger(__name__)
 active_claim: ContextVar[tuple[str, int] | None] = ContextVar("active_claim", default=None)
+
+
+def _routine_version(context: DecisionContext) -> str:
+    if not context.campus_clock:
+        return ""
+    return "-routine-2" if any(a.activity_type for a in context.known_activities) else "-routine-1"
 
 
 def _accepts_kwarg(func: object, name: str) -> bool:
@@ -120,6 +127,33 @@ class ImportanceWriter(Protocol):
     ) -> int: ...
 
 
+def _invalid_reason(error):
+    reason = str(error).lower()
+    # Keep only fixed codes. Exception messages may include the model's own text.
+    for prefix, code in (
+        ("missing or invalid action", "missing_action"),
+        ("unsupported action: 'continue_current'", "continue_as_action"),
+        ("unsupported action:", "unknown_action"),
+        ("model output json parse failed", "invalid_json"),
+        ("model output does not contain", "no_json"),
+        ("conflicting host action", "host_action"),
+        ("conflicting continuation action", "continue_action"),
+        ("continuation preserves deadline", "continue_duration"),
+        ("no ongoing action", "continue_expired"),
+        ("invalid public message", "public_message"),
+        ("invalid activity target", "activity_target"),
+        ("invalid activity_kind", "activity_kind"),
+    ):
+        if reason.startswith(prefix):
+            return "invalid_model_output." + code
+    for code, terms in (("conflict", ("conflict", "moving", "ongoing", "turn limit")),
+                        ("target", ("target", "nearby")), ("message", ("message",)),
+                        ("duration", ("duration", "deadline", "sleep"))):
+        if any(t in reason for t in terms):
+            return "invalid_model_output." + code
+    return "invalid_model_output.format"
+
+
 class DecisionService:
     def __init__(
         self,
@@ -159,6 +193,12 @@ class DecisionService:
             yield
 
     async def decide(self, context: DecisionContext, *, job_id: str | None = None) -> ActionProposal:
+        if context.speech_task:
+            if context.budget_exhausted:
+                return host_speech.continuation(context, "budget_exhausted")
+            if (not context.model_allowed or not isinstance(self.preferred, LLMDecisionStrategy)
+                    or (context.consecutive_failures >= 3 and context.sim_time_ms < context.probe_at)):
+                return host_speech.continuation(context, "rule_fallback")
         if context.campus_clock and context.trigger_event_type == "RuleRecovery":
             logger.warning("campus_rejection_recovery agent=%s", context.agent_id)
             return await self.rule.decide(context)
@@ -209,13 +249,16 @@ class DecisionService:
         context: DecisionContext,
         *,
         job_id: str | None,
+        plain: bool = False,
     ) -> tuple[ScheduleUpdate, ...]:
         """Stage 1 single-shot, non-fatal dedicated batch schedule planner."""
         call_id: str | None = None
         plan_prompt_ver = getattr(strategy, "plan_prompt_version", "campus-v3-plan-1")
-        if context.campus_clock:
-            plan_prompt_ver += "-routine-1"
+        plan_prompt_ver += _routine_version(context)
         plan_request = strategy.build_plan_request(context)
+        if self.budget and job_id:
+            plan_request = plan_request.model_copy(update={"single_attempt": True,
+                                                           "json_mode": plan_request.json_mode and not plain})
         response = None
         async with self._llm_slot():
             if self.budget is not None and job_id is not None:
@@ -291,6 +334,8 @@ class DecisionService:
                         model_version=resp_version,
                     )
 
+        if error_code == "unsupported_format" and not plain:
+            return await self._run_batch_planning(strategy, context, job_id=job_id, plain=True)
         if response is None:
             return ()
         try:
@@ -304,7 +349,7 @@ class DecisionService:
         except InvalidModelOutput as err:
             logger.warning(
                 "Invalid Stage 1 batch plan JSON, skipping plan run_id=%s agent_id=%s reason=%s",
-                context.run_id, context.agent_id, err,
+                context.run_id, context.agent_id, _invalid_reason(err),
             )
             if self.budget is not None and call_id is not None:
                 try:
@@ -338,10 +383,11 @@ class DecisionService:
         *,
         job_id: str | None,
     ) -> ActionProposal:
+        speech = context.speech_task
         plan_updates: tuple[ScheduleUpdate, ...] = ()
         if context.campus_clock and context.planning_ready_at > context.sim_time_ms:
             logger.info("campus_plan_cooldown agent=%s ready_ms=%d", context.agent_id, context.planning_ready_at)
-        if strategy.parse_proposal is None and context.consecutive_failures < 3 and _needs_batch_plan(context):
+        if not speech and strategy.parse_proposal is None and context.consecutive_failures < 3 and _needs_batch_plan(context):
             plan_updates = await self._run_batch_planning(strategy, context, job_id=job_id)
 
         decision_context = _merge_plan_into_context(context, plan_updates) if plan_updates else context
@@ -351,14 +397,19 @@ class DecisionService:
                 return proposal
             return proposal.model_copy(update={"schedule_updates": (*plan_updates, *proposal.schedule_updates)})
 
-        request = strategy.build_request(decision_context)
+        request = host_speech.build_speech_request(context) if speech else strategy.build_request(decision_context)
         response = None
         last_call_id: str | None = None
         prompt_ver = getattr(strategy, "prompt_version", self.prompt_version)
-        if context.campus_clock:
-            prompt_ver += "-routine-1"
+        if speech:
+            prompt_ver = host_speech.PROMPT_VERSION
+        else:
+            prompt_ver += _routine_version(context)
 
-        for attempt in range(1, self.max_retries + 2):
+        if self.budget and job_id:
+            request = request.model_copy(update={"single_attempt": True})
+        retries = 0
+        for attempt in range(1, self.max_retries + 3):
             call_id: str | None = None
             retryable = False
             async with self._llm_slot():
@@ -375,6 +426,8 @@ class DecisionService:
                             "LLM budget exhausted or run inactive; falling back to rules run_id=%s agent_id=%s job_id=%s",
                             decision_context.run_id, decision_context.agent_id, job_id,
                         )
+                        if speech:
+                            return host_speech.continuation(context, "reservation_denied")
                         return _attach_plan(await self.rule.decide(decision_context))
 
                 started = time.monotonic()
@@ -447,7 +500,13 @@ class DecisionService:
 
             if response is not None:
                 break
-            if retryable and attempt <= self.max_retries:
+            if speech:
+                return host_speech.continuation(context, error_code or "provider_error")
+            if error_code == "unsupported_format" and request.json_mode:
+                request = request.model_copy(update={"json_mode": False})
+                continue
+            if retryable and retries < self.max_retries:
+                retries += 1
                 if self.retry_backoff_seconds > 0:
                     await asyncio.sleep(self.retry_backoff_seconds * attempt)
                 continue
@@ -456,16 +515,27 @@ class DecisionService:
         if response is None:
             return _attach_plan(await self._transient(decision_context))
 
+        if speech:
+            try:
+                message, result = host_speech.parse_speech(response.text)
+            except InvalidModelOutput as err:
+                if self.budget is not None and last_call_id:
+                    await self.budget.mark_invalid_output(last_call_id, err.error_code)
+                return host_speech.continuation(context, err.error_code)
+            return host_speech.continuation(context, result, message)
+
         try:
             outcome = strategy.parse_response(response, decision_context)
         except InvalidModelOutput as err:
             logger.warning(
                 "Invalid LLM decision JSON, falling back to rules run_id=%s agent_id=%s reason=%s",
-                decision_context.run_id, decision_context.agent_id, err,
+                decision_context.run_id, decision_context.agent_id, _invalid_reason(err),
             )
             if self.budget is not None and last_call_id is not None:
                 try:
-                    await self.budget.mark_invalid_output(last_call_id, err.error_code)
+                    await self.budget.mark_invalid_output(
+                        last_call_id, _invalid_reason(err) if context.campus_clock else err.error_code
+                    )
                 except Exception:
                     logger.warning("Failed to annotate invalid_model_output on call_id=%s", last_call_id)
             return _attach_plan(await self._transient(decision_context))

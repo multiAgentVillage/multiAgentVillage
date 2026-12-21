@@ -43,6 +43,7 @@ class ModelRequest(ContractModel):
     max_output_tokens: PositiveInt
     system_prompt: StrictStr | None = None
     json_mode: StrictBool = True
+    single_attempt: StrictBool = False
     temperature: float = 0.7
 
 

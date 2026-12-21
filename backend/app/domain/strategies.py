@@ -13,9 +13,19 @@ class RuleDecisionStrategy:
     async def decide(self, context: DecisionContext) -> ActionProposal:
         item = context.next_schedule()
         clock = context.campus_clock
+        if clock and context.active_conversation:
+            conv = context.active_conversation
+            return ActionProposal(agent_id=context.agent_id, action=ActionType.WAIT, target=None,
+                                  source="rule", summary="结束未能继续的交谈",
+                                  conversation_id=conv.conversation_id, release_turn=conv.turn,
+                                  release_partner=conv.partner_agent_id)
         if clock and not context.active_conversation:
             due = item.at_sim_time_ms if item else None
-            if due is None or due > context.sim_time_ms:
+            hosting = context.ongoing_action and any(
+                a.activity_id == context.ongoing_action.activity_id and a.host_agent_id == context.agent_id
+                for a in context.known_activities
+            )
+            if hosting or due is None or due > context.sim_time_ms:
                 if current := context.ongoing_action:
                     return ActionProposal(agent_id=context.agent_id, action=ActionType(current.type),
                                           target=current.activity_id, source="rule", summary="继续当前行为",

@@ -84,7 +84,18 @@ def committed_status(plan: dict, *, campus: bool) -> DecisionStatus:
     return DecisionStatus(source=last.get("source", "rule"), summary=last.get("summary"))
 
 
+class ActivityView(ActivityConfig):
+    status: str = "scheduled"
+    first_started_at_ms: NonNegativeInt | None = None
+    active_host_agent_id: Identifier | None = None
+    listener_agent_ids: tuple[Identifier, ...] = ()
+    participant_count: NonNegativeInt = 0
+    speech_count: NonNegativeInt = 0
+
+
 class AgentView(ContractModel):
+    activity_id: Identifier | None = None
+    activity_role: Literal["host", "participant"] | None = None
     activity_kind: str | None = None
     is_sleeping: bool = False
     expected_wake_at_sim_time_ms: NonNegativeInt | None = None
@@ -176,7 +187,7 @@ class RunView(RunSummary):
     sampled_at: UtcTimestamp = Field(default_factory=lambda: datetime.now(timezone.utc))
     recovery_reason: str | None = None
     routes: tuple[RouteConfig, ...] = ()
-    activities: tuple[ActivityConfig, ...] = ()
+    activities: tuple[ActivityView, ...] = ()
     rule_status: RuleStatus = Field(default_factory=RuleStatus)
     budget: RunBudgetView | None = None
 
@@ -251,7 +262,7 @@ class WorkbenchQueries(Protocol):
         offset: int = 0,
     ) -> RunList: ...
     async def state(self, run_id: str) -> RunView: ...
-    async def events(self, run_id: str, after_seq: int, limit: int) -> EventPage: ...
+    async def events(self, run_id: str, after_seq: int, limit: int, *, activity_id: str | None = None, public_speech: bool = False, to_seq: int | None = None) -> EventPage: ...
     async def receipt(self, run_id: str, command_id: str) -> CommandReceipt: ...
     async def agent(self, run_id: str, agent_id: str) -> AgentDetail: ...
     async def metrics(self, run_id: str) -> RunMetricsView: ...

@@ -20,6 +20,7 @@ from app.infrastructure.postgres.models import (
 from app.infrastructure.postgres.budget import campus_history
 from app.infrastructure.postgres.observations import ensure_experiences
 from app.infrastructure.postgres.repositories import RunNotFound
+from app.domain import activities as public
 
 MAX_CANDIDATE_MEMORIES = 200
 MAX_CONVERSATION_HISTORY_TURNS = 8
@@ -34,10 +35,12 @@ def _agent_status(row: AgentState, sim_time_ms: int) -> tuple[str, str | None]:
         if row.action_type == "MOVE":
             return "moving", None
         if row.action_type == "TALK":
-            return "talking", row.action_payload.get("description")
+            return "talking", None
         if row.action_type == "WAIT":
             return "waiting", row.action_payload.get("description")
         if row.action_type == "JOIN_ACTIVITY":
+            if row.action_payload.get("activity_role") == "host":
+                return "in_activity", "正在主持，不可搭话"
             return "in_activity", row.action_payload.get("description")
     active_conv = row.state.get("active_conversation") if isinstance(row.state, dict) else None
     if isinstance(active_conv, dict) and sim_time_ms < active_conv.get("locked_until_ms", 0):
@@ -132,6 +135,9 @@ def _build_trigger_summary(
     if not trigger_type:
         return None
     data = payload if isinstance(payload, dict) else {}
+    if trigger_type == "ActionStarted" and data.get("activity_transition"):
+        transition = "正式开场" if data["activity_transition"] == "opening" else "恢复"
+        return f"区域内活动 {data['activity_id']} 已{transition}，可自由选择参加或继续原行动"
     if trigger_type == "ScheduleDue":
         if next_schedule is not None:
             loc_name = (
@@ -397,6 +403,7 @@ class PostgresRuleContextReader:
                             status=status,
                             activity_description=desc,
                             distance_tiles=dist,
+                            hosting=other.action_payload.get("activity_role") == "host",
                         )))
             nearby_candidates.sort(key=lambda item: (item[0], item[1].agent_id))
             nearby_agents = tuple(view for _, view in nearby_candidates[:attention_bandwidth])
@@ -491,23 +498,38 @@ class PostgresRuleContextReader:
                     arena_id=location.state.get("arena_id") if isinstance(location.state, dict) else None,
                 ))
 
-            known_activities = tuple(
-                KnownActivityView(
-                    activity_id=act.activity_id,
-                    name=act.name,
-                    location_id=act.location_id,
-                    location_name=locations_by_id[act.location_id].name if act.location_id in locations_by_id else act.location_id,
-                    arena_id=(
-                        locations_by_id[act.location_id].state.get("arena_id")
-                        if act.location_id in locations_by_id and isinstance(locations_by_id[act.location_id].state, dict)
-                        else None
-                    ),
-                    starts_at_ms=act.starts_at_ms,
-                    ends_at_ms=act.ends_at_ms,
-                    status=act.status,
-                )
-                for act in activities
-            )
+            known = []
+            for act in activities:
+                cfg = public.config_for(config, act.activity_id)
+                if not cfg:
+                    continue
+                host = cfg.get("host_agent_id") == agent_id
+                legal = public.places(cfg, agent_id)
+                loc = actor.location_id if actor.location_id in legal else legal[0]
+                status = public.activity_view(config, act, all_agents, run.sim_time_ms)["status"]
+                previous, slot = (), None
+                if host and status == "active":
+                    slot = public.due_slot(act, clock, run.sim_time_ms)
+                    previous = tuple((await session.scalars(select(
+                        EventRecord.payload["public_speech"]["message"].astext
+                    ).where(EventRecord.run_id == run_id, EventRecord.seq <= run.last_seq,
+                            EventRecord.payload["public_speech"]["activity_id"].astext == act.activity_id)
+                        .order_by(EventRecord.seq).limit(3))).all())
+                elif host and status == "interrupted":
+                    slot = public.recovery_slot(act, clock, run.sim_time_ms)
+                remaining = sum(1 for n, t in public.opportunities(act, clock).items()
+                                if n > slot and t < actor.action_ends_at_ms) if host and status == "active" and slot else 0
+                known.append(KnownActivityView(remaining_opportunities=remaining,
+                    activity_id=act.activity_id, name=act.name, location_id=loc,
+                    location_name=locations_by_id[loc].name, arena_id=locations_by_id[loc].state.get("arena_id"),
+                    starts_at_ms=act.starts_at_ms, ends_at_ms=act.ends_at_ms, status=status,
+                    activity_type=cfg.get("activity_type"), description=cfg.get("description"),
+                    host_agent_id=cfg.get("host_agent_id"), places=tuple(legal),
+                    host_name=profiles.get(cfg.get("host_agent_id"), {}).get("name"),
+                    previous_speeches=previous, opportunity_index=slot,
+                    transition_version=act.state.get("transition_version", 0),
+                ))
+            known_activities = tuple(known)
 
             model_allowed = _should_allow_model(
                 llm_enabled=self.llm_enabled,
@@ -522,6 +544,10 @@ class PostgresRuleContextReader:
             if clock and (sleeping(actor) or run.model_requests_used >= run.max_model_requests):
                 model_allowed = False
             actor_loc_name = locations_by_id[actor.location_id].name if actor.location_id in locations_by_id else None
+            budget_exhausted = run.model_requests_used >= run.max_model_requests
+            extra_reasons = tuple(f"host:{a.activity_id}" for a in known
+                                  if a.host_agent_id == agent_id and a.starts_at_ms <= run.sim_time_ms < a.ends_at_ms
+                                  and a.activity_id not in actor.plan.get("host_reminders", ()))
             snapshot_run_epoch = run.run_epoch
             snapshot_sim_time_ms = run.sim_time_ms
             snapshot_last_seq = run.last_seq
@@ -604,6 +630,7 @@ class PostgresRuleContextReader:
         )
 
         return DecisionContext(
+            wake_reasons=extra_reasons, budget_exhausted=budget_exhausted,
             **request_history, campus_clock=clock, map_id=config.get("map_id"), seed=config.get("seed", 0),
             meal_hours=meal_hours_for(config) if clock else None,
             initial_location_id=profile.get("initial_location_id"), last_routine_step=last_step,

@@ -5,6 +5,7 @@ from datetime import datetime, timezone
 from typing import Any, Protocol
 
 from app.domain.campus_clock import clock_for, routine_view
+from app.domain.activities import activity_view, current_identity
 from app.application.workbench import (
     AgentDetail,
     AgentScheduleView,
@@ -214,6 +215,7 @@ def _agent_view(
         tier = "core"
     return AgentView(
         **routine_view(agent),
+        **current_identity(agent, target_sim_time_ms),
         decision_status=committed_status(agent.plan, campus=bool(state.config_snapshot.get("campus_clock"))),
         agent_id=agent.agent_id,
         name=str(profile.get("name", agent.agent_id)),
@@ -282,13 +284,7 @@ def project_state_to_run_view(
         for aid in sorted(state.agents)
     )
     activities_cfg = [
-        {
-            "activity_id": act.activity_id,
-            "name": act.name,
-            "location_id": act.location_id,
-            "starts_at_ms": act.starts_at_ms,
-            "ends_at_ms": act.ends_at_ms,
-        }
+        activity_view(config, act, state.agents.values(), target_sim_time_ms)
         for act in sorted(state.activities.values(), key=lambda item: (item.starts_at_ms, item.activity_id))
     ]
     return RunView(

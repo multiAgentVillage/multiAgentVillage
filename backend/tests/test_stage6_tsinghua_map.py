@@ -81,6 +81,9 @@ def _make_world(preset: str, run_id: str = "run-stage6", *, legacy=False) -> tup
     config = default_v3_config(preset=preset)
     if legacy:
         config.pop("campus_clock")
+        for activity in config["activities"]:
+            for key in ("activity_type", "host_agent_id", "participant_location_ids", "description"):
+                activity.pop(key, None)
         config["budget"]["max_model_requests"] = 1200
         next(a for a in config["agents"] if a["agent_id"] == "chen-yu")["initial_location_id"] = "dorm-grad-201-study"
     initial = ReplayWorldState.from_config_snapshot(run_id, config)

@@ -2,7 +2,7 @@
 import logging
 from uuid import NAMESPACE_URL, uuid5
 
-from sqlalchemy import select
+from sqlalchemy import and_, or_, select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
@@ -46,9 +46,10 @@ async def ensure_experiences(session: AsyncSession, run: Run, agent_id: str) -> 
     """Close the outbox lag gap through this context's shared-lock event watermark."""
     missing = (await session.scalars(select(EventRecord).where(
         EventRecord.run_id == run.run_id, EventRecord.seq <= run.last_seq,
-        EventRecord.type.in_([t.value for t in EXPERIENCE_EVENTS]),
-        EventRecord.payload["agent_id"].astext == agent_id,
-        EventRecord.payload.has_key("experience"),
+        or_(and_(EventRecord.type.in_([t.value for t in EXPERIENCE_EVENTS]),
+                 EventRecord.payload["agent_id"].astext == agent_id,
+                 EventRecord.payload.has_key("experience")),
+            EventRecord.payload["public_speech"]["recipient_agent_ids"].contains([agent_id])),
         ~select(Memory.memory_id).where(Memory.run_id == run.run_id, Memory.agent_id == agent_id,
                                         Memory.source_event_id == EventRecord.event_id).exists(),
     ).order_by(EventRecord.seq))).all()
@@ -71,7 +72,20 @@ async def ensure_event_memories(
     }
     rows: list[dict] = []
 
-    if event.type in EXPERIENCE_EVENTS:
+    if speech := event.payload.get("public_speech"):
+        speaker = speech["speaker_agent_id"]
+        activity = speech["activity_id"]
+        name = profiles[speaker]["name"]
+        for agent_id in sorted(set(speech["recipient_agent_ids"])):
+            if agent_id not in profiles:
+                raise ValueError("speech audience outside this run")
+            rows.append(dict(
+                memory_id="mem-" + str(uuid5(NAMESPACE_URL, f"{event.event_id}:{agent_id}:public_speech")),
+                run_id=event.run_id, agent_id=agent_id, source_event_id=event.event_id,
+                sim_time_ms=event.sim_time_ms, importance=6, topics=["public_speech", activity, speaker],
+                content=f"在活动 {activity} 中，{name} 公开说过「{speech['message']}」",
+            ))
+    elif event.type in EXPERIENCE_EVENTS:
         if row := experience_row(run.config_snapshot, event):
             rows.append(row)
     elif event.type == EventType.RUN_STARTED:
