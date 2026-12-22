@@ -19,6 +19,7 @@ from app.application.workbench import (
 from app.domain.campus_world import normalize_schedule_item
 from app.domain.commands import CommandReceipt
 from app.domain.movement import action_position
+from app.infrastructure.postgres.decision_reads import invalid_output_filter, rejected_count
 from app.domain.run_states import RunStatus
 from app.infrastructure.postgres.models import (
     Activity, AgentState, CommandRecord, DecisionJob, EventRecord, LocationState, Memory,
@@ -454,7 +455,7 @@ class PostgresWorkbenchQueries:
 
             call_stats = (await session.execute(
                 select(
-                    func.count(ModelCall.call_id).filter(ModelCall.error_code.ilike("invalid%")),
+                    func.count(ModelCall.call_id).filter(invalid_output_filter()),
                     func.avg(ModelCall.latency_ms),
                     func.percentile_cont(0.95).within_group(ModelCall.latency_ms),
                     func.coalesce(func.sum(ModelCall.input_tokens), 0),
@@ -489,13 +490,7 @@ class PostgresWorkbenchQueries:
                 .where(DecisionJob.run_id == run_id, DecisionJob.status == "completed")
             )).one()
 
-            rejected_proposals = int(await session.scalar(
-                select(func.count(CommandRecord.command_id)).where(
-                    CommandRecord.run_id == run_id,
-                    CommandRecord.type == "ProposeAction",
-                    CommandRecord.status == "rejected",
-                )
-            ) or 0)
+            rejected_proposals = int(await session.scalar(rejected_count(run_id)) or 0)
 
             outbox_unpublished = int(await session.scalar(
                 select(func.count(OutboxRecord.outbox_id)).where(

@@ -69,6 +69,7 @@ class NearbyAgentView(ContractModel):
 class ConversationTurnView(ContractModel):
     speaker: StrictStr
     message: StrictStr
+    source_event_id: Identifier | None = None
 
 
 class ActiveConversationView(ContractModel):
@@ -82,6 +83,7 @@ class ActiveConversationView(ContractModel):
 
 class MemoryRefView(ContractModel):
     memory_id: Identifier
+    source_event_id: Identifier | None = None
     sim_time_ms: NonNegativeInt
     content: StrictStr
     importance: NonNegativeInt

@@ -312,7 +312,7 @@ function RunMetricsCard({ metrics, loading }: { metrics?: RunMetrics; loading: b
       size="small"
       className="metrics-card"
       data-testid="run-metrics-card"
-      title="运行观测（模型 / 降级 / 队列）"
+      title="运行观测"
       extra={
         <Space size={8}>
           {metrics && (
@@ -420,7 +420,102 @@ export function Workbench({runId,home,switchMode:setWorkbenchMode}: {runId:strin
   const [density,setDensity]=useState(0);
   const [location,setLocation]=useState<{id:string}>();
   const [replayMenu,setReplayMenu]=useState(false);
+  const [folioPos, setFolioPos] = useState<{ x: number; y: number } | null>(null);
+  const [folioWidth, setFolioWidth] = useState(368);
+  const [folioInteracting, setFolioInteracting] = useState<'drag' | 'resize' | null>(null);
+  const folioRef = useRef<HTMLElement | null>(null);
   function inspect(id:string){selectAgent(id);pick('档案');changeTab('概况')}
+  useEffect(() => {
+    const onResize = () => {
+      if (window.innerWidth <= 620) return;
+      const maxW = Math.max(300, Math.min(540, window.innerWidth - 120));
+      setFolioWidth((w) => Math.min(w, maxW));
+      setFolioPos((pos) => {
+        if (!pos || !folioRef.current) return pos;
+        const rect = folioRef.current.getBoundingClientRect();
+        return {
+          x: Math.max(12, Math.min(pos.x, window.innerWidth - rect.width - 12)),
+          y: Math.max(58, Math.min(pos.y, Math.max(58, window.innerHeight - 220))),
+        };
+      });
+    };
+    window.addEventListener('resize', onResize);
+    return () => window.removeEventListener('resize', onResize);
+  }, []);
+  function startFolioDrag(event: React.PointerEvent<HTMLElement>) {
+    if (event.button !== 0 || window.innerWidth <= 620) return;
+    if ((event.target as Element).closest('button,a,input,select')) return;
+    const el = folioRef.current;
+    if (!el) return;
+    event.preventDefault();
+    const rect = el.getBoundingClientRect();
+    const startX = event.clientX;
+    const startY = event.clientY;
+    const origX = rect.left;
+    const origY = rect.top;
+    const w = rect.width;
+    const h = rect.height;
+    let moved = false;
+    const target = event.currentTarget;
+    target.setPointerCapture?.(event.pointerId);
+    setFolioInteracting('drag');
+    const onMove = (e: PointerEvent) => {
+      const dx = e.clientX - startX;
+      const dy = e.clientY - startY;
+      if (!moved && Math.hypot(dx, dy) < 4) return;
+      moved = true;
+      const maxY = Math.max(58, window.innerHeight - Math.min(Math.max(h, 160), 240) - 18);
+      const nx = Math.max(12, Math.min(window.innerWidth - w - 12, origX + dx));
+      const ny = Math.max(58, Math.min(maxY, origY + dy));
+      setFolioPos({ x: Math.round(nx), y: Math.round(ny) });
+    };
+    const onEnd = () => {
+      setFolioInteracting(null);
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onEnd);
+      window.removeEventListener('pointercancel', onEnd);
+    };
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', onEnd);
+    window.addEventListener('pointercancel', onEnd);
+  }
+  function startFolioResize(event: React.PointerEvent<HTMLDivElement>, edge: 'left' | 'right') {
+    if (event.button !== 0 || window.innerWidth <= 620) return;
+    const el = folioRef.current;
+    if (!el) return;
+    event.preventDefault();
+    event.stopPropagation();
+    const rect = el.getBoundingClientRect();
+    const startX = event.clientX;
+    const startW = rect.width;
+    const startLeft = rect.left;
+    const wasFloating = Boolean(folioPos);
+    const maxW = Math.max(300, Math.min(540, window.innerWidth - 120));
+    setFolioInteracting('resize');
+    const onMove = (e: PointerEvent) => {
+      const dx = e.clientX - startX;
+      const edgeMax = edge === 'right'
+        ? Math.max(300, Math.min(maxW, window.innerWidth - startLeft - 12))
+        : (wasFloating ? Math.max(300, Math.min(maxW, startLeft + startW - 12)) : maxW);
+      const rawW = edge === 'left' ? startW - dx : startW + dx;
+      const nextW = Math.round(Math.max(300, Math.min(edgeMax, rawW)));
+      setFolioWidth(nextW);
+      if (wasFloating && edge === 'left') {
+        const rightEdge = startLeft + startW;
+        const nx = Math.max(12, Math.min(window.innerWidth - nextW - 12, rightEdge - nextW));
+        setFolioPos((cur) => cur ? { ...cur, x: Math.round(nx) } : cur);
+      }
+    };
+    const onEnd = () => {
+      setFolioInteracting(null);
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onEnd);
+      window.removeEventListener('pointercancel', onEnd);
+    };
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', onEnd);
+    window.addEventListener('pointercancel', onEnd);
+  }
   useEffect(()=>{
     function escape(e:KeyboardEvent){
       if(document.querySelector('.ant-modal-wrap:not([style*="display: none"])')||e.key!=='Escape'||(e.target as Element)?.closest('input,textarea,.ant-select,[contenteditable=true]'))return;
@@ -534,7 +629,19 @@ export function Workbench({runId,home,switchMode:setWorkbenchMode}: {runId:strin
   const conversation=speaking?.payload.conversation_id;
   const past=isReplay&&panel==='对话'?replay.allLoadedEvents.filter(e=>e.seq<=replay.currentSeq&&e.sim_time_ms<=replay.currentTimeMs):eventItems;
   const night=run.campus_clock && [0,1,2,3,4,5,18,19,20,21,22,23].includes(Number(campusTime(run.campus_clock,displaySimTimeMs).slice(11,13)));
-  return <main className={'game '+(night?'night ':'')+(panel?'with-panel ':'')+(isReplay?'historical ':'')+['standard','light','clean'][density]}>
+  const folioStyle: React.CSSProperties = {
+    ['--folio-w' as string]: `${folioWidth}px`,
+    ...(folioPos
+      ? {
+          left: `${folioPos.x}px`,
+          top: `${folioPos.y}px`,
+          right: 'auto',
+          bottom: 'auto',
+          maxHeight: `min(76vh, calc(100dvh - ${folioPos.y + 18}px))`,
+        }
+      : {}),
+  };
+  return <main className={'game '+(night?'night ':'')+(panel?(folioPos?'with-panel panel-floating ':'with-panel '):'')+(isReplay?'historical ':'')+['standard','light','clean'][density]}>
     <CampusMap run={run} events={eventItems} connected={active} selected={selected?.agent_id}
       onSelect={inspect} replayDrive={isReplay?replay.replayDrive:undefined} destination={location}
       onGroup={ids=>{setGroup(ids);pick('同处人物')}}
@@ -579,8 +686,38 @@ export function Workbench({runId,home,switchMode:setWorkbenchMode}: {runId:strin
     </nav>
     {isReplay&&<ReplayPlayerBar controller={replay}/>}
     {replayMenu&&<aside className="replay-menu"><Button onClick={()=>setReplayMenu(false)}>返回回放</Button><Button onClick={home}>返回主菜单</Button></aside>}
-    {panel&&<aside className="folio" key={panel}>
-      <header><strong>{panel}</strong><Button onClick={()=>pick('')}>收起 ×</Button></header>
+    {panel&&<aside
+      ref={folioRef}
+      className={`folio${folioPos?' is-floating':''}${folioInteracting?' is-interacting':''}`}
+      data-floating={folioPos ? 'true' : 'false'}
+      style={folioStyle}
+    >
+      <div
+        className="folio-resize is-left"
+        role="separator"
+        aria-orientation="vertical"
+        aria-label="拖拽调节浮窗宽度"
+        onPointerDown={(e) => startFolioResize(e, 'left')}
+      />
+      {folioPos && (
+        <div
+          className="folio-resize is-right"
+          role="separator"
+          aria-orientation="vertical"
+          aria-label="拖拽调节浮窗宽度"
+          onPointerDown={(e) => startFolioResize(e, 'right')}
+        />
+      )}
+      <header onPointerDown={startFolioDrag} onDoubleClick={() => setFolioPos(null)} title="按住拖动位置，双击复归默认位置">
+        <div className="folio-title">
+          <span className="folio-grip" aria-hidden="true">⋮⋮</span>
+          <strong>{panel}</strong>
+        </div>
+        <div className="folio-actions">
+          <Button size="small" onClick={()=>pick('')}>收起 ×</Button>
+        </div>
+      </header>
+      <div className="folio-body" key={panel}>
       {panel==='同处人物'&&run.agents.filter(a=>group.includes(a.agent_id)).map(a=>
         <button className="place-link" key={a.agent_id} onClick={()=>inspect(a.agent_id)}
           onDoubleClick={()=>focusAndFollowAgent(a.agent_id)}>{a.name}　{agentLocation(run,a)}</button>)}
@@ -642,7 +779,7 @@ export function Workbench({runId,home,switchMode:setWorkbenchMode}: {runId:strin
       {panel==='地点'&&run.locations.map(loc=><button className="place-link" key={loc.location_id}
         aria-pressed={location?.id===loc.location_id} onClick={e=>{
           setLocation({id:loc.location_id});
-          e.currentTarget.closest('.folio')?.scrollTo(0,0);
+          e.currentTarget.closest('.folio-body')?.scrollTo(0,0);
           if(window.innerWidth<700)pick('');
         }}>{loc.name} {loc.is_open?'':' · 关闭'} {loc.notes?.length?' · 便签 '+loc.notes.length:''}</button>)}
       {panel==='事件'&&(
@@ -864,6 +1001,7 @@ export function Workbench({runId,home,switchMode:setWorkbenchMode}: {runId:strin
             </Card>
         )}
       </>}
+      </div>
     </aside>}
   </main>;
 }

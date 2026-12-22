@@ -10,6 +10,7 @@ from typing import Literal, Protocol
 
 from app.cognition import host_speech
 from app.cognition.llm_strategy import LLMDecisionStrategy
+from app.cognition.output_diagnostics import describe_output
 from app.cognition.prompts import PROMPT_VERSION
 from app.domain.campus_world import apply_schedule_updates_to_items
 from app.domain.contract_types import ContractModel
@@ -26,7 +27,7 @@ active_claim: ContextVar[tuple[str, int] | None] = ContextVar("active_claim", de
 def _routine_version(context: DecisionContext) -> str:
     if not context.campus_clock:
         return ""
-    return "-routine-2" if any(a.activity_type for a in context.known_activities) else "-routine-1"
+    return "-routine-4" if any(a.activity_type for a in context.known_activities) else "-routine-1"
 
 
 def _accepts_kwarg(func: object, name: str) -> bool:
@@ -86,6 +87,8 @@ class RuleStatus(ContractModel):
     mode: Literal["rule", "hybrid"] = "rule"
     status: Literal["ok", "degraded"] = "ok"
     failed_jobs: int = 0
+    rejected_proposals: int = 0
+    invalid_output: int = 0
     message: str | None = None
 
 
@@ -115,7 +118,8 @@ class BudgetCoordinator(Protocol):
         model_version: str | None = None,
     ) -> bool: ...
 
-    async def mark_invalid_output(self, call_id: str, error_code: str = "invalid_model_output") -> None: ...
+    async def mark_invalid_output(self, call_id: str, error_code: str = "invalid_model_output",
+                                  *, diagnostic: dict | None = None, sample: dict | None = None) -> None: ...
 
 
 class ImportanceWriter(Protocol):
@@ -257,6 +261,23 @@ class DecisionService:
             kwargs["campus_request"] = (context, active_claim.get(), min_remaining == 2)
         return await self.budget.reserve(run_id, job_id, **kwargs)
 
+    async def _record_invalid(self, call_id, ctx, phase, error, text):
+        if not self.budget or not call_id:
+            return
+        category = _invalid_reason(error)
+        code = category if phase == "decision" and ctx.campus_clock else error.error_code
+        kwargs = {}
+        try:
+            if _accepts_kwarg(self.budget.mark_invalid_output, "diagnostic"):
+                info, sample = describe_output(ctx, phase, error, text, category)
+                kwargs = dict(diagnostic=info, sample=sample)
+        except Exception:
+            logger.warning("Cannot classify model output call_id=%s", call_id)
+        try:
+            await self.budget.mark_invalid_output(call_id, code, **kwargs)
+        except Exception:
+            logger.warning("Failed to annotate invalid model output call_id=%s", call_id)
+
     async def _run_batch_planning(
         self,
         strategy: LLMDecisionStrategy,
@@ -366,11 +387,7 @@ class DecisionService:
                 "Invalid Stage 1 batch plan JSON, skipping plan run_id=%s agent_id=%s reason=%s",
                 context.run_id, context.agent_id, _invalid_reason(err),
             )
-            if self.budget is not None and call_id is not None:
-                try:
-                    await self.budget.mark_invalid_output(call_id, err.error_code)
-                except Exception:
-                    logger.warning("Failed to annotate invalid plan output on call_id=%s", call_id)
+            await self._record_invalid(call_id, context, "plan", err, response.text)
             return ()
 
     async def _transient(self, context: DecisionContext) -> ActionProposal:
@@ -535,8 +552,7 @@ class DecisionService:
             try:
                 message, result = host_speech.parse_speech(response.text)
             except InvalidModelOutput as err:
-                if self.budget is not None and last_call_id:
-                    await self.budget.mark_invalid_output(last_call_id, err.error_code)
+                await self._record_invalid(last_call_id, context, "speech", err, response.text)
                 return host_speech.continuation(context, err.error_code)
             return host_speech.continuation(context, result, message)
 
@@ -547,13 +563,7 @@ class DecisionService:
                 "Invalid LLM decision JSON, falling back to rules run_id=%s agent_id=%s reason=%s",
                 decision_context.run_id, decision_context.agent_id, _invalid_reason(err),
             )
-            if self.budget is not None and last_call_id is not None:
-                try:
-                    await self.budget.mark_invalid_output(
-                        last_call_id, _invalid_reason(err) if context.campus_clock else err.error_code
-                    )
-                except Exception:
-                    logger.warning("Failed to annotate invalid_model_output on call_id=%s", last_call_id)
+            await self._record_invalid(last_call_id, decision_context, "decision", err, response.text)
             return _attach_plan(await self._transient(decision_context))
 
         if outcome.importance_updates and self.importance_writer is not None:

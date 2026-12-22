@@ -1,4 +1,5 @@
 """Per-HTTP-request atomic LLM budget reservation, settlement, and orphan reservation recovery."""
+import asyncio
 import logging
 from typing import Literal
 from uuid import uuid4
@@ -8,6 +9,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.domain.campus_clock import sleeping
 from app.infrastructure.postgres.models import AgentState, DecisionJob, ModelCall, Run
+from app.infrastructure.redis.diagnostics import OutputSamples
 
 logger = logging.getLogger(__name__)
 TERMINAL_RUN_STATUSES = ("FINISHED", "FAILED")
@@ -51,8 +53,9 @@ async def campus_history(session, run, actor, clock) -> dict:
 class PostgresBudgetCoordinator:
     """Short-transaction budget accounting under runs row lock; zero external I/O inside locks."""
 
-    def __init__(self, sessions: async_sessionmaker[AsyncSession]) -> None:
+    def __init__(self, sessions: async_sessionmaker[AsyncSession], *, samples: OutputSamples | None = None) -> None:
         self.sessions = sessions
+        self.samples = samples
 
     async def reserve(
         self,
@@ -167,13 +170,30 @@ class PostgresBudgetCoordinator:
                     calls[call_id] = {**calls[call_id], "items": size}
                     job.input_context = {**job.input_context, "campus_calls": calls}
 
-    async def mark_invalid_output(self, call_id: str, error_code: str = "invalid_model_output") -> None:
+    async def mark_invalid_output(self, call_id: str, error_code: str = "invalid_model_output",
+                                  *, diagnostic: dict | None = None, sample: dict | None = None) -> None:
         async with self.sessions.begin() as session:
-            await session.execute(
+            row = (await session.execute(
                 update(ModelCall)
-                .where(ModelCall.call_id == call_id)
+                .where(ModelCall.call_id == call_id, ModelCall.request_status == "succeeded")
                 .values(error_code=error_code[:128])
-            )
+                .returning(ModelCall.run_id, ModelCall.job_id)
+            )).one_or_none()
+            if row is None:
+                return
+            if diagnostic:
+                job = await session.get(DecisionJob, row.job_id, with_for_update=True)
+                if job is not None:
+                    errors = dict(job.input_context.get("output_errors", {}))
+                    errors[call_id] = diagnostic
+                    job.input_context = {**job.input_context, "output_errors": errors}
+
+        if self.samples and sample is not None:
+            try:
+                async with asyncio.timeout(0.1):
+                    await self.samples.add(row.run_id, call_id, sample)
+            except Exception:
+                logger.warning("Optional output sample unavailable call_id=%s", call_id)
 
     async def reclaim_orphans(
         self,

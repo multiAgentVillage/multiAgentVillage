@@ -133,7 +133,7 @@ async def test_shared_special_ledger_and_consecutive_format_stop(tmp_path, monke
 async def test_general_decision_for_mixed_stimuli(change):
     mock = Mock('{"action":"WAIT","target":null}')
     await mock.decide(timer(**change))
-    assert mock.calls == ["campus-v3-unified-2-routine-2"]
+    assert mock.calls == ["campus-v3-unified-2-routine-4"]
     assert "MOVE" in mock.requests[0].system_prompt
     assert "续讲" not in mock.requests[0].system_prompt
     assert "本次可发言" not in mock.requests[0].prompt

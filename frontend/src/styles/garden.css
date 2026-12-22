@@ -1,5 +1,6 @@
 /* One grid for the interface. Keep the campus visible behind play controls. */
 :root {
+  color-scheme: dark;
   --pine: #2b393b;
   --moss: #a9d39e;
   --cream: #fff2cf;
@@ -18,6 +19,43 @@ body,.title-screen,.setup-room,.game,.loading-campus {
   background: var(--pine);
   color: var(--cream);
   isolation: isolate;
+}
+/* Unified dark pixel-art scrollbars across panels, drawers, lists, and dropdowns. */
+@supports not selector(::-webkit-scrollbar) {
+  * {
+    scrollbar-width: thin;
+    scrollbar-color: #557168 #192729;
+  }
+}
+::-webkit-scrollbar {
+  width: 10px;
+  height: 10px;
+}
+::-webkit-scrollbar-track {
+  background: #192729;
+  box-shadow: inset 2px 0 0 #131f21;
+}
+::-webkit-scrollbar-thumb {
+  background: #557168;
+  border: 2px solid #192729;
+  border-radius: 0;
+  box-shadow: inset 0 2px 0 #7b9a90, inset 0 -2px 0 #3c544d;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: #a8cf97;
+  box-shadow: inset 0 2px 0 #d0ebbf, inset 0 -2px 0 #7ca66d;
+}
+::-webkit-scrollbar-thumb:active {
+  background: #ebbd77;
+  box-shadow: inset 0 2px 0 #ffe5b3, inset 0 -2px 0 #b88a4b;
+}
+::-webkit-scrollbar-corner {
+  background: #192729;
+}
+::-webkit-scrollbar-button {
+  display: none;
+  width: 0;
+  height: 0;
 }
 :is(.game,.setup-room,.title-screen) :is(h1,h2,h3,strong,button) {font-weight:400}
 :is(.setup-room,.game,.campus-archive,.ant-modal,.ant-select-dropdown)
@@ -170,16 +208,68 @@ input::-webkit-datetime-edit {font:inherit}
 .game :is(.map-toolbar,.hud,.replay-player-bar) .ant-btn:disabled{opacity:.58}
 .game .map-toolbar .ant-space{flex-wrap:wrap}
 .game .campus-embedded .map-toolbar{bottom:12px;right:16px;padding:0;margin:0;max-width:calc(100% - 32px);gap:8px;justify-content:flex-end}
-.game.with-panel .campus-embedded .map-toolbar{right:calc(min(460px,40vw) + 26px)}
+.game.with-panel:not(.panel-floating) .campus-embedded .map-toolbar{right:calc(min(var(--folio-w, 368px), 40vw) + 26px)}
 .hud,.run-controls{display:flex;align-items:center;flex-wrap:wrap;gap:12px}
 .hud{left:16px;top:12px;max-width:calc(100% - 32px)}
 .hud .ant-alert,.warnings{position:absolute;left:14px;top:82px;max-width:520px;text-shadow:none}
 .hud .ant-alert{top:100%;min-width:230px}
 .rail{left:16px;top:50%;transform:translateY(-50%);max-height:52vh;overflow:auto}
 .rail button{padding:7px 5px}
-.folio,.replay-menu,.important button{background:#273839f7;color:var(--cream);clip-path:var(--step)}
-.folio{right:12px;top:72px;bottom:60px;width:min(460px,40vw);overflow:auto;padding:12px;overscroll-behavior:contain}
-.folio>header{background:#273839;padding:8px;position:sticky;top:-12px;z-index:5}
+.replay-menu,.important button{background:#273839f7;color:var(--cream);clip-path:var(--step)}
+/* Compact draggable, resizable translucent pixel-stepped floating window. */
+.folio{
+  display:flex;flex-direction:column;overflow:hidden;
+  right:14px;top:68px;
+  width:min(var(--folio-w, 368px), calc(100vw - 96px));
+  max-height:min(76vh, calc(100dvh - 144px));
+  padding:10px 10px 12px;
+  color:var(--cream);
+  background:rgba(33, 51, 53, 0.84);
+  clip-path:var(--step);
+}
+.folio.is-interacting{user-select:none}
+.folio>header{
+  flex:0 0 auto;display:flex;align-items:center;justify-content:space-between;gap:8px;
+  padding:4px 6px 8px;margin-bottom:6px;border-bottom:1px solid rgba(136, 168, 158, 0.24);
+  cursor:grab;user-select:none;
+}
+.folio.is-interacting>header{cursor:grabbing}
+.folio-title{display:flex;align-items:center;gap:6px;min-width:0}
+.folio-title strong{color:var(--cream);font-size:20px;white-space:nowrap}
+.folio-grip{color:rgba(164, 194, 184, 0.52);font-size:16px;letter-spacing:-2px;line-height:1}
+.folio-actions{display:flex;align-items:center;gap:4px;flex-shrink:0}
+.folio-actions .ant-btn{padding-inline:7px;height:30px;font-size:16px}
+.folio-body{
+  flex:1 1 auto;min-height:0;overflow-y:auto;overflow-x:hidden;
+  padding:2px 6px 4px 4px;overscroll-behavior:contain;
+}
+.folio-body::-webkit-scrollbar-track{
+  background:rgba(18, 30, 32, 0.42);
+  box-shadow:none;
+}
+.folio-body::-webkit-scrollbar-thumb{
+  background:rgba(102, 134, 124, 0.72);
+  border:2px solid transparent;
+  background-clip:padding-box;
+  box-shadow:inset 0 2px 0 rgba(164, 198, 186, 0.35),inset 0 -2px 0 rgba(25, 40, 42, 0.45);
+}
+.folio-body::-webkit-scrollbar-thumb:hover{
+  background:rgba(168, 207, 151, 0.88);
+  background-clip:padding-box;
+}
+.folio :is(.memory-list,.agent-scroll-box,.timeline-scroll-box){
+  max-height:none;overflow-y:visible;padding-right:0;
+}
+.folio-resize{
+  position:absolute;top:14px;bottom:14px;width:8px;cursor:ew-resize;z-index:8;
+}
+.folio-resize.is-left{left:0}
+.folio-resize.is-right{right:0}
+.folio-resize::after{
+  content:"";position:absolute;top:50%;left:3px;width:2px;height:36px;transform:translateY(-50%);
+  background:#627f76;opacity:0;transition:opacity 120ms;
+}
+.folio-resize:hover::after,.folio.is-interacting .folio-resize::after{opacity:1;background:var(--gold)}
 .folio .ant-card{margin-bottom:10px;border:0;border-radius:0;background:none;box-shadow:none}
 .folio .ant-card-head{padding:0 10px;border-color:#476059}
 .folio .ant-card-body{padding:10px}
@@ -210,8 +300,8 @@ input::-webkit-datetime-edit {font:inherit}
 .replay-slider-wrap:is(:hover,:focus-within) .time-pin{opacity:1}
 .time-pin:after{content:"";display:block;margin:auto;width:2px;height:6px;background:var(--cream);box-shadow:1px 1px #283737}
 .game.historical .campus-embedded .map-toolbar{bottom:36px;z-index:51}
-.historical .folio{bottom:86px}
-.game.historical.with-panel .map-toolbar{bottom:78px}
+.historical .folio:not(.is-floating){max-height:min(70vh, calc(100dvh - 178px))}
+.game.historical.with-panel:not(.panel-floating) .map-toolbar{bottom:78px}
 .replay-menu{inset:35% auto auto 50%;transform:translateX(-50%);padding:28px;display:grid;gap:10px;z-index:99}
 .game:is(.light,.clean) :is(.rail,.atlas-nav,.map-toolbar),.game.clean .map-dom-overlay,.game.clean .hud>*:not(:last-child),.game.clean .replay-player-bar{display:none}
 .game.clean .hud{opacity:.6}
@@ -353,12 +443,12 @@ input::-webkit-datetime-edit {font:inherit}
 .game .agent-avatar.is-sprite{image-rendering:pixelated}
 .game .pixel-bubble:focus-visible{outline-offset:-3px}
 .game .key-warning:empty{display:none}
-.game.with-panel :is(.important,.key-warning){right:calc(min(460px,40vw) + 24px)}
+.game.with-panel:not(.panel-floating) :is(.important,.key-warning){right:calc(min(var(--folio-w, 368px), 40vw) + 24px)}
 @media(max-width:1180px){
   .model-fields{grid-template-columns:repeat(2,minmax(0,1fr))}
   .model-fields>.ant-form-item:first-of-type{grid-column:1/-1}
   .game.historical .campus-embedded .map-toolbar{bottom:80px}
-  .game.historical.with-panel .map-toolbar{display:none}
+  .game.historical.with-panel:not(.panel-floating) .map-toolbar{display:none}
 }
 @media(max-width:900px){
   .config-center{display:block}.config-center aside{position:static}
@@ -366,7 +456,7 @@ input::-webkit-datetime-edit {font:inherit}
   .config-center nav button{font-size:20px}
   .config-center nav button:before,.roster-meta,.config-center:not(.choose-template) .pond{display:none}
   .choose-template{max-width:440px}.choose-template .pond{width:min(65vw,32vh)}
-  .folio{width:min(460px,86vw);top:112px}
+  .folio:not(.is-floating){width:min(380px,84vw);top:110px}
   .hud{gap:5px}.warnings{top:110px}
   .game.with-panel :is(.important,.key-warning,.map-toolbar){display:none}
   .title-screen{padding:5vw;justify-content:center}
@@ -383,12 +473,16 @@ input::-webkit-datetime-edit {font:inherit}
   .setup-room .experiment-toolbar>*,.setup-room .config-actions .ant-btn{max-width:100%}
   .config-actions{gap:4px}.config-actions>span{width:100%;font-size:16px}
   .config-actions .ant-btn{padding-inline:6px}
-  .game .folio{top:182px;width:calc(100% - 24px)}
+  .game .folio{
+    top:172px!important;left:12px!important;right:12px!important;bottom:auto!important;
+    width:calc(100% - 24px)!important;max-height:calc(100dvh - 196px);
+  }
+  .folio-resize{display:none}
   .game :is(.key-warning,.important,.warnings){top:154px;max-width:calc(100% - 32px)}
   .hud .run-controls{gap:5px}
   .game .replay-player-bar .replay-seq-label{display:none}
   .game.historical .campus-embedded .map-toolbar{bottom:120px}
-  .historical .folio{bottom:122px}
+  .historical .folio{max-height:calc(100dvh - 290px)}
   .rail{max-height:36vh}
 }
 @media(max-height:570px){

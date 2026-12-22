@@ -1,4 +1,5 @@
 """Durable rule & hybrid decision jobs, guarded by the same run lock as authoritative World writes."""
+from collections.abc import Sequence
 from datetime import datetime, timedelta
 import hashlib
 import json
@@ -41,6 +42,7 @@ RETRYABLE_REJECTIONS = {"stale_plan", "stale_resource", "proposal_expired"}
 MAX_ATTEMPTS = 3
 DEFAULT_LEASE_SECONDS = 60
 LEASE = timedelta(seconds=DEFAULT_LEASE_SECONDS)
+DEFAULT_ACTION_TAIL_GUARD_MS = 2000
 
 
 def task_key(prefix: str, *parts: str | int) -> str:
@@ -106,6 +108,28 @@ def _in_active_conversation(actor: AgentState, sim_time_ms: int) -> bool:
     )
 
 
+def _action_ending_soon(
+    actor: AgentState | None,
+    run: Run,
+    guard_ms: int,
+    *,
+    wake_reasons: Sequence[str] = (),
+    source_type: str | None = None,
+) -> bool:
+    """Defer mid-action wakes/claims when a timed hybrid campus_clock action is about to complete."""
+    if guard_ms <= 0 or actor is None or not actor.action_id or actor.action_ends_at_ms is None:
+        return False
+    if actor.action_type == "TALK":
+        return False
+    if not (_is_hybrid_v3(run) and run.config_snapshot.get("campus_clock")):
+        return False
+    if source_type == EventType.MESSAGE_DELIVERED.value:
+        return False
+    if any(reason.startswith("speech:") for reason in wake_reasons):
+        return False
+    return actor.action_ends_at_ms - run.sim_time_ms <= guard_ms
+
+
 class PostgresRuleJobStore:
     def __init__(
         self,
@@ -113,10 +137,14 @@ class PostgresRuleJobStore:
         *,
         lease_seconds: int = DEFAULT_LEASE_SECONDS,
         budget: PostgresBudgetCoordinator | None = None,
+        action_tail_guard_ms: int = DEFAULT_ACTION_TAIL_GUARD_MS,
     ) -> None:
+        if action_tail_guard_ms < 0:
+            raise ValueError("action_tail_guard_ms must be non-negative")
         self.sessions = sessions
         self.lease = timedelta(seconds=lease_seconds)
         self.budget = budget
+        self.action_tail_guard_ms = action_tail_guard_ms
 
     async def observe(self, event: DomainEvent) -> bool:
         if event.type not in DECISION_EVENTS:
@@ -444,7 +472,12 @@ class PostgresRuleJobStore:
                     ~_partner_speaking_to(run_id, AgentState.agent_id),
                 ).order_by(AgentState.agent_id))).all()
                 for actor in actors:
-                    if sleeping(actor) or (actor.action_id and actor.action_ends_at_ms <= run.sim_time_ms):
+                    reasons = actor.plan.get("wake_reasons", ["schedule"])
+                    if sleeping(actor) or (
+                        actor.action_id and actor.action_ends_at_ms is not None and actor.action_ends_at_ms <= run.sim_time_ms
+                    ):
+                        continue
+                    if _action_ending_soon(actor, run, self.action_tail_guard_ms, wake_reasons=reasons):
                         continue
                     if _in_active_conversation(actor, run.sim_time_ms):
                         continue
@@ -462,7 +495,6 @@ class PostgresRuleJobStore:
                         continue
                     key = task_key("wake", run_id, run.run_epoch, actor.agent_id, actor.plan_version,
                                    actor.plan["next_evaluation_at_sim_time_ms"])
-                    reasons = actor.plan.get("wake_reasons", ["schedule"])
                     trigger = "ScheduleDue" if "schedule" in reasons else "Reevaluation"
                     created += await self._enqueue(
                         session, run, actor, event_from_record(record), key,
@@ -520,14 +552,14 @@ class PostgresRuleJobStore:
                 ):
                     continue
 
+                actor = None
                 if run.config_snapshot.get("campus_clock"):
                     actor = await session.get(AgentState, (run_id, job.agent_id))
                     if actor and sleeping(actor):
                         self._cancel(job, now, "sleeping")
                         continue
-                    if actor and actor.action_id and actor.action_ends_at_ms <= run.sim_time_ms:
+                    if actor and actor.action_id and actor.action_ends_at_ms is not None and actor.action_ends_at_ms <= run.sim_time_ms:
                         continue
-                    logger.info("campus_queue job=%s wait_ms=%d", job.job_id, (now-job.created_at).total_seconds()*1000)
                 source_type = job.input_context.get("source_event_type")
                 if run.config_snapshot.get("campus_clock") and actor:
                     if (job.input_context.get("source_event_seq", 0) <= actor.plan.get("sleep_through_seq", -1)
@@ -543,7 +575,8 @@ class PostgresRuleJobStore:
                     await self._promote_stimulus(session, run, job)
                     continue
                 if source_type in (EventType.AGENT_OBSERVED.value, "ScheduleDue"):
-                    actor = await session.get(AgentState, (run_id, job.agent_id))
+                    if actor is None:
+                        actor = await session.get(AgentState, (run_id, job.agent_id))
                     if actor is not None:
                         in_conv = _in_active_conversation(actor, run.sim_time_ms)
                         stale_obs = source_type == EventType.AGENT_OBSERVED.value and (
@@ -557,6 +590,16 @@ class PostgresRuleJobStore:
                             self._cancel(job, now, reason)
                             await self._promote_stimulus(session, run, job)
                             continue
+                if _action_ending_soon(
+                    actor,
+                    run,
+                    self.action_tail_guard_ms,
+                    wake_reasons=tuple(job.input_context.get("wake_reasons", ())),
+                    source_type=source_type,
+                ):
+                    continue
+                if run.config_snapshot.get("campus_clock"):
+                    logger.info("campus_queue job=%s wait_ms=%d", job.job_id, (now-job.created_at).total_seconds()*1000)
 
                 job.attempts += 1
                 job.status = "running"

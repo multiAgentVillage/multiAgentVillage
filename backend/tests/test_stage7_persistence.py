@@ -211,7 +211,7 @@ async def test_planning_sleep_replay_and_quota(campus):
         snapshot = (await session.get(Run, rid)).config_snapshot
         assert snapshot["meal_hours"]["lunch"] == ["11:00", "13:30"]
         versions = (await session.scalars(select(ModelCall.prompt_version).where(ModelCall.run_id == rid))).all()
-        assert len(versions) == 2 and all(v.endswith("-routine-2") for v in versions)
+        assert len(versions) == 2 and all(v.endswith("-routine-4") for v in versions)
     assert (await processor.process_next(rid)).status == ProcessStatus.APPLIED
     view = await PostgresWorkbenchQueries(sessions).state(rid)
     assert view.campus_time == "2026-09-07T06:00"
@@ -301,6 +301,192 @@ async def test_rules_db_two_days(campus):
     live = await PostgresWorkbenchQueries(sessions).state(rid)
     assert snap.state.agents == full.state.agents == live.agents
     print(f"factor={factor} actors=17 seq={live.last_seq} memories={len(rows)} sim_ms={now}")
+
+
+async def test_diagnostics_invalid_calls_and_rejected_fallback(campus):
+    from app.diagnostics import report
+    from app.infrastructure.postgres.decision_reads import DecisionReadService
+
+    sessions, rid, processor, _, _ = campus
+
+    class Fake:
+        async def generate(self, request):
+            return ModelResponse(text='{"action":"WAIT","target":"private-body"}',
+                                 input_tokens=1, output_tokens=1)
+
+    class Offline:
+        async def add(self, *args):
+            raise ConnectionError
+
+    budget = PostgresBudgetCoordinator(sessions, samples=Offline())
+    jobs = PostgresRuleJobStore(sessions, budget=budget)
+    worker = RuleJobWorker(jobs, PostgresRuleContextReader(sessions, llm_enabled=True),
+                           DecisionService(LLMDecisionStrategy(Fake()), budget=budget))
+    for event in await events(sessions, rid):
+        await jobs.observe(event)
+    await worker.process_once()
+    # Both responses fail validation. The fallback expires independently in the command queue.
+    await processor.advance_time(rid, 61000)
+    assert (await processor.process_next(rid)).status == ProcessStatus.REJECTED
+    async with sessions() as session:
+        data = await report(session, rid)
+    assert "private-body" not in str(data)
+    assert len(data["invalid_outputs"]) == 2
+    assert {r["diagnostic"]["detail"] for r in data["invalid_outputs"]} == {
+        "schedule_items_type", "wait_has_target"}
+    rejection, = data["rejections"]
+    assert rejection["rejection_reason"] == "proposal_expired" and rejection["source"] == "rule"
+    assert rejection["timing"]["elapsed_ms"] == 61000
+    assert {r["job_id"] for r in data["invalid_outputs"]} == {rejection["job_id"]}
+    queries = PostgresWorkbenchQueries(sessions, DecisionReadService(sessions))
+    state = await queries.state(rid)
+    metrics = await queries.metrics(rid)
+    status = state.rule_status
+    assert status.status == "ok" and status.model_dump() == data["counts"]
+    assert status.failed_jobs == metrics.decisions.failed_jobs == 0
+    assert status.invalid_output == metrics.model_calls.invalid_output == 2
+    assert status.rejected_proposals == metrics.decisions.rejected_proposals == 1
+    assert "output_errors" not in state.model_dump_json()
+    assert "rejection_timing" not in str(await events(sessions, rid))
+
+
+async def test_diagnostics_deadline_crossed_with_original_action_still_registered(campus):
+    from app.diagnostics import run
+
+    sessions, rid, processor, _, _ = campus
+    budget = PostgresBudgetCoordinator(sessions)
+    jobs = PostgresRuleJobStore(sessions, budget=budget)
+
+    class Fake:
+        async def generate(self, request):
+            text = ('{"schedule_items":[{"after_minutes":10,"target_location_id":"old-lib-desks"}]}'
+                    if request.max_output_tokens == 2048 else
+                    '{"action":"WAIT","duration_minutes":13,"activity_kind":"study"}')
+            return ModelResponse(text=text, input_tokens=1, output_tokens=1)
+
+    worker = RuleJobWorker(jobs, PostgresRuleContextReader(sessions, llm_enabled=True),
+                           DecisionService(LLMDecisionStrategy(Fake()), budget=budget))
+    for event in await events(sessions, rid):
+        await jobs.observe(event)
+    await worker.process_once()
+    assert (await processor.process_next(rid)).status == ProcessStatus.APPLIED
+    await processor.advance_time(rid, 10000)
+    assert await jobs.wake_due() == 1
+    await worker.process_once()
+    await processor.advance_time(rid, 3100)
+    assert (await processor.process_next(rid)).status == ProcessStatus.REJECTED
+    data = await run("report", rid)
+    rejection, = data["rejections"]
+    assert rejection["rejection_reason"] == "actor_busy" and not data["invalid_outputs"]
+    timing = rejection["timing"]
+    assert timing["trigger"] == "ScheduleDue" and timing["current_action"] == "WAIT"
+    assert timing["current_action_id"] == timing["observed_action_id"] and not timing["action_changed"]
+    assert timing["remaining_at_observation_ms"] == 3000 and timing["remaining_at_rejection_ms"] == -100
+
+
+async def test_hybrid_action_tail_guard_defers_wake_and_claim_until_completion(campus):
+    from app.diagnostics import run
+
+    sessions, rid, processor, _, _ = campus
+    budget = PostgresBudgetCoordinator(sessions)
+    jobs = PostgresRuleJobStore(sessions, budget=budget)
+    source = PostgresSchedulerSource(sessions)
+
+    # Case 1: ScheduleDue falls within the 2000ms tail of an active WAIT (10m schedule vs 11m WAIT -> 1000ms left).
+    # wake_due() must defer instead of racing CompleteAction; once ActionCompleted arrives, decision succeeds cleanly.
+    class TailWaitModel:
+        def __init__(self):
+            self.decisions = 0
+
+        async def generate(self, request):
+            if request.max_output_tokens == 2048:
+                return ModelResponse(
+                    text='{"schedule_items":[{"after_minutes":10,"target_location_id":"old-lib-desks"}]}',
+                    input_tokens=1, output_tokens=1,
+                )
+            self.decisions += 1
+            if self.decisions == 1:
+                return ModelResponse(
+                    text='{"action":"WAIT","duration_minutes":11,"activity_kind":"study"}',
+                    input_tokens=1, output_tokens=1,
+                )
+            return ModelResponse(
+                text='{"action":"MOVE","target":"old-lib-desks"}',
+                input_tokens=1, output_tokens=1,
+            )
+
+    model = TailWaitModel()
+    worker = RuleJobWorker(jobs, PostgresRuleContextReader(sessions, llm_enabled=True),
+                           DecisionService(LLMDecisionStrategy(model), budget=budget))
+    last_seq = 0
+    for event in await events(sessions, rid, last_seq):
+        last_seq = event.seq
+        await jobs.observe(event)
+    await worker.process_once()
+    assert (await processor.process_next(rid)).status == ProcessStatus.APPLIED
+
+    await processor.advance_time(rid, 10000)
+    assert await jobs.wake_due() == 0
+    assert model.decisions == 1
+
+    await processor.advance_time(rid, 1000)
+    due = await source.due_actions(rid)
+    assert len(due) == 1
+    await source.enqueue_completion(due[0])
+    assert (await processor.process_next(rid)).status == ProcessStatus.APPLIED
+    for event in await events(sessions, rid, last_seq):
+        last_seq = event.seq
+        await jobs.observe(event)
+    assert await worker.process_once() == 1
+    assert (await processor.process_next(rid)).status == ProcessStatus.APPLIED
+    assert model.decisions == 2
+
+    # Case 2: A ScheduleDue job enqueued outside the tail window enters the tail window before claim().
+    # claim() defers it until CompleteAction settles, then cancels obsolete ScheduleDue and promotes ActionCompleted.
+    class QueuedTailModel:
+        async def generate(self, request):
+            return ModelResponse(
+                text=(
+                    '{"action":"WAIT","duration_minutes":8,"activity_kind":"rest",'
+                    '"schedule_updates":[{"op":"add","after_minutes":5,'
+                    '"target_location_id":"canteen-counter","description":"去食堂","priority":"normal"}]}'
+                ),
+                input_tokens=1, output_tokens=1,
+            )
+
+    # Complete the MOVE first so actor is idle and starts a fresh 8m WAIT with a 5m schedule.
+    await processor.advance_time(rid, 20000)
+    for action in await source.due_actions(rid):
+        await source.enqueue_completion(action)
+        assert (await processor.process_next(rid)).status == ProcessStatus.APPLIED
+    for event in await events(sessions, rid, last_seq):
+        last_seq = event.seq
+        await jobs.observe(event)
+    worker2 = RuleJobWorker(jobs, PostgresRuleContextReader(sessions, llm_enabled=True),
+                            DecisionService(LLMDecisionStrategy(QueuedTailModel()), budget=budget))
+    assert await worker2.process_once() == 1
+    assert (await processor.process_next(rid)).status == ProcessStatus.APPLIED
+
+    # At +5000ms (3000ms remaining > 2000ms guard), wake_due() enqueues the job.
+    await processor.advance_time(rid, 5000)
+    assert await jobs.wake_due() == 1
+    # Before claim(), sim time advances 2000ms so only 1000ms remain -> claim() defers!
+    await processor.advance_time(rid, 2000)
+    assert await jobs.claim() is None
+
+    # After the remaining 1000ms, CompleteAction settles and ActionCompleted promotes cleanly with zero rejections.
+    await processor.advance_time(rid, 1000)
+    for action in await source.due_actions(rid):
+        await source.enqueue_completion(action)
+        assert (await processor.process_next(rid)).status == ProcessStatus.APPLIED
+    for event in await events(sessions, rid, last_seq):
+        last_seq = event.seq
+        await jobs.observe(event)
+    assert await jobs.claim() is None
+    claim = await jobs.claim()
+    assert claim is not None and claim.source_event_type == "ActionCompleted"
+    report_data = await run("report", rid)
+    assert report_data["rejections"] == [] and report_data["invalid_outputs"] == []
 
 
 async def test_empty_plan_quota_cooldown_and_restart(campus):
@@ -491,7 +677,7 @@ async def test_public_early_join_is_success_then_one_fresh_host_decision(campus)
     async with sessions() as session:
         calls = (await session.scalars(select(ModelCall).where(ModelCall.run_id == rid))).all()
         assert all(c.request_status == "succeeded" and not c.error_code for c in calls)
-        assert sum(c.prompt_version == "campus-v3-unified-2-routine-2" for c in calls) == 2
+        assert sum(c.prompt_version == "campus-v3-unified-2-routine-4" for c in calls) == 2
         assert (await session.get(Run, rid)).model_requests_reserved == 0
     replay = ReplayService.from_source(PostgresReplayStore(sessions))
     assert (await replay.view_at(rid, seq=opened.seq-1)).state.activities[0].speech_count == 0

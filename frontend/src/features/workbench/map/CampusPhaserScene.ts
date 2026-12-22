@@ -224,7 +224,8 @@ export function createCampusPhaserScene(
     private frameTime = 0;
     private spotStart=0;
     private hoverId='';
-    private viewInset=0;
+    private insetRight=0;
+    private folioRect:{x:number;y:number;width:number;height:number}|null=null;
     private readonly reduced=window.matchMedia('(prefers-reduced-motion: reduce)');
     private focusedSpot: string | null = null;
     private spotRing: Phaser.GameObjects.Graphics | null = null;
@@ -632,14 +633,15 @@ export function createCampusPhaserScene(
       const oy = cam.height * 0.5;
       const visibleW = cam.width / cam.zoom;
       const visibleH = cam.height / cam.zoom;
-      const padX = Math.max(64, visibleW * 0.15);
-      const padY = Math.max(64, visibleH * 0.15);
+      const padX = Math.max(96, visibleW * 0.18, this.folioRect ? (this.folioRect.width * 0.5) / cam.zoom : 0);
+      const padY = Math.max(80, visibleH * 0.16);
+      const extraRight = this.insetRight / cam.zoom;
 
-      if (visibleW >= this.worldWidth + padX) {
-        cam.scrollX = this.worldWidth * 0.5 - ox;
+      if (visibleW >= this.worldWidth + padX + extraRight) {
+        cam.scrollX = this.worldWidth * 0.5 - ox + extraRight * 0.5;
       } else {
         const minScrollX = -padX + visibleW * 0.5 - ox;
-        const maxScrollX = this.worldWidth + padX - visibleW * 0.5 - ox;
+        const maxScrollX = this.worldWidth + padX + extraRight - visibleW * 0.5 - ox;
         cam.scrollX = clamp(cam.scrollX, minScrollX, maxScrollX);
       }
 
@@ -697,10 +699,11 @@ export function createCampusPhaserScene(
         const x = (bounds.left + bounds.right) / 2;
         const y = (bounds.top + bounds.bottom) / 2;
         const pad = (cmd.kind === 'locate' ? 4 : 10) * tile;
-        const fit = Math.min((cam.width - this.viewInset) / (bounds.right - bounds.left + pad),
+        const openW = Math.max(120, cam.width - this.insetRight);
+        const fit = Math.min(openW / (bounds.right - bounds.left + pad),
           cam.height / (bounds.bottom - bounds.top + pad));
         cam.setZoom(clamp(cmd.kind === 'locate' ? Math.min(1.55, fit) : fit, this.fitZoom, MAX_ZOOM));
-        cam.scrollX = x - cam.width / 2 + this.viewInset/(2*cam.zoom);
+        cam.scrollX = x - cam.width / 2 + this.insetRight / (2 * cam.zoom);
         cam.scrollY = y - cam.height / 2;
         if (cmd.kind === 'locate') {
           this.focusedSpot = cmd.locationId;
@@ -730,7 +733,7 @@ export function createCampusPhaserScene(
         if (!selected) return;
         const targetZoom = Math.max(cam.zoom, bridge.mapInfo ? 1.05 : 1.0);
         cam.setZoom(clamp(targetZoom, this.minZoom, MAX_ZOOM));
-        cam.scrollX = selected.x - cam.width * 0.5 + this.viewInset / (2 * cam.zoom);
+        cam.scrollX = selected.x - cam.width * 0.5 + this.insetRight / (2 * cam.zoom);
         cam.scrollY = selected.y - cam.height * 0.5;
         this.clampCameraScroll();
         this.emitZoomIfChanged();
@@ -861,7 +864,23 @@ export function createCampusPhaserScene(
         this.redrawLegacyWorld(activeRun);
       }
 
-      this.viewInset=this.game.canvas.closest('.with-panel')?.querySelector('.folio')?.clientWidth??0;
+      const folioEl = this.game.canvas.closest('.with-panel')?.querySelector('.folio') as HTMLElement | null;
+      if (folioEl) {
+        const canvasRect = this.game.canvas.getBoundingClientRect();
+        const fr = folioEl.getBoundingClientRect();
+        this.folioRect = {
+          x: Math.round(fr.left - canvasRect.left),
+          y: Math.round(fr.top - canvasRect.top),
+          width: Math.round(fr.width),
+          height: Math.round(fr.height),
+        };
+        this.insetRight = folioEl.dataset.floating === 'true'
+          ? 0
+          : Math.max(0, Math.round(canvasRect.right - fr.left));
+      } else {
+        this.folioRect = null;
+        this.insetRight = 0;
+      }
       this.processCameraCommand(step.poses);
       if(this.spotRing && this.focusedSpot){
         this.spotRing.setAlpha(Math.max(0,1-(nowMs-this.spotStart)/1700));
@@ -878,7 +897,7 @@ export function createCampusPhaserScene(
         const target = step.poses.find((p) => p.selected);
         if (target) {
           const cam = this.cameras.main;
-          const desiredX = target.x - cam.width * 0.5+this.viewInset/(2*cam.zoom);
+          const desiredX = target.x - cam.width * 0.5 + this.insetRight / (2 * cam.zoom);
           const desiredY = target.y - cam.height * 0.5;
           const blend = step.frozen ? 1 : 1 - Math.exp(-elapsed / FOLLOW_TIME_MS);
           if(Math.abs(desiredX-cam.scrollX)*cam.zoom>9)cam.scrollX += (desiredX - cam.scrollX) * blend;
@@ -893,10 +912,14 @@ export function createCampusPhaserScene(
       }
 
       const viewport=this.cameras.main;
-      const freeWidth=Math.max(1,viewport.width-this.viewInset);
+      const freeRight=Math.max(1,viewport.width-this.insetRight);
+      const freeWidth=freeRight;
       const inView=new Set(step.poses.filter(p=>{
         const point=this.worldToScreen(p.x,p.y);
-        return point.x>=0&&point.x<freeWidth&&point.y>=0&&point.y<viewport.height;
+        if(point.x<0||point.x>=viewport.width||point.y<0||point.y>=viewport.height)return false;
+        const fr=this.folioRect;
+        if(fr && point.x>=fr.x && point.x<=fr.x+fr.width && point.y>=fr.y && point.y<=fr.y+fr.height)return false;
+        return true;
       }).map(p=>p.agentId));
       const bubbles = extractSpeechBubbles(
         this.indexedDialogueEvents,
@@ -958,7 +981,7 @@ export function createCampusPhaserScene(
           && (label.kind !== 'arena' || !overview)
           && (label.kind !== 'spot' || showSpotLabels || label.noteCount > 0 || pinned);
         const box = estimateArenaLabelBox(label.text, compactZoom);
-        const inView = pt.x >= box.width/2 && pt.x <= freeWidth-box.width/2
+        const inView = pt.x >= box.width/2 && pt.x <= freeRight - box.width/2
           && pt.y >= box.height/2 && pt.y <= vh-box.height/2;
         const obscures = kindVisible && inView && !pinned && (label.kind === 'spot' || label.kind === 'arena') && !label.noteCount
           && people.some(person => Math.abs(pt.x - person.x) < 16 + box.width/2
@@ -986,7 +1009,7 @@ export function createCampusPhaserScene(
       const visibleNameplateInputs = [];
       for (const [index, pose] of step.poses.entries()) {
         const pt = people[index];
-        const visible = pt.x >= 0 && pt.x <= freeWidth && pt.y >= 0 && pt.y <= vh + 18;
+        const visible = pt.x >= 0 && pt.x <= vw && pt.y >= 0 && pt.y <= vh + 18;
         if (visible) arenaObstacles.push({ x: pt.x - 9, y: pt.y - 23, width: 18, height: 23 });
         const summary = agentSummaryById.get(pose.agentId);
         const isHost = summary?.activity_role === 'host';
@@ -1018,7 +1041,7 @@ export function createCampusPhaserScene(
 
       const nameplatePlacements = resolveNameplateLayout(
         visibleNameplateInputs,
-        { width: freeWidth, height: vh },
+        { width: vw, height: vh },
         arenaObstacles,
       );
       const nameplateById = new Map(nameplatePlacements.map((p) => [p.agentId, p]));
@@ -1071,10 +1094,11 @@ export function createCampusPhaserScene(
 
       const placements = resolveBubbleLayout(
         bubbleInputs.map((entry) => entry.input),
-        { width: freeWidth, height: vh },
+        { width: vw, height: vh },
         [...nameplatePlacements.map((placement) => placement.rect),
-          ...(this.game.canvas.closest('.game')?[{x:0,y:0,width:freeWidth,height:72},
-            {x:0,y:vh-(bridge.replayDrive?145:64),width:freeWidth,height:bridge.replayDrive?145:64}]:[])],
+          ...(this.folioRect ? [{ x: this.folioRect.x - 6, y: this.folioRect.y - 6, width: this.folioRect.width + 12, height: this.folioRect.height + 12 }] : []),
+          ...(this.game.canvas.closest('.game')?[{x:0,y:0,width:vw,height:72},
+            {x:0,y:vh-(bridge.replayDrive?145:64),width:vw,height:bridge.replayDrive?145:64}]:[])],
       );
       const bubbleById = new Map(bubbleInputs.map((entry) => [entry.bubble.id, entry]));
 

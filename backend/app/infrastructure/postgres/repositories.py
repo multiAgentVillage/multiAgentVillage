@@ -29,7 +29,7 @@ from app.domain.memento import WorldMemento
 from app.domain.run_states import RunStatus
 from app.domain.world import ActivityRuntime, AgentRuntime, ExecutionContext, LocationRuntime, World
 from app.infrastructure.postgres.models import (
-    Activity, AgentState, CommandRecord, EventRecord, LocationState, OutboxRecord, Run,
+    Activity, AgentState, CommandRecord, DecisionJob, EventRecord, LocationState, OutboxRecord, Run,
 )
 from app.infrastructure.postgres.snapshots import PostgresSnapshotStore
 
@@ -333,6 +333,26 @@ class PostgresWorldRepository:
         world.clear_dirty()
 
 
+def rejection_timing(context: dict, actor: AgentState, now: int) -> dict:
+    """Signed simulation milliseconds. Crossing a deadline alone does not establish causality."""
+    observed = context.get("current_action") or context.get("ongoing_action") or {}
+    at = context.get("sim_time_ms")
+    end = observed.get("ends_at_ms")
+    return {
+        "trigger": context.get("trigger_event_type"), "context_seq": context.get("context_event_seq"),
+        "observed_ms": at, "rejected_ms": now,
+        "elapsed_ms": now - at if type(at) is int else None,
+        "observed_action_id": observed.get("action_id"), "observed_action": observed.get("type"),
+        "observed_end_ms": end,
+        "remaining_at_observation_ms": end - at if type(end) is int and type(at) is int else None,
+        "remaining_at_rejection_ms": end - now if type(end) is int else None,
+        "current_action_id": actor.action_id, "current_action": actor.action_type,
+        "current_end_ms": actor.action_ends_at_ms,
+        "action_changed": observed.get("action_id") != actor.action_id,
+        "observed_plan_version": context.get("agent_plan_version"), "current_plan_version": actor.plan_version,
+    }
+
+
 class PostgresCommandRepository:
     def __init__(self, session: AsyncSession) -> None:
         self.session = session
@@ -378,6 +398,19 @@ class PostgresCommandRepository:
         record.result_event_id = receipt.result_event_ids[0] if receipt.result_event_ids else None
         record.rejection_reason = receipt.reason
         record.processed_at = datetime.now(timezone.utc)
+        if (receipt.status == CommandStatus.REJECTED and record.type == CommandKind.PROPOSE_ACTION
+                and record.request_id.startswith("proposal:")):
+            # The UoW holds the run lock. Read the exact state used for validation, before
+            # any completion can be processed. Do not modify the event or command payload.
+            job = await self.session.get(DecisionJob, record.request_id.removeprefix("proposal:"))
+            if (job and job.run_id == record.run_id
+                    and (job.result or {}).get("proposal_command_id") == record.command_id):
+                actor = await self.session.get(AgentState, (job.run_id, job.agent_id))
+                run = await self.session.get(Run, job.run_id)
+                context = job.input_context.get("context")
+                if actor and run and isinstance(context, dict):
+                    timing = rejection_timing(context, actor, run.sim_time_ms)
+                    job.result = {**job.result, "rejection_timing": timing}
         await self.session.flush()
 
 

@@ -11,6 +11,7 @@ from app.cognition.memory import MemoryRetriever
 from app.infrastructure.postgres.budget import PostgresBudgetCoordinator
 from app.infrastructure.postgres.rule_context import PostgresMemoryStore, PostgresRuleContextReader
 from app.infrastructure.postgres.rule_jobs import PostgresRuleJobStore
+from app.infrastructure.redis.diagnostics import OutputSamples
 from app.infrastructure.providers.model import (
     OpenAICompatibleEmbeddingAdapter, OpenAICompatibleProviderAdapter,
 )
@@ -22,7 +23,7 @@ def build_cognition_loops(resources: Resources, *, adapter: OpenAICompatibleProv
     settings = resources.settings
     sessions = resources.sessions
     memory_store = PostgresMemoryStore(sessions)
-    budget = PostgresBudgetCoordinator(sessions)
+    budget = PostgresBudgetCoordinator(sessions, samples=OutputSamples(resources.redis))
 
     llm_adapter: OpenAICompatibleProviderAdapter | None = None
     preferred_strategy: LLMDecisionStrategy | None = None

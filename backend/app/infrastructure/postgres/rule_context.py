@@ -448,6 +448,7 @@ class PostgresRuleContextReader:
                     )).all()
                     history = tuple(
                         ConversationTurnView(
+                            source_event_id=rec.event_id,
                             speaker=profiles.get(rec.payload.get("from_agent_id", ""), {}).get(
                                 "name", rec.payload.get("from_agent_id", "")
                             ),

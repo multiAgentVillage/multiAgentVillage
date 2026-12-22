@@ -56,30 +56,55 @@ export class GardenScene {
 
   private buildLamp(x:number,y:number){
     const post=this.scene.add.graphics().setPosition(x,y).setDepth(100+y);
-    // Coordinates are in native 2px units, referenced from the iron foot.
+    // Coordinates are in native 2px units, referenced from the stone plinth foot.
     const rect=(c:number,left:number,top:number,w:number,h:number)=>
       post.fillStyle(c).fillRect(left*2,top*2,w*2,h*2);
-    // Warm limestone grey with a lighter sunlit edge.
-    const rim=0x78766e, stone=0xaaa79b, glint=0xcac6b8, trim=0x928f84;
-    post.fillStyle(0x675849,.17).fillEllipse(2,0,24,7);
-    rect(rim,-2,-21,4,20);
-    rect(stone,-2,-20,3,17);
-    rect(glint,-1,-19,1,16);
-    rect(rim,-4,-3,8,3);
-    rect(stone,-3,-3,6,2);
-    rect(glint,-3,-3,4,1);
-    rect(trim,-2,-6,4,1);
-    rect(rim,-5,-31,10,11);
-    rect(trim,-4,-30,8,9);
-    rect(0xffe3a6,-3,-29,6,7);
-    rect(0xfff1ce,-2,-29,2,6);
-    rect(rim,-7,-32,14,2);
-    rect(stone,-6,-32,12,1);
-    rect(stone,-5,-34,10,2);
-    rect(glint,-4,-34,5,1);
-    rect(rim,-3,-35,6,1);
-    rect(trim,-1,-37,2,2);
-    rect(trim,-3,-20,6,1);
+    // Match Hana Caraka's signature #2f3b3d 1-native-px outline and bridge limestone ramp.
+    const ink=0x2f3b3d, shade=0x6f7372, stone=0x9fa19b, glint=0xc9c6bc;
+    const warm=0xf0c774, glass=0xffe6a8, core=0xfff5d6;
+    post.fillStyle(0x2d3a38,.22).fillEllipse(0,2,26,8);
+    // Unbroken #2f3b3d outer silhouette
+    rect(ink,-2,-38,4,3);
+    rect(ink,-5,-36,10,3);
+    rect(ink,-7,-34,14,3);
+    rect(ink,-5,-32,10,12);
+    rect(ink,-4,-21,8,3);
+    rect(ink,-2,-19,4,15);
+    rect(ink,-3,-6,6,3);
+    rect(ink,-5,-4,10,4);
+    // Finial & stepped stone roof fills
+    rect(glint,-1,-37,1,1);
+    rect(stone,0,-37,1,1);
+    rect(glint,-4,-35,4,1);
+    rect(stone,0,-35,3,1);
+    rect(shade,3,-35,1,1);
+    rect(stone,-4,-34,8,1);
+    rect(glint,-6,-33,5,1);
+    rect(stone,-1,-33,5,1);
+    rect(shade,4,-33,2,1);
+    // Lantern housing mullions & glowing glass
+    rect(stone,-4,-31,1,10);
+    rect(shade,3,-31,1,10);
+    rect(shade,-3,-31,6,1);
+    rect(warm,-3,-30,6,8);
+    rect(glass,-3,-29,6,6);
+    rect(core,-2,-29,3,5);
+    rect(shade,-3,-22,6,1);
+    // Neck collar, shaft & stepped plinth fills
+    rect(glint,-3,-20,3,1);
+    rect(stone,0,-20,2,1);
+    rect(shade,2,-20,1,1);
+    rect(shade,-1,-19,2,2);
+    rect(glint,-1,-17,1,12);
+    rect(stone,0,-17,1,12);
+    rect(glint,-2,-5,2,1);
+    rect(stone,0,-5,2,1);
+    rect(shade,-2,-4,4,1);
+    rect(glint,-4,-3,4,1);
+    rect(stone,0,-3,3,1);
+    rect(shade,3,-3,1,1);
+    rect(stone,-4,-2,7,1);
+    rect(shade,3,-2,1,1);
   }
 
   draw(run:RunState,poses:ResolvedAgentPose[],ms:number,delta:number){
