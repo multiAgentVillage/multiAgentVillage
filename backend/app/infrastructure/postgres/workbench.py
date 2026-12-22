@@ -20,6 +20,7 @@ from app.domain.campus_world import normalize_schedule_item
 from app.domain.commands import CommandReceipt
 from app.domain.movement import action_position
 from app.domain.run_states import RunStatus
+from app.infrastructure.postgres.player_view import player_view
 from app.infrastructure.postgres.models import (
     AgentState, CommandRecord, DecisionJob, EventRecord, LocationState, Memory,
     ModelCall, OutboxRecord, Run,
@@ -153,7 +154,7 @@ def agent_view(row: AgentState, profile: dict, location: LocationState | None,
             if arena_id is None:
                 arena_id = row.action_payload.get("arena_id")
     tier = profile.get("tier", "core")
-    if tier not in ("core", "background"):
+    if tier not in ("core", "background", "player"):
         tier = "core"
     return AgentView(
         **routine_view(row),
@@ -284,10 +285,12 @@ class PostgresWorkbenchQueries:
                 else None
             )
             options = settings_for(config)
+            objects = load_objects(run.world_objects) if run.world_objects else {}
             view = RunView(
+                player=player_view(config, agents, objects, run.sim_time_ms),
                 object_settings=options if options.enabled else None,
                 # Keep any pre-settings developer snapshots inspectable read-only.
-                world_objects=object_views(load_objects(run.world_objects)) if run.world_objects else (),
+                world_objects=object_views(objects) if objects else (),
                 campus_clock=clock_for(config),
                 campus_time=clock.format(run.sim_time_ms) if (clock := clock_for(config)) else None,
                 **summary(run).model_dump(),
@@ -407,7 +410,7 @@ class PostgresWorkbenchQueries:
             config_agents = config.get("agents") or ()
             core_count = sum(
                 1 for item in config_agents
-                if isinstance(item, dict) and item.get("tier", "core") != "background"
+                if isinstance(item, dict) and item.get("tier", "core") == "core"
             )
             bg_count = sum(
                 1 for item in config_agents

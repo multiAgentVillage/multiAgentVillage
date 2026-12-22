@@ -198,13 +198,13 @@ def compress_tile_path(manifest: GridMapManifest, tiles: list[tuple[int, int]]) 
 def grid_route(
     manifest: GridMapManifest,
     start_tile: tuple[int, int],
-    target_location_id: str,
+    target_location_id: str | None,
     *,
     target_tile: tuple[int, int] | None = None,
 ) -> list[dict] | None:
     """Compute a single compressed ActionSegment via deterministic orthogonal A*."""
-    spot = manifest.spot(target_location_id)
-    if spot is None:
+    spot = manifest.spot(target_location_id) if target_location_id else None
+    if spot is None and (target_location_id is not None or target_tile is None):
         return None
     goal = target_tile if target_tile is not None else (spot.tile.x, spot.tile.y)
     tiles = grid_astar(manifest, start_tile, goal)
@@ -260,13 +260,13 @@ def redirect_grid_route(
     manifest: GridMapManifest,
     action: dict,
     sim_time_ms: int,
-    target_location_id: str,
+    target_location_id: str | None,
     *,
     target_tile: tuple[int, int] | None = None,
 ) -> list[dict] | None:
     """Reroute from an in-flight position without visual jumps or corner clipping."""
-    spot = manifest.spot(target_location_id)
-    if spot is None:
+    spot = manifest.spot(target_location_id) if target_location_id else None
+    if spot is None and (target_location_id is not None or target_tile is None):
         return None
     if sim_time_ms >= action["ends_at_ms"]:
         segments = action.get("segments") or []

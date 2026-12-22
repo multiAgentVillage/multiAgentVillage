@@ -211,7 +211,7 @@ def _agent_view(
                 arena_id = agent.action_payload.get("arena_id")
 
     tier = profile.get("tier", "core")
-    if tier not in ("core", "background"):
+    if tier not in ("core", "background", "player"):
         tier = "core"
     return AgentView(
         **routine_view(agent),

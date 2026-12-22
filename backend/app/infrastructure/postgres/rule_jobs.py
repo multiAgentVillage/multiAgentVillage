@@ -10,6 +10,7 @@ from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from sqlalchemy.orm import aliased
 
+from app.domain.player import player_id
 from app.application.rule_jobs import JobClaim
 from app.cognition.observers import RuleDecisionObserver
 from app.cognition.perception import MEMORY_EVENTS
@@ -243,7 +244,8 @@ class PostgresRuleJobStore:
         if event.type in (EventType.AGENT_OBSERVED, EventType.OBJECT_OBSERVED):
             if event.type == EventType.OBJECT_OBSERVED and not settings_for(run.config_snapshot).reacts:
                 return []
-            if event.type == EventType.AGENT_OBSERVED and not _is_hybrid_v3(run):
+            if (event.type == EventType.AGENT_OBSERVED and not _is_hybrid_v3(run)
+                    and not player_id(run.config_snapshot)):
                 return []
             aid = event.payload.get("agent_id")
             if not isinstance(aid, str) or not aid:
@@ -252,6 +254,8 @@ class PostgresRuleJobStore:
         return []
 
     async def _event_task(self, session: AsyncSession, run: Run, actor: AgentState, event: DomainEvent) -> bool:
+        if actor.agent_id == player_id(run.config_snapshot):
+            return False
         if sleeping(actor) or event.seq <= actor.plan.get("sleep_through_seq", -1):
             logger.info("sleep_suppressed agent=%s event=%s", actor.agent_id, event.type)
             return False
@@ -354,6 +358,8 @@ class PostgresRuleJobStore:
         self, session: AsyncSession, run: Run, actor: AgentState, event: DomainEvent,
         key: str, context: dict, *, merge: bool,
     ) -> bool:
+        if actor.agent_id == player_id(run.config_snapshot):
+            return False
         job_id = f"job-{uuid4().hex}"
         values = dict(
             job_id=job_id, task_key=key, run_id=run.run_id, agent_id=actor.agent_id,
@@ -424,6 +430,8 @@ class PostgresRuleJobStore:
                     ~_partner_speaking_to(run_id, AgentState.agent_id),
                 ).order_by(AgentState.agent_id))).all()
                 for actor in actors:
+                    if actor.agent_id == player_id(run.config_snapshot):
+                        continue
                     if sleeping(actor) or (actor.action_id and actor.action_ends_at_ms <= run.sim_time_ms):
                         continue
                     if _in_active_conversation(actor, run.sim_time_ms):
@@ -475,6 +483,10 @@ class PostgresRuleJobStore:
                 if job is None or job.status not in ACTIVE:
                     continue
                 now = await session.scalar(select(func.clock_timestamp()))
+                if job.agent_id == player_id(run.config_snapshot):
+                    self._cancel(job, now, "player_controlled")
+                    reclaimed_targets.append((run_id, job_id))
+                    continue
                 if job.run_epoch != run.run_epoch:
                     self._cancel(job, now, "stale_epoch")
                     reclaimed_targets.append((run_id, job_id))
@@ -605,6 +617,9 @@ class PostgresRuleJobStore:
             if owned is None:
                 return False
             run, job, now = owned
+            if job.agent_id == player_id(run.config_snapshot) or proposal.source == "human":
+                self._cancel(job, now, "player_controlled")
+                return False
             if context.campus_clock and run.status != "RUNNING":
                 self._cancel(job, now, "run_paused")
                 return False
@@ -632,7 +647,7 @@ class PostgresRuleJobStore:
                 )
 
             item = effective_context.next_schedule()
-            if (proposal.routine_step or proposal.continue_current
+            if (proposal.action == ActionType.TALK or proposal.routine_step or proposal.continue_current
                     or proposal.action in (ActionType.PICK_UP, ActionType.PLACE)):
                 schedule_id = None
             elif proposal.source == "rule":

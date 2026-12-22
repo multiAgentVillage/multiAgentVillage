@@ -15,7 +15,7 @@ export interface AgentConfig {
   goals: string[];
   initial_location_id: string;
   schedule: ScheduleItem[];
-  tier?: 'core' | 'background';
+  tier?: 'core' | 'background' | 'player';
   sprite_key?: string;
   initial_memories?: string[];
   relationships?: Record<string, string>;

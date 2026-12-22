@@ -28,7 +28,7 @@ const priorityNames: Record<'high' | 'normal' | 'low', string> = { high: '高', 
 const priorityColors: Record<'high' | 'normal' | 'low', string | undefined> = { high: 'volcano', normal: 'blue', low: undefined };
 
 type AgentStatusFilter = 'all' | 'talking' | 'moving' | 'activity' | 'idle';
-type AgentTierFilter = 'all' | 'core' | 'background';
+type AgentTierFilter = 'all' | 'core' | 'background' | 'player';
 type TimelineFilter = 'objects' | 'all' | 'dialogue' | 'notice' | 'movement' | 'rejected';
 
 const TIMELINE_PAGE_SIZE = 100;
@@ -50,7 +50,8 @@ function agentStatusKind(agent: AgentSummary): Exclude<AgentStatusFilter, 'all'>
 }
 
 function agentLocation(run: RunState, agent: AgentSummary) {
-  if (agent.action) return `前往${locationLabel(run, agent.action.to_location_id)}`;
+  if (agent.action) return agent.action.to_location_id ? `前往${locationLabel(run, agent.action.to_location_id)}` : '前往选中位置';
+  if (agent.tier === 'player' && !agent.location_id && !agent.chatting_with) return agent.arena_id ?? '校园内';
   if (agent.chatting_with) return `与${agentNameById(run, agent.chatting_with)}交谈`;
   if (agent.activity_description) return agent.activity_description;
   if (!agent.location_id && run.status === 'FINISHED' && agent.position) return '途中停止';
@@ -98,7 +99,10 @@ function eventDescription(event: DomainEvent, run: RunState) {
     const where = typeof payload.tile_x === 'number' ? ` · 格位 (${payload.tile_x}, ${payload.tile_y})` : '';
     return `${agent ?? '观察者'}${verb}「${payload.name}」${where}`;
   }
-  const location = (key: string) => typeof payload[key] === 'string' ? locationLabel(run, payload[key]) : '—';
+  const location = (key: string) => {
+    const id = payload[key];
+    return typeof id === 'string' ? locationLabel(run, id) : '—';
+  };
   if (event.type === 'ActionStarted') {
     const actionType = typeof payload.type === 'string' ? payload.type : 'MOVE';
     if (actionType === 'TALK') {
@@ -112,6 +116,7 @@ function eventDescription(event: DomainEvent, run: RunState) {
       const emoji = typeof payload.emoji === 'string' && payload.emoji ? `${payload.emoji} ` : '';
       return `${agent ?? '角色'}开始${emoji}${desc}。`;
     }
+    if (Array.isArray(payload.target_tile)) return `${agent ?? '玩家'}前往格子（${payload.target_tile.join('，')}）。`;
     return payload.replaces_action_id
       ? `${agent ?? '角色'}从途中改道前往${location('to_location_id')}。`
       : `${agent ?? '角色'}从${location('from_location_id')}前往${location('to_location_id')}。`;
@@ -120,7 +125,8 @@ function eventDescription(event: DomainEvent, run: RunState) {
     const actionType = typeof payload.type === 'string' ? payload.type : '行动';
     return `${agent ?? '角色'}结束了 ${actionType}（位于${location('location_id')}）。`;
   }
-  if (event.type === 'AgentArrived') return `${agent ?? '角色'}抵达${location('location_id')}。`;
+  if (event.type === 'AgentArrived') return payload.location_id == null
+    ? `${agent ?? '玩家'}抵达选中位置。` : `${agent ?? '角色'}抵达${location('location_id')}。`;
   if (event.type === 'AgentObserved') {
     const seen = Array.isArray(payload.observed_agent_ids) ? payload.observed_agent_ids.length : 0;
     return `${agent ?? '角色'}观察到周边 ${seen} 名角色。`;
@@ -477,7 +483,8 @@ export function Workbench({ runId }: { runId: string }) {
   const confirmationEvents = isReplay ? [] : confirmationEventsFromFeed(events.data);
   const selectedGoal = selected?.current_goal;
   const coreCount = run.agents.filter((a) => (a.tier ?? 'core') === 'core').length;
-  const bgCount = run.agents.length - coreCount;
+  const bgCount = run.agents.filter(a => a.tier === 'background').length;
+  const hasPlayer = run.agents.some(a => a.tier === 'player');
   const notableLocations = run.locations.filter((loc) => !loc.is_open || (loc.notes && loc.notes.length > 0));
   const displayedLocations = showAllLocations || run.locations.length <= 8
     ? run.locations
@@ -530,7 +537,7 @@ export function Workbench({ runId }: { runId: string }) {
             <span>参与角色</span>
             <strong>
               {run.agents.length}
-              <small>{bgCount > 0 ? `名（${coreCount}核/${bgCount}背）` : '名'}</small>
+              <small>{hasPlayer ? `名（${coreCount}核/${bgCount}背/1玩家）` : bgCount > 0 ? `名（${coreCount}核/${bgCount}背）` : '名'}</small>
             </strong>
           </div>
           <div>
@@ -632,7 +639,7 @@ export function Workbench({ runId }: { runId: string }) {
                   onChange={(event) => setAgentQuery(event.target.value)}
                 />
                 <div className="agent-filter-selects">
-                  {bgCount > 0 && (
+                  {(bgCount > 0 || hasPlayer) && (
                     <Select
                       size="small"
                       data-testid="agent-tier-filter"
@@ -644,6 +651,7 @@ export function Workbench({ runId }: { runId: string }) {
                       options={[
                         { value: 'all', label: `全部层级(${run.agents.length})` },
                         { value: 'core', label: `核心(${coreCount})` },
+                        ...(hasPlayer ? [{ value: 'player' as const, label: '玩家' }] : []),
                         { value: 'background', label: `背景(${bgCount})` },
                       ]}
                     />
@@ -747,7 +755,7 @@ export function Workbench({ runId }: { runId: string }) {
                 </Button>
               }>
               <dl>
-                <div><dt>层级</dt><dd>{selected.tier === 'background' ? '背景角色（规则优先）' : '核心角色（混合模型）'}</dd></div>
+                <div><dt>层级</dt><dd>{selected.tier === 'player' ? '玩家（手动控制）' : selected.tier === 'background' ? '背景角色（规则优先）' : '核心角色（混合模型）'}</dd></div>
                 <div><dt>位置</dt><dd>{agentLocation(run, selected)}</dd></div>
                 {selected.arena_id && <div><dt>所在区域</dt><dd>{selected.arena_id}</dd></div>}
                 <div><dt>当前目标</dt><dd>{locationLabel(run, selectedGoal)}</dd></div>

@@ -97,7 +97,7 @@ class DialogueConfig(ContractModel):
 
 
 class AgentV3Config(AgentConfig):
-    tier: Literal["core", "background"] = "core"
+    tier: Literal["core", "background", "player"] = "core"
     sprite_key: Annotated[StrictStr, Field(min_length=1, max_length=64)] = "default"
     initial_memories: Annotated[
         tuple[Annotated[StrictStr, Field(min_length=1, max_length=300)], ...],
@@ -218,6 +218,11 @@ def _validate_v3(config: dict) -> dict:
     except MapNotFoundError as error:
         raise ConfigurationError("指定的静态地图不存在", ("map_id",)) from error
 
+    players = [a for a in result["agents"] if a["tier"] == "player"]
+    if any(not a["name"].strip() for a in players):
+        raise ConfigurationError("玩家姓名不能为空", ("agents",))
+    if len(players) > 1 or any(a["schedule"] for a in players):
+        raise ConfigurationError("仅支持一名玩家，玩家不能设置自动日程", ("agents",))
     spots = manifest.spot_map()
     locations = _unique(result["locations"], "location_id", "locations")
     _unique(result["agents"], "agent_id", "agents")

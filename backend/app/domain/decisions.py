@@ -115,8 +115,8 @@ class ActionSegment(ContractModel):
 class CurrentMoveAction(ContractModel):
     action_id: Identifier
     type: Literal["MOVE"] = "MOVE"
-    from_location_id: Identifier
-    to_location_id: Identifier
+    from_location_id: Identifier | None
+    to_location_id: Identifier | None
     segments: tuple[ActionSegment, ...] = Field(min_length=1)
     started_at_ms: NonNegativeInt
     ends_at_ms: NonNegativeInt
@@ -169,6 +169,7 @@ class DecisionContext(ContractModel):
     trigger_event_id: Identifier | None = None
     trigger_summary: StrictStr | None = None
     simulation_mode: Literal["rule", "hybrid"] = "rule"
+    player_id: Identifier | None = None
     agent_tier: Literal["core", "background"] = "core"
     dialogue_max_turns: PositiveInt = 4
     dialogue_max_message_chars: PositiveInt = 160
@@ -206,13 +207,22 @@ class DecisionContext(ContractModel):
         return pending[0] if pending else None
 
 
+class PlayerObject(ContractModel):
+    name: StrictStr = Field(min_length=1, max_length=40)
+    description: StrictStr = Field(default="", max_length=240)
+    portable: StrictBool = True
+    visibility: Literal["public", "room"] = "public"
+
+
 class ActionProposal(ContractModel):
     agent_id: Identifier
     action: ActionType
     target: Identifier | None
     object_version: PositiveInt | None = None
     hide: StrictBool = False
-    source: Literal["model", "rule"]
+    source: Literal["model", "rule", "human"]
+    target_tile: tuple[NonNegativeInt, NonNegativeInt] | None = None
+    new_object: PlayerObject | None = None
     summary: StrictStr
     memory_refs: tuple[Identifier, ...] = ()
     # --- v3 optional fields (defaults preserve full W2 compatibility) ---

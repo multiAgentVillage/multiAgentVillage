@@ -2,6 +2,7 @@
 from typing import Protocol
 
 from app.domain.routine import routine
+from app.domain.player import player_dialogue
 from app.domain.world_objects.reaction import object_reaction
 from app.domain.decisions import ActionProposal, ActionType, DecisionContext
 
@@ -12,6 +13,8 @@ class DecisionStrategy(Protocol):
 
 class RuleDecisionStrategy:
     async def decide(self, context: DecisionContext) -> ActionProposal:
+        if dialogue := player_dialogue(context):
+            return dialogue
         item = context.next_schedule()
         clock = context.campus_clock
         if context.world_objects and (reaction := object_reaction(context)):

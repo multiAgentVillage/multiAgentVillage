@@ -1,3 +1,4 @@
+import { tileAt } from '../../player/controls.ts';
 import type Phaser from 'phaser';
 import { ObjectRenderer } from '../../world-objects/ObjectRenderer.ts';
 import type { MapPublicView } from '../../../api/maps.ts';
@@ -50,7 +51,7 @@ export interface OverlayContentSnapshot {
     activityDescription: string | null;
     selected: boolean;
     spriteKey: string;
-    tier: 'core' | 'background';
+    tier: 'core' | 'background' | 'player';
   }>;
   bubbles: SpeechBubbleModel[];
   labels: MapLabelModel[];
@@ -72,6 +73,7 @@ export interface SceneBridge {
   replayDrive?: ReplayDrive;
   motionEngine: CampusMotionEngine;
   pickingObject?: boolean;
+  onWalk?: (x: number, y: number) => void;
   onObjectTile?: (x: number, y: number) => void;
   onSelectAgent: (agentId: string) => void;
   onUserPanBreakFollow: () => void;
@@ -600,9 +602,15 @@ export function createCampusPhaserScene(
       const stopDrag = () => {
         this.isDragging = false;
       };
-      this.input.on('pointerup', (p: Phaser.Input.Pointer) => {
+      this.input.on('pointerup', (p: Phaser.Input.Pointer, hits: unknown[] = []) => {
         const info = bridge.mapInfo;
-        if (info && this.isDragging && !this.didDrag && bridge.onObjectTile) {
+        if (info && this.isDragging && !this.didDrag && bridge.onWalk && !bridge.pickingObject) {
+          if (hits.length === 0 && p.button === 0) {
+            const world = cam.getWorldPoint(p.x, p.y);
+            const tile = tileAt(world.x, world.y, info);
+            if (tile) bridge.onWalk(tile.x, tile.y);
+          }
+        } else if (info && this.isDragging && !this.didDrag && bridge.onObjectTile) {
           const world = cam.getWorldPoint(p.x, p.y);
           const tile = this.objectRenderer?.hit(world.x, world.y, bridge.pickingObject);
           if (tile) bridge.onObjectTile(tile.x, tile.y);
@@ -988,7 +996,7 @@ export function createCampusPhaserScene(
         const nameplateVisible = !compactZoom
           || bridge.showAllNameplates
           || pose.selected
-          || pose.tier === 'core'
+          || pose.tier !== 'background'
           || Boolean(pose.chattingWith);
         poseScreenMap.set(pose.agentId, { x: pt.x, y: pt.y, visible, nameplateVisible });
         if (visible && nameplateVisible) {
@@ -1002,7 +1010,7 @@ export function createCampusPhaserScene(
             selected: pose.selected,
             compact: compactZoom,
             hasOverheadBadge: Boolean(pose.emoji || pose.activityDescription),
-            priority: pose.chattingWith ? 2 : pose.tier === 'core' ? 1 : 0,
+            priority: pose.chattingWith ? 2 : pose.tier !== 'background' ? 1 : 0,
           });
         }
       }

@@ -234,7 +234,7 @@ export class CampusMotionEngine {
 
     for (const agent of activeFrame.agents) {
       const motion = activeFrame.motions.get(agent.agent_id);
-      const action = isMoveVisible(motion?.arriving, timeMs) ? motion.arriving : motion?.current;
+      const action = isMoveVisible(motion?.arriving, timeMs) ? motion?.arriving : motion?.current;
       const turn = motion?.turn && timeMs < motion.turn.endsOnDisplayMs ? motion.turn : undefined;
       const moving = Boolean(turn) || isMoveVisible(action, timeMs);
       const phase = computeSpritePhase(agent.location_id, moving, run.status, this.connected);

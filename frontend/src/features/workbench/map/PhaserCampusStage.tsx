@@ -21,6 +21,7 @@ interface PhaserCampusStageProps {
   showAllNameplates: boolean;
   cameraCommand: CameraCommand | null;
   replayDrive?: ReplayDrive;
+  onWalk?: SceneBridge['onWalk'];
   onObjectTile?: SceneBridge['onObjectTile'];
   pickingObject?: boolean;
   onSelectAgent: (agentId: string) => void;
@@ -49,6 +50,7 @@ export function PhaserCampusStage({
   cameraCommand,
   replayDrive,
   onObjectTile,
+  onWalk,
   pickingObject,
   onSelectAgent,
   onUserPanBreakFollow,
@@ -107,6 +109,7 @@ export function PhaserCampusStage({
   bridge.showAllNameplates = showAllNameplates;
   bridge.pendingCommand = cameraCommand;
   bridge.replayDrive = replayDrive;
+  bridge.onWalk = onWalk;
   bridge.onObjectTile = onObjectTile;
   bridge.pickingObject = pickingObject;
   bridge.onSelectAgent = onSelectAgent;

@@ -67,7 +67,7 @@ class LocationView(ContractModel):
 
 
 class LastDecisionView(ContractModel):
-    source: Literal["rule", "model"]
+    source: Literal["rule", "model", "human"]
     action: Literal["MOVE", "TALK", "WAIT", "JOIN_ACTIVITY", "PICK_UP", "PLACE"]
     target: Identifier | None
     summary: str
@@ -100,7 +100,7 @@ class AgentView(ContractModel):
     last_decision: LastDecisionView | None
     decision_status: DecisionStatus = Field(default_factory=DecisionStatus)
     sprite_key: str = "default"
-    tier: Literal["core", "background"] = "core"
+    tier: Literal["core", "background", "player"] = "core"
     arena_id: str | None = None
     emoji: str | None = None
     activity_description: str | None = None
@@ -166,7 +166,21 @@ class RunMetricsView(ContractModel):
     redis_available: bool = True
 
 
+class PlayerView(ContractModel):
+    agent_id: Identifier
+    nearby: tuple[Identifier, ...]
+    pickup: tuple[Identifier, ...]
+    conversation_id: Identifier | None = None
+    last_speaker_id: Identifier | None = None
+    locked_until_ms: NonNegativeInt | None = None
+    speaking: bool = False
+    ended: bool = False
+    busy: bool = False
+    message_limit: PositiveInt = 160
+
+
 class RunView(RunSummary):
+    player: PlayerView | None = None
     object_settings: ObjectSettings | None = None
     world_objects: tuple[ObjectView, ...] = ()
     replay_schedules: dict[str, list[dict]] | None = None

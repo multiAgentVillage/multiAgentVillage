@@ -22,10 +22,10 @@ def experience_row(config: dict, event: DomainEvent) -> dict | None:
     agent_id = event.payload["agent_id"]
     kind = info.get("activity_kind") or info["type"]
     start, end = info["started_at_ms"], info["ended_at_ms"]
-    location = info.get("location_id")
+    location = info.get("location_id") or "校园中"
     interrupted = event.type == EventType.ACTION_INTERRUPTED
     if kind == "MOVE":
-        origin, goal = info["from_location_id"], info["to_location_id"]
+        origin, goal = info["from_location_id"] or "校园中", info["to_location_id"] or "校园中"
         subject = f"从{origin}前往{goal}" if interrupted else f"从{origin}抵达{goal}"
     elif kind == "TALK":
         subject = f"在{location}参与交谈"

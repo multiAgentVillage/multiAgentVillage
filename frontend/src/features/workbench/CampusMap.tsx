@@ -4,6 +4,8 @@ import type { ReactNode } from 'react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { getMap, type MapPublicView } from '../../api/maps';
 import { activeSpots, groupsForMap } from './map/campus-layout';
+import { PlayerPanel } from '../player/PlayerPanel';
+import { usePlayer } from '../player/usePlayer';
 import { useObjectPanel } from '../world-objects/useObjectPanel';
 import { CampusDirectory } from './map/CampusDirectory';
 import './map/campus-atlas.css';
@@ -167,20 +169,41 @@ export function CampusMap({ run, events = emptyEvents, connected, selected, onSe
     setZoomPercent(Math.round(zoom * 100));
   }, []);
 
-  const selectedAgentName = run.agents.find((agent) => agent.agent_id === selected)?.name;
+  const player = usePlayer(run, connected, Boolean(replayDrive || offline));
+  const playing = player.active && Boolean(info);
+  const playerId = playing ? player.me?.agent_id : undefined;
+  useEffect(() => {
+    if (!playerId) return;
+    setFollowSelectedAgent(true);
+    dispatchCameraCommand('focus-selected');
+  }, [playerId, run.run_id, setFollowSelectedAgent, dispatchCameraCommand]);
+  const selectedId = playing ? player.me?.agent_id : selected;
+  const selectedAgentName = run.agents.find((agent) => agent.agent_id === selectedId)?.name;
+  function selectOnMap(id: string) {
+    if (playing) {
+      if (id === player.me?.agent_id) follow(id);
+      else player.select(id);
+    } else onSelect(id);
+  }
+  const enterPlayer = player.me && !playing && info && !replayDrive && !offline
+    ? <Button size="small" type="primary" onClick={() => {
+        player.setWatching(false);
+        follow(player.me!.agent_id);
+      }}>{player.me.chatting_with ? '有人找你 · 返回玩家' : '进入玩家模式'}</Button>
+    : null;
   const hasBackgroundAgents = run.agents.some((agent) => agent.tier === 'background');
   const hasCoordinates = Boolean(mapId) || run.locations.some((location) => location.position);
   const frozen = replayDrive ? !replayDrive.playing : (run.status !== 'RUNNING' || !connected);
 
   const { controls: objects, picking, onObjectTile } = useObjectPanel(
-    run, offline ? undefined : info, objectEditing && !replayDrive && !offline && connected,
+    run, offline ? undefined : info, !playing && objectEditing && !replayDrive && !offline && connected,
   );
 
   const extraBadges = atlas && info ? (
-    <Space>{objects}<span className="atlas-size">{info.width_tiles} × {info.height_tiles} 格</span></Space>
+    <Space>{enterPlayer}{!playing && objects}<span className="atlas-size">{info.width_tiles} × {info.height_tiles} 格</span></Space>
   ) : (
     <Space size={6} wrap>
-      {objects}
+      {enterPlayer}{!playing && objects}
       {info && !replayDrive && <Button size="small" onClick={() => setOpen(true)}>专注地图</Button>}
       {replayDrive && <Tag color="purple">零 LLM 回放</Tag>}
       {mapId ? (
@@ -266,7 +289,7 @@ export function CampusMap({ run, events = emptyEvents, connected, selected, onSe
               run={run}
               mapInfo={info ?? null}
               connected={connected}
-              selectedAgentId={selected}
+              selectedAgentId={selectedId}
               events={events}
               previewEvents={previewBundle?.events ?? emptyEvents}
               previewEmojiOverrides={previewBundle?.emojiOverrides ?? emptyStringMap}
@@ -277,8 +300,9 @@ export function CampusMap({ run, events = emptyEvents, connected, selected, onSe
               cameraCommand={cameraCommand}
               replayDrive={replayDrive}
               pickingObject={picking}
-              onObjectTile={onObjectTile}
-              onSelectAgent={onSelect}
+              onWalk={playing && player.enabled ? player.walk : undefined}
+              onObjectTile={playing ? undefined : onObjectTile}
+              onSelectAgent={selectOnMap}
               onUserPanBreakFollow={handleUserPanBreakFollow}
               onFrameProjected={handleFrameProjected}
               onOverlayContentChange={setOverlayContent}
@@ -287,9 +311,11 @@ export function CampusMap({ run, events = emptyEvents, connected, selected, onSe
             <MapOverlayLayer
               ref={overlayRef}
               content={overlayContent}
-              onSelectAgent={onSelect}
+              onSelectAgent={selectOnMap}
               onContainerMetrics={handleContainerMetrics}
             />
+            {playing && player.me && <PlayerPanel key={run.run_id} run={run} events={events}
+              controls={player} focus={() => follow(player.me!.agent_id)} />}
           </div>
         </>
       )}

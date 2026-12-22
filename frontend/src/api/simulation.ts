@@ -86,8 +86,8 @@ export interface Route extends MoveSegment {
 export interface MoveAction {
   action_id: string;
   type: 'MOVE';
-  from_location_id: string;
-  to_location_id: string;
+  from_location_id: string | null;
+  to_location_id: string | null;
   segments: MoveSegment[];
   started_at_ms: number;
   ends_at_ms: number;
@@ -95,12 +95,12 @@ export interface MoveAction {
 }
 export interface DecisionStatus {
   status: 'idle' | 'pending' | 'running' | 'failed';
-  source: 'rule' | 'model';
+  source: 'rule' | 'model' | 'human';
   summary: string | null;
   error_code: string | null;
 }
 export interface Decision {
-  source: 'rule' | 'model';
+  source: 'rule' | 'model' | 'human';
   action: 'MOVE' | 'TALK' | 'WAIT' | 'JOIN_ACTIVITY' | 'PICK_UP' | 'PLACE';
   target: string | null;
   summary: string;
@@ -149,7 +149,7 @@ export interface AgentSummary {
   last_decision: Decision | null;
   decision_status: DecisionStatus | null;
   sprite_key?: string;
-  tier?: 'core' | 'background';
+  tier?: 'core' | 'background' | 'player';
   arena_id?: string | null;
   emoji?: string | null;
   activity_description?: string | null;
@@ -216,6 +216,7 @@ export interface RunMetrics {
 }
 
 export interface RunState extends RunSummary {
+  player?: import('../features/player/controls').PlayerView | null;
   object_settings?: ObjectSettings | null;
   world_objects?: WorldObject[];
   campus_clock?: CampusClock | null;

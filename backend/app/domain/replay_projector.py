@@ -559,6 +559,7 @@ def _handle_decision_recorded(state: ReplayWorldState, event: DomainEvent) -> No
     # CampusWorld keeps the action and plan version on a same-target MOVE.
     continuing_move = (
         decision["action"] == "MOVE" and agent.action_type == "MOVE"
+        and decision["source"] != "human"
         and decision["target"] == agent.action_payload.get("to_location_id")
     )
     if "plan_version" in payload:
@@ -666,7 +667,7 @@ def _handle_action_started(state: ReplayWorldState, event: DomainEvent) -> None:
         turn = int(payload.get("turn", 1)) if isinstance(payload.get("turn"), int) else 1
         ended = bool(payload.get("end_conversation", False))
         effective_end = agent.action_ends_at_ms if agent.action_ends_at_ms is not None else event.sim_time_ms + 4000
-        locked_until = effective_end if ended else effective_end + CONVERSATION_REPLY_GRACE_MS
+        locked_until = payload.get("locked_until_ms", effective_end if ended else effective_end + CONVERSATION_REPLY_GRACE_MS)
         agent.action_payload = {
             "target_agent_id": target_id,
             "conversation_id": conv_id,
@@ -757,7 +758,7 @@ def _handle_agent_arrived(state: ReplayWorldState, event: DomainEvent) -> None:
         return
     agent = state.agents[agent_id]
     location_id = payload.get("location_id")
-    if isinstance(location_id, str):
+    if isinstance(location_id, str) or ("location_id" in payload and location_id is None):
         agent.location_id = location_id
 
     if agent.action_id is not None and agent.action_type == "MOVE":
@@ -846,7 +847,7 @@ def _handle_action_interrupted(state: ReplayWorldState, event: DomainEvent) -> N
         started_at = agent.action_started_at_ms
         if isinstance(ends_at, int) and event.sim_time_ms >= ends_at:
             to_loc = agent.action_payload.get("to_location_id")
-            if isinstance(to_loc, str):
+            if isinstance(to_loc, str) or to_loc is None:
                 agent.location_id = to_loc
         elif (isinstance(started_at, int) and event.sim_time_ms > started_at) or agent.action_payload.get("replaces_action_id"):
             agent.location_id = None

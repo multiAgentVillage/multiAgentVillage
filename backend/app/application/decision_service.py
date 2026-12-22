@@ -70,7 +70,7 @@ def _merge_plan_into_context(
 
 class DecisionStatus(ContractModel):
     status: Literal["idle", "pending", "running", "failed"] = "idle"
-    source: Literal["rule", "model"] = "rule"
+    source: Literal["rule", "model", "human"] = "rule"
     summary: str | None = None
     error_code: str | None = None
 

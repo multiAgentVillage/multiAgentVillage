@@ -315,10 +315,11 @@ def assign_initial_agent_positions(
         grouped.setdefault(init_loc, []).append(agent_id)
 
     assigned: dict[str, dict[str, float | int | str | None]] = {}
+    players = {a.get("agent_id") for a in agents_cfg if isinstance(a, Mapping) and a.get("tier") == "player"}
     for loc_id, agent_ids in grouped.items():
         spot = spots[loc_id]
         slots = spot.effective_slots()
-        for idx, agent_id in enumerate(sorted(agent_ids)):
+        for idx, agent_id in enumerate(sorted(agent_ids, key=lambda aid: (aid in players, aid))):
             slot = slots[idx % len(slots)]
             center = manifest.tile_center(slot.x, slot.y)
             assigned[agent_id] = {

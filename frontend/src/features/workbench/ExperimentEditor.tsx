@@ -193,6 +193,25 @@ export function ExperimentEditor({ onRunCreated }: { onRunCreated: (run: RunSumm
 
   const v3MapId = draft?.config.schema_version === 3 ? draft.config.map_id : undefined;
   const isV3 = Boolean(v3MapId);
+  const playerIndex = draft?.agents.findIndex(item => item.tier === 'player') ?? -1;
+  function togglePlayer() {
+    if (!draft || draft.config.schema_version !== 3) return;
+    if (playerIndex >= 0) {
+      setDraft({ ...draft, agents: draft.agents.filter(item => item.tier !== 'player') });
+      setAgentIndex(0);
+    } else {
+      const spawn = draft.config.locations.find(l => l.location_id === 'dorm-303-beds')?.location_id
+        ?? draft.agents[0].initial_location_id;
+      const player: AgentDraft = {
+        agent_id: newRequestId(), tier: 'player', name: '新同学', initial_location_id: spawn,
+        sprite_key: 'student-18', biography: '由玩家控制的校园来访者', initial_memories: '',
+        interests: '', goals: '', schedule: [],
+      };
+      setDraft({ ...draft, agents: [...draft.agents, player] });
+      setAgentIndex(draft.agents.length);
+    }
+    setDirty(true);
+  }
   const morePresetItems: MenuProps['items'] = [
     { key: 'v3-town25', label: '25 人校园小镇（campus-grid-v1 · 混合）' },
     { key: 'v3-hybrid', label: '8 人经典混合演示（campus-grid-v1）' },
@@ -274,6 +293,17 @@ export function ExperimentEditor({ onRunCreated }: { onRunCreated: (run: RunSumm
             onChange={(event) => { const name = event.target.value; setDraft({ ...draft, name }); setDirty(true); }} />
         </Form.Item>
         {draft.config.schema_version === 3 && (
+          <Form.Item label="玩家角色" extra="额外加入一位玩家。可在角色列表修改姓名、外观和出生地点。">
+            <Space wrap>
+              <Button data-testid="toggle-player" disabled={locked || (playerIndex < 0 && draft.agents.length >= 50)}
+                onClick={togglePlayer}>{playerIndex < 0 ? '加入独立玩家' : '移除玩家'}</Button>
+              {playerIndex >= 0 && <Button type="link" onClick={() => setAgentIndex(playerIndex)}>
+                编辑玩家 · {draft.agents[playerIndex].name}
+              </Button>}
+            </Space>
+          </Form.Item>
+        )}
+        {draft.config.schema_version === 3 && (
           <ObjectSettingsEditor value={draft.config.world_objects} disabled={Boolean(locked)}
             onChange={world_objects => {
               if (draft.config.schema_version !== 3) return;
@@ -354,7 +384,7 @@ export function ExperimentEditor({ onRunCreated }: { onRunCreated: (run: RunSumm
               onChange={(index: number) => setAgentIndex(index)}
               options={draft.agents.map((item, index) => ({
                 value: index,
-                label: `${item.name}（${item.tier === 'background' ? '背景' : '核心'} · ${item.agent_id}）`,
+                label: `${item.name}（${item.tier === 'player' ? '玩家' : item.tier === 'background' ? '背景' : '核心'} · ${item.agent_id}）`,
               }))}
             />
           </Form.Item>
@@ -365,11 +395,17 @@ export function ExperimentEditor({ onRunCreated }: { onRunCreated: (run: RunSumm
             label: (
               <span data-testid={`edit-agent-${item.name}`}>
                 {item.name}
-                {isV3 && item.tier === 'core' ? ' ★' : ''}
+                {item.tier === 'player' ? ' · 玩家' : isV3 && item.tier === 'core' ? ' ★' : ''}
               </span>
             ),
           }))} />
         <div className="editor-fields">
+          {agent.tier === 'player' && (
+            <Form.Item label="玩家姓名" htmlFor="player-name" help={agentError('name')}>
+              <Input id="player-name" value={agent.name} maxLength={24} disabled={locked}
+                onChange={event => updateAgent({ name: event.target.value })} />
+            </Form.Item>
+          )}
           <Form.Item label="简介" htmlFor="agent-biography" help={agentError('biography')}>
             <Input.TextArea id="agent-biography" value={agent.biography} disabled={locked} autoSize={{ minRows: 2 }}
               onChange={(event) => updateAgent({ biography: event.target.value })} />
@@ -394,8 +430,8 @@ export function ExperimentEditor({ onRunCreated }: { onRunCreated: (run: RunSumm
                 <Select
                   id="agent-tier"
                   data-testid="agent-tier"
-                  value={agent.tier ?? 'core'}
-                  disabled={locked}
+                  value={agent.tier === 'player' ? '玩家（手动控制）' : agent.tier ?? 'core'}
+                  disabled={locked || agent.tier === 'player'}
                   virtual={false}
                   options={[
                     { value: 'core', label: '核心角色（core · 全程模型感知与自主行动）' },
@@ -448,7 +484,7 @@ export function ExperimentEditor({ onRunCreated }: { onRunCreated: (run: RunSumm
           </div>
         ))}
         <Space wrap>
-          <Button data-testid="schedule-add" disabled={locked} onClick={() => updateAgent({ schedule: [
+          <Button data-testid="schedule-add" disabled={locked || agent.tier === 'player'} onClick={() => updateAgent({ schedule: [
             ...agent.schedule, { schedule_id: null, at_sim_time_ms: 0, target_location_id: agent.initial_location_id },
           ] })}>添加日程</Button>
           <Button data-testid="save-experiment" type="primary" htmlType="submit" loading={busy === 'save'} disabled={Boolean(runAttempt || busy)}>

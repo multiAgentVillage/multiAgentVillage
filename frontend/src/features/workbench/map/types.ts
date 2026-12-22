@@ -15,7 +15,7 @@ export interface ResolvedAgentPose {
   emoji: string | null;
   activityDescription: string | null;
   chattingWith: string | null;
-  tier: 'core' | 'background';
+  tier: 'core' | 'background' | 'player';
   selected: boolean;
 }
 
