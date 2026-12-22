@@ -161,9 +161,31 @@ test('indexDialogueEvents filters recent dialogues and extractSpeechBubbles caps
 
   const capped = extractSpeechBubbles(indexed, agents, 11_000, {
     selectedAgentId: 'a1',
-    maxBubbles: MAX_CONCURRENT_BUBBLES,
+    maxBubbles: 4,
   });
+  assert.equal(MAX_CONCURRENT_BUBBLES,8);
+  assert.equal(extractSpeechBubbles(indexed,agents,11000,{inView:new Set(['a2'])})[0].agentId,'a2');
+  assert.equal(extractSpeechBubbles(indexed,agents,9999).length,0);
   assert.equal(capped.length, 4);
   const keptIds = new Set(capped.map((b) => b.agentId));
   assert.deepEqual(keptIds, new Set(['a1', 'a4', 'a5', 'a6']));
+});
+
+
+test('public speech uses an exact 10s window, with selection before public before recency', () => {
+  const agents = ['a','b','c'].map(id=>makeAgent(id, id, 30, 40));
+  const speech: DomainEvent = {
+    ...makeMessageEvent(1,'a','b','',1000),
+    type:'DecisionRecorded',
+    payload:{public_speech:{speaker_agent_id:'a', message:'开场'}},
+  };
+  const events = [speech, makeMessageEvent(2,'b','c','较新',8500), makeMessageEvent(3,'c','b','未来',9500)];
+  const first = (t:number, selectedAgentId?:string) =>
+    extractSpeechBubbles(events,agents,t,{maxBubbles:1, selectedAgentId})[0];
+  assert.equal(first(999),undefined);
+  assert.equal(first(9000,'c').agentId,'a');
+  assert.equal(first(9000,'b').agentId,'b');
+  assert.equal(first(10999).isPublic,true);
+  assert.equal(first(11000).agentId,'c');
+  assert.equal(first(14000),undefined);
 });

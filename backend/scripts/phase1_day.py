@@ -71,27 +71,38 @@ async def summary(resources, rid):
     print(json.dumps({"per_agent": totals, "timelines_ms": times, "reasons": errors, "memories": memories}), flush=True)
 
 
-async def run(resources, live, rules_factor=None):
+async def run(resources, live, rules_factor=None, *, campaign=None):
     sessions = resources.sessions
+    resume = campaign is not None and campaign.resume
     async with sessions() as session:
-        if await session.scalar(select(func.count()).select_from(Run)) or await resources.redis.dbsize():
+        count = await session.scalar(select(func.count()).select_from(Run))
+        if resume:
+            saved = await session.get(Run, campaign.run_id)
+            if (count != 1 or not saved or saved.status != "PAUSED" or saved.model_requests_reserved
+                    or not 0 < saved.sim_time_ms < campaign.seconds * 1000
+                    or saved.model_requests_used != campaign.spent() or saved.max_model_requests != campaign.limit):
+                raise RuntimeError("paused run and durable HTTP ledger do not match")
+        elif count or await resources.redis.dbsize():
             raise RuntimeError("requires empty test services")
-    rid = "test-day-" + uuid4().hex
+    rid = campaign.run_id if campaign else "test-day-" + uuid4().hex
     eid = "test-exp-" + uuid4().hex
     cfg = default_v3_config("tsinghua17_hybrid" if live else "tsinghua17")
+    if campaign:
+        cfg = campaign.config()
     if rules_factor:
         cfg["campus_clock"]["time_multiplier"] = rules_factor
         for activity in cfg["activities"]:
             for field in ("starts_at_ms", "ends_at_ms"):
                 activity[field] = activity[field] * 60 // rules_factor
-    await build_experiment_service(sessions).create(eid, "Phase 1 day", cfg)
-    await build_run_creation_service(sessions).create(rid, eid)
+    if not resume:
+        await build_experiment_service(sessions).create(eid, "Phase 1 day" if not campaign else rid, cfg)
+        await build_run_creation_service(sessions).create(rid, eid)
     inbox = PostgresCommandInbox(sessions)
     source = PostgresSchedulerSource(sessions)
     scheduler = Scheduler(source, build_processor(resources))
     queries = build_queries(resources)
     stop = asyncio.Event()
-    gateway = OpenAICompatibleProviderAdapter(
+    gateway = campaign.gateway(resources.settings) if campaign else OpenAICompatibleProviderAdapter(
         base_url=resources.settings.llm_base_url, model=resources.settings.llm_model,
         api_key=resources.settings.llm_api_key.get_secret_value(), max_http_requests=3000,
     ) if live else None
@@ -103,11 +114,16 @@ async def run(resources, live, rules_factor=None):
                                            request_id=uuid4().hex, payload={}))
 
     try:
-        await enqueue(CommandKind.VALIDATE_CONFIG)
-        await enqueue(CommandKind.START)
+        if resume:
+            await enqueue(CommandKind.RESUME)
+        else:
+            await enqueue(CommandKind.VALIDATE_CONFIG)
+            await enqueue(CommandKind.START)
         start = sample = time.monotonic()
         # Allow the last offset sleeper to wake up after the second morning.
         seconds = (2901 * 60 / rules_factor) if rules_factor else (1440 if live else 10)
+        if campaign:
+            seconds = campaign.seconds
         restarted = False
         while True:
             await scheduler.tick()
@@ -128,11 +144,17 @@ async def run(resources, live, rules_factor=None):
                 await scheduler.tick()
                 print("NIGHT_RECOVERED", before.sim_time_ms, flush=True)
                 restarted = True
+            if campaign and gateway.blocked:
+                campaign.halt()
             if gateway and gateway.blocked:
                 break
             if time.monotonic() >= sample:
                 metrics = await queries.metrics(rid)
                 print(metrics.model_dump_json(), gateway.http_requests if gateway else 0, flush=True)
+                if campaign:
+                    if campaign.unsafe(metrics, gateway):
+                        campaign.halt()
+                        break
                 sample += 60
                 if live and metrics.model_calls.total >= 30 and not metrics.model_calls.succeeded:
                     break
@@ -155,6 +177,8 @@ async def run(resources, live, rules_factor=None):
             raise RuntimeError("incomplete run")
         if rules_factor and (not restarted or metrics.model_calls.total):
             raise RuntimeError("rule-only run invariants violated")
+        if campaign:
+            await campaign.report(sessions)
         print("RULES_COMPLETE" if rules_factor else "DAY_COMPLETE" if live else "SMOKE_COMPLETE", flush=True)
     finally:
         stop.set()

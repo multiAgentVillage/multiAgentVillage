@@ -1,7 +1,9 @@
+import { ModelSettings, usePersonal } from './PersonalModel';
+import { ActivityEditor } from './ActivityEditor';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { Alert, Button, Card, Dropdown, Form, Input, Select, Space, Tabs, Tag, Typography } from 'antd';
+import { Alert, Button, Dropdown, Form, Input, Select, Space, Tabs, Typography } from 'antd';
 import type { MenuProps } from 'antd';
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { ApiError } from '../../api/client';
 import type { FieldError } from '../../api/client';
 import {
@@ -14,12 +16,21 @@ import {
   replaceExperiment,
 } from '../../api/experiments';
 import type { Experiment, ExperimentCreation, RunCreation } from '../../api/experiments';
-import { experimentInput, makeDraft, type AgentDraft, type EditorDraft } from './experiment-draft';
+import {
+  createNewAgentDraft,
+  experimentInput,
+  makeDraft,
+  maxAgentsForConfig,
+  pickInitialLocationForNewAgent,
+  removeAgentFromDraft,
+  type AgentDraft,
+  type EditorDraft,
+} from './experiment-draft';
 import { campusTime, retimeActivity, simulationTime } from './campus-time';
 import type { CampusClock, RunSummary } from '../../api/simulation';
 import { newRequestId } from './event-state';
 import { ObjectSettingsEditor } from '../world-objects/ObjectSettingsEditor';
-import { AVAILABLE_SPRITE_OPTIONS } from './map/asset-registry';
+import { resolveMapSkinConfig, spritePortraitStyle, resolveSpriteSheetSpec, AVAILABLE_SPRITE_OPTIONS } from './map/asset-registry';
 import { readSession, writeSession } from './session';
 
 const createExperimentKey = 'campus-w2-create-experiment';
@@ -33,7 +44,7 @@ function uncertain(error: unknown) {
   return !(error instanceof ApiError) || error.status === undefined || error.status >= 500;
 }
 
-export function ExperimentEditor({ onRunCreated }: { onRunCreated: (run: RunSummary) => void }) {
+export function ExperimentEditor({ onRunCreated, onDirty }: { onDirty: {current:boolean}; onRunCreated: (run: RunSummary) => void }) {
   const client = useQueryClient();
   const experiments = useQuery({ queryKey: ['experiments'], queryFn: ({ signal }) => listExperiments(signal) });
   const [createAttempt, setCreateAttempt] = useState(() => readSession<ExperimentCreation>(createExperimentKey));
@@ -46,13 +57,31 @@ export function ExperimentEditor({ onRunCreated }: { onRunCreated: (run: RunSumm
   const [dirty, setDirty] = useState(Boolean(createAttempt));
   const [message, setMessage] = useState<{ text: string; type: 'success' | 'error' | 'warning' }>();
   const [fieldErrors, setFieldErrors] = useState<FieldError[]>([]);
+  const [pendingKey,changeKey]=useState(false);
+  const [override, setOverride] = useState<boolean>();
+  const intentKey = 'campus-prefer-personal';
+  function toggle(value: boolean) {
+    setOverride(value);
+    if (!value) changeKey(false);
+    writeSession(intentKey, value || undefined);
+  }
+
+  const hybrid=draft?.config.schema_version===3&&draft.config.simulation_mode==='hybrid';
+  const model=usePersonal(hybrid);
+  const personal = override ?? (!!model.session?.preset || !!readSession<boolean>(intentKey));
+  useEffect(() => {
+    if (hybrid && model.session?.configured && override !== false) writeSession(intentKey, true);
+  }, [hybrid, model.session?.configured, override]);
+  const [showTemplates, setShowTemplates] = useState(false);
+  const [tab, changeTab]=useState('实验设置');
+  useEffect(()=>{onDirty.current=dirty},[dirty,onDirty]);
   const inFlight = useRef(false);
 
   function showError(error: unknown) {
     const fields = error instanceof ApiError ? error.fields : [];
     setFieldErrors(fields);
     const agentError = fields.find((field) => field.loc[2] === 'agents' && typeof field.loc[3] === 'number');
-    if (agentError) setAgentIndex(Number(agentError.loc[3]));
+    if (agentError) {changeTab('人物管理'); setAgentIndex(Number(agentError.loc[3]))}
     setMessage({ text: errorMessage(error), type: 'error' });
   }
 
@@ -78,6 +107,7 @@ export function ExperimentEditor({ onRunCreated }: { onRunCreated: (run: RunSumm
   }
 
   function populate(experiment: Experiment, selectedAgentIndex = 0) {
+    setShowTemplates(false);
     setSelectedId(experiment.experiment_id);
     setAgentIndex(selectedAgentIndex);
     setDirty(false);
@@ -92,7 +122,7 @@ export function ExperimentEditor({ onRunCreated }: { onRunCreated: (run: RunSumm
   async function openTemplate(
     kind: 'tsinghua17_hybrid' | 'tsinghua17' | 'v3-town25' | 'v3-hybrid' | 'v3' | 'w2' = 'tsinghua17_hybrid',
   ) {
-    if (!begin('read')) return;
+    if ((dirty && !confirm('放弃当前修改并打开其他配置？')) || !begin('read')) return;
     try {
       const template = kind === 'tsinghua17_hybrid'
         ? await getV3Template('tsinghua17_hybrid')
@@ -106,6 +136,8 @@ export function ExperimentEditor({ onRunCreated }: { onRunCreated: (run: RunSumm
                 ? await getV3Template('demo8')
                 : await getTemplate();
       setDraft(makeDraft(template.config, template.name));
+      changeTab('实验设置');
+      setShowTemplates(false);
       setSelectedId(undefined);
       setAgentIndex(0);
       setDirty(true);
@@ -113,7 +145,7 @@ export function ExperimentEditor({ onRunCreated }: { onRunCreated: (run: RunSumm
   }
 
   async function openExperiment(id: string) {
-    if (!begin('read')) return;
+    if ((dirty && !confirm('放弃当前修改并打开其他配置？')) || !begin('read')) return;
     try { populate(await getExperiment(id)); } catch (error) { showError(error); } finally { end(); }
   }
 
@@ -137,6 +169,7 @@ export function ExperimentEditor({ onRunCreated }: { onRunCreated: (run: RunSumm
       populate(experiment, agentIndex);
       void client.invalidateQueries({ queryKey: ['experiments'] });
       setMessage({ text: '实验已保存。新运行将使用这份配置。', type: 'success' });
+      return experiment;
     } catch (error) {
       showError(error);
       if (!uncertain(error)) rememberExperiment();
@@ -149,8 +182,15 @@ export function ExperimentEditor({ onRunCreated }: { onRunCreated: (run: RunSumm
   }
 
   async function launch() {
-    const attempt = runAttempt ?? (draft?.experimentId ? {
-      experiment_id: draft.experimentId, run_id: newRequestId(),
+    if(!runAttempt&&hybrid&&(model.pending||model.failed||(personal&&(pendingKey||!model.presets?.enabled||!model.session?.configured)))){
+      changeTab('实验设置');setMessage({type:'warning',text:'请确认模型服务及个人密钥配置。'});return;
+    }
+    const saved = !runAttempt && (dirty || !draft?.experimentId) ? await save() : undefined;
+    if(!runAttempt && (dirty || !draft?.experimentId) && !saved)return;
+    const experimentId=saved?.experiment_id ?? draft?.experimentId;
+    const attempt = runAttempt ?? (experimentId ? {
+      personal:hybrid&&personal&&model.session?{preset:model.session.preset,version:model.session.version}:undefined,
+      experiment_id: experimentId, run_id: newRequestId(),
     } : undefined);
     if (!attempt || !begin('run')) return;
     rememberRun(attempt);
@@ -171,11 +211,55 @@ export function ExperimentEditor({ onRunCreated }: { onRunCreated: (run: RunSumm
     setDirty(true);
   }
 
+  const playerIndex = draft?.agents.findIndex(item => item.tier === 'player') ?? -1;
+  // Keep the 18-bed limit. Other v3 maps support their existing AI roster plus one player.
+  const reservedBed = draft?.config.schema_version === 3 && draft.config.map_id === 'tsinghua-grid-v1';
+  const maxAgents = draft ? maxAgentsForConfig(draft.config, playerIndex >= 0) : null;
+  const playerLimit = draft ? maxAgentsForConfig(draft.config, true) : null;
+  const playerFull = !!draft && playerIndex < 0 && playerLimit !== null && draft.agents.length >= playerLimit;
+  const lastHost = playerIndex >= 0 && draft?.agents.length === 2 && agentIndex !== playerIndex
+    && draft.config.schema_version === 3 && draft.config.activities.some(a => a.activity_type === 'hosted');
+  function addAgent() {
+    if (!draft || maxAgents === null || draft.agents.length >= maxAgents) return;
+    const created = createNewAgentDraft(draft, AVAILABLE_SPRITE_OPTIONS.map((item) => item.value));
+    const nextIndex = draft.agents.length;
+    setDraft({ ...draft, agents: [...draft.agents, created] });
+    setAgentIndex(nextIndex);
+    setDirty(true);
+    setMessage(undefined);
+  }
+
+  function removeCurrentAgent() {
+    if (!draft || maxAgents === null || draft.agents.length <= 1 || lastHost) return;
+    const current = draft.agents[agentIndex];
+    if (!current) return;
+    const hosted = draft.config.schema_version === 3
+      ? draft.config.activities.filter((item) => item.activity_type === 'hosted' && item.host_agent_id === current.agent_id)
+      : [];
+    const promptText = hosted.length
+      ? `确定移除「${current.name}」？该人物担任 ${hosted.map((a) => `「${a.name}」`).join('、')} 的主持人，移除后将自动改派给其余首位 AI 人物。`
+      : `确定移除人物「${current.name}」？`;
+    if (!confirm(promptText)) return;
+    const result = removeAgentFromDraft(draft, agentIndex);
+    if (!result) return;
+    setDraft(result.nextDraft);
+    setAgentIndex(result.nextIndex);
+    setDirty(true);
+    if (result.reassignedActivities.length && result.fallbackHostName) {
+      setMessage({
+        type: 'warning',
+        text: `已移除「${current.name}」，原主持活动（${result.reassignedActivities.join('、')}）已改派给「${result.fallbackHostName}」。`,
+      });
+    } else {
+      setMessage(undefined);
+    }
+  }
+
   const clock = draft?.config.schema_version === 3 ? draft.config.campus_clock : null;
   function changeClock(next: CampusClock) {
     if (!clock || !draft || draft.config.schema_version !== 3 || next.start_at.length !== 16
       || !Number.isInteger(next.time_multiplier) || next.time_multiplier < 1 || next.time_multiplier > 120) return;
-    const activities = draft.config.activities.map(item => retimeActivity(item, clock, next));
+    const activities = draft.config.activities.map(item => retimeActivity(item, clock, next, !draft.experimentId));
     const agents = draft.agents.map(a => ({ ...a, schedule: a.schedule.map(s => ({
       ...s, at_sim_time_ms: s.at_sim_time_ms === null ? null : simulationTime(next, campusTime(clock, s.at_sim_time_ms)),
     })) }));
@@ -193,15 +277,16 @@ export function ExperimentEditor({ onRunCreated }: { onRunCreated: (run: RunSumm
 
   const v3MapId = draft?.config.schema_version === 3 ? draft.config.map_id : undefined;
   const isV3 = Boolean(v3MapId);
-  const playerIndex = draft?.agents.findIndex(item => item.tier === 'player') ?? -1;
   function togglePlayer() {
     if (!draft || draft.config.schema_version !== 3) return;
+    if (playerFull) return;
     if (playerIndex >= 0) {
-      setDraft({ ...draft, agents: draft.agents.filter(item => item.tier !== 'player') });
-      setAgentIndex(0);
+      const result = removeAgentFromDraft(draft, playerIndex);
+      if (!result) return;
+      setDraft(result.nextDraft);
+      setAgentIndex(result.nextIndex);
     } else {
-      const spawn = draft.config.locations.find(l => l.location_id === 'dorm-303-beds')?.location_id
-        ?? draft.agents[0].initial_location_id;
+      const spawn = reservedBed ? pickInitialLocationForNewAgent(draft) : draft.agents[0].initial_location_id;
       const player: AgentDraft = {
         agent_id: newRequestId(), tier: 'player', name: '新同学', initial_location_id: spawn,
         sprite_key: 'student-18', biography: '由玩家控制的校园来访者', initial_memories: '',
@@ -220,27 +305,41 @@ export function ExperimentEditor({ onRunCreated }: { onRunCreated: (run: RunSumm
     { key: 'w2', label: 'W2 经典节点图模板' },
   ];
 
+  const pond = resolveMapSkinConfig('tsinghua-grid-v1')?.pond;
   return (
-    <Card
-      title="实验配置"
-      extra={v3MapId ? <Tag color="cyan">v3 格子地图 · {v3MapId}</Tag> : draft ? <Tag>W2 规则模板</Tag> : undefined}
-      className="experiment-card"
-    >
-      <div className="experiment-toolbar">
+    <div className={'config-center'+(draft?'':' choose-template')}>
+      <aside>
+        {draft && <nav aria-label="配置分组">
+          {['实验设置','人物管理',...(clock?['活动安排']:[])].map(name=>
+            <button key={name} aria-pressed={name===tab} onClick={()=>changeTab(name)}>{name}</button>)}
+        </nav>}
+        {pond && <img alt="" className="pond" src={pond} />}
+        {draft && <div className="roster-meta">
+          <div>{draft.agents.length} 位人物　{draft.config.activities?.length??0} 项活动</div>
+          {clock && <div>{clock.start_at.replace('T',' ')}　×{clock.time_multiplier}</div>}
+        </div>}
+      </aside>
+      <article className="experiment-card">
+      <header className="chapter-heading">
+        <h2 className="chapter">{draft?tab:'选择实验模板'}</h2>
+        {draft && tab==='实验设置' && <button className="wood" aria-expanded={showTemplates}
+          onClick={()=>setShowTemplates(!showTemplates)}>{showTemplates?'收起模板':'切换模板或打开实验'}</button>}
+      </header>
+      <div hidden={tab!=='实验设置'|| (!!draft&&!showTemplates)}><div className="experiment-toolbar">
         <Button
           type="primary"
           data-testid="new-tsinghua17-hybrid-experiment"
           onClick={() => void openTemplate('tsinghua17_hybrid')}
           disabled={locked}
         >
-          新建清华园 17 人混合
+          清华园 · 17 人混合
         </Button>
         <Button
           data-testid="new-tsinghua17-experiment"
           onClick={() => void openTemplate('tsinghua17')}
           disabled={locked}
         >
-          清华园 17 人纯规则
+          清华园 · 17 人纯规则
         </Button>
         <Dropdown
           disabled={locked}
@@ -274,7 +373,7 @@ export function ExperimentEditor({ onRunCreated }: { onRunCreated: (run: RunSumm
           }))}
         />
       </div>
-      {experiments.isError && <Alert className="editor-feedback" type="error" title="无法读取实验列表" description={experiments.error.message}
+      </div>{experiments.isError && <Alert className="editor-feedback" type="error" title="无法读取实验列表" description={experiments.error.message}
         action={<Button onClick={() => void experiments.refetch()}>重新获取</Button>} />}
       {message && <Alert className="editor-feedback" data-testid="experiment-feedback" showIcon type={message.type} title={message.text}
         description={fieldErrors.length > 0 && <ul className="field-error-list">
@@ -287,23 +386,25 @@ export function ExperimentEditor({ onRunCreated }: { onRunCreated: (run: RunSumm
         description="重试会复用原实验标识和配置。" />}
       {draft && agent && <Form layout="vertical" className="experiment-editor" data-testid="experiment-editor"
         onFinish={() => void save()}>
-        <Form.Item label="实验名称" htmlFor="experiment-name" help={fieldError('name')}
+        <Form.Item hidden={tab!=='实验设置'} label="实验名称"  htmlFor="experiment-name" help={fieldError('name')}
           validateStatus={fieldError('name') ? 'error' : undefined}>
           <Input id="experiment-name" data-testid="experiment-name" value={draft.name} disabled={locked}
             onChange={(event) => { const name = event.target.value; setDraft({ ...draft, name }); setDirty(true); }} />
         </Form.Item>
         {draft.config.schema_version === 3 && (
-          <Form.Item label="玩家角色" extra="额外加入一位玩家。可在角色列表修改姓名、外观和出生地点。">
+          <Form.Item hidden={tab !== '实验设置'} label="玩家角色" extra={playerFull
+            ? '当前地图人数已满，请先在「人物管理」移除一位人物。'
+            : '可在「人物管理」修改玩家的姓名、外观和出生地点。'}>
             <Space wrap>
-              <Button data-testid="toggle-player" disabled={locked || (playerIndex < 0 && draft.agents.length >= 50)}
+              <Button data-testid="toggle-player" disabled={locked || playerFull || (playerIndex >= 0 && draft.agents.length === 1)}
                 onClick={togglePlayer}>{playerIndex < 0 ? '加入独立玩家' : '移除玩家'}</Button>
-              {playerIndex >= 0 && <Button type="link" onClick={() => setAgentIndex(playerIndex)}>
+              {playerIndex >= 0 && <Button type="link" onClick={() => { setAgentIndex(playerIndex); changeTab('人物管理'); }}>
                 编辑玩家 · {draft.agents[playerIndex].name}
               </Button>}
             </Space>
           </Form.Item>
         )}
-        {draft.config.schema_version === 3 && (
+        {draft.config.schema_version === 3 && tab === '实验设置' && (
           <ObjectSettingsEditor value={draft.config.world_objects} disabled={Boolean(locked)}
             onChange={world_objects => {
               if (draft.config.schema_version !== 3) return;
@@ -313,7 +414,7 @@ export function ExperimentEditor({ onRunCreated }: { onRunCreated: (run: RunSumm
         )}
         {draft.config.schema_version === 3 && (
           <div className="editor-fields">
-            {clock && <>
+            {clock && <><section className="clock-fields" hidden={tab!=='实验设置'}>
               <Form.Item label="校园起始时间">
                 <Input type="datetime-local" value={clock.start_at} disabled={locked}
                   onChange={event => changeClock({ ...clock, start_at: event.target.value })} />
@@ -322,13 +423,16 @@ export function ExperimentEditor({ onRunCreated }: { onRunCreated: (run: RunSumm
                 <Input type="number" min={1} max={120} disabled={locked} value={clock.time_multiplier}
                   onChange={event => changeClock({ ...clock, time_multiplier: Number(event.target.value) })} />
               </Form.Item>
-              <Typography.Paragraph type="secondary">
-                {draft.config.activities.map(a => <span key={a.activity_id}>{a.name} {campusTime(clock, a.starts_at_ms).replace('T', ' ')}–{campusTime(clock, a.ends_at_ms).replace('T', ' ')}<br /></span>)}
-              </Typography.Paragraph>
-              {draft.config.simulation_mode === 'hybrid' && draft.config.budget.max_output_tokens_per_call < 2048 &&
-                <Alert type="warning" message="输出上限低于 2048 Token，较长规划可能被截断。" />}
+              </section><section hidden={tab!=='活动安排'}><ActivityEditor config={draft.config} agents={draft.agents.filter(a => a.tier !== 'player')} locked={locked} update={activities => {
+                setDraft({ ...draft, config: { ...draft.config, activities } });
+                setDirty(true);
+              }} />
+              </section>{tab==='实验设置' && draft.config.simulation_mode === 'hybrid' && draft.config.budget.max_output_tokens_per_call < 2048 &&
+                <Alert type="warning" title="输出上限低于 2048 Token，较长规划可能被截断。" />}
             </>}
-            <Form.Item label="决策模式" htmlFor="v3-simulation-mode" help={fieldError('simulation_mode')}>
+            <section className="model-fields" hidden={tab!=='实验设置'}>
+            <h2 className="chapter">模型与预算</h2>
+            <Form.Item label="决策模式"  htmlFor="v3-simulation-mode" help={fieldError('simulation_mode')}>
               <Select
                 id="v3-simulation-mode"
                 data-testid="v3-simulation-mode"
@@ -336,8 +440,8 @@ export function ExperimentEditor({ onRunCreated }: { onRunCreated: (run: RunSumm
                 disabled={locked}
                 virtual={false}
                 options={[
-                  { value: 'hybrid', label: '混合模型模式（hybrid · 支持对话/记忆/自主决策）' },
-                  { value: 'rule', label: '纯规则模式（rule · 零模型调用）' },
+                  { value: 'hybrid', label: '混合模型 · 对话与自主决策' },
+                  { value: 'rule', label: '纯规则 · 零模型调用' },
                 ]}
                 onChange={(simulation_mode: 'rule' | 'hybrid') => {
                   if (draft.config.schema_version !== 3) return;
@@ -346,7 +450,7 @@ export function ExperimentEditor({ onRunCreated }: { onRunCreated: (run: RunSumm
                 }}
               />
             </Form.Item>
-            <Form.Item label="模型请求预算上限（次）" htmlFor="v3-budget-max-requests" help={fieldError('budget', 'max_model_requests')}>
+            <Form.Item label="请求上限（次）" htmlFor="v3-budget-max-requests" help={fieldError('budget', 'max_model_requests')}>
               <Input
                 id="v3-budget-max-requests"
                 data-testid="v3-budget-max-requests"
@@ -369,6 +473,48 @@ export function ExperimentEditor({ onRunCreated }: { onRunCreated: (run: RunSumm
                 }}
               />
             </Form.Item>
+            {hybrid && <Form.Item label="每次输出（Token）" htmlFor="v3-output"
+              help={fieldError('budget','max_output_tokens_per_call')}>
+              <Input id="v3-output" type="number" min={1} disabled={locked}
+                value={draft.config.budget.max_output_tokens_per_call}
+                onChange={event=>{
+                  if(draft.config.schema_version!==3)return;
+                  const max_output_tokens_per_call=Math.max(1,Math.floor(Number(event.target.value)));
+                  setDraft({...draft,config:{...draft.config,budget:{...draft.config.budget,max_output_tokens_per_call}}});
+                  setDirty(true);
+                }}/>
+            </Form.Item>}
+            {hybrid&&<ModelSettings model={model} personal={personal} toggle={toggle} onPending={changeKey}/>}
+            </section>
+          </div>
+        )}
+        <section hidden={tab!=='人物管理'}>
+        {maxAgents !== null && (
+          <div className="activity-row roster-toolbar">
+            <div className="roster-toolbar-title">
+              <strong>校园人物 · {draft.agents.length}/{maxAgents}</strong>
+              <small>核心 {draft.agents.filter(a => (a.tier ?? 'core') === 'core').length} · 背景 {draft.agents.filter((a) => a.tier === 'background').length}{playerIndex >= 0 && ' · 玩家 1'}</small>
+            </div>
+            <Space size={8} wrap>
+              <Button
+                type="primary"
+                className="activity-add-btn"
+                data-testid="agent-add"
+                disabled={locked || draft.agents.length >= maxAgents}
+                onClick={addAgent}
+              >
+                ＋ 添加人物
+              </Button>
+              <Button
+                danger
+                data-testid="agent-remove"
+                title={lastHost ? '请先添加其他 AI 人物或调整主持型活动' : undefined}
+                disabled={locked || draft.agents.length <= 1 || lastHost}
+                onClick={removeCurrentAgent}
+              >
+                移除当前
+              </Button>
+            </Space>
           </div>
         )}
         {draft.agents.length > 10 && (
@@ -394,16 +540,17 @@ export function ExperimentEditor({ onRunCreated }: { onRunCreated: (run: RunSumm
             key: String(index),
             label: (
               <span data-testid={`edit-agent-${item.name}`}>
-                {item.name}
+                <i className="roster-face" style={spritePortraitStyle(resolveSpriteSheetSpec(item.sprite_key))}/>{item.name}
                 {item.tier === 'player' ? ' · 玩家' : isV3 && item.tier === 'core' ? ' ★' : ''}
               </span>
             ),
           }))} />
         <div className="editor-fields">
-          {agent.tier === 'player' && (
-            <Form.Item label="玩家姓名" htmlFor="player-name" help={agentError('name')}>
-              <Input id="player-name" value={agent.name} maxLength={24} disabled={locked}
-                onChange={event => updateAgent({ name: event.target.value })} />
+          {isV3 && (
+            <Form.Item label="姓名" htmlFor="agent-name" help={agentError('name')}
+              validateStatus={agentError('name') ? 'error' : undefined}>
+              <Input id="agent-name" data-testid="agent-name" value={agent.name} maxLength={200} disabled={locked}
+                onChange={(event) => updateAgent({ name: event.target.value })} />
             </Form.Item>
           )}
           <Form.Item label="简介" htmlFor="agent-biography" help={agentError('biography')}>
@@ -427,18 +574,18 @@ export function ExperimentEditor({ onRunCreated }: { onRunCreated: (run: RunSumm
                 />
               </Form.Item>
               <Form.Item label="角色层级" htmlFor="agent-tier" help={agentError('tier')}>
-                <Select
+                {agent.tier === 'player' ? <Input id="agent-tier" readOnly value="玩家（手动控制）" /> : <Select
                   id="agent-tier"
                   data-testid="agent-tier"
-                  value={agent.tier === 'player' ? '玩家（手动控制）' : agent.tier ?? 'core'}
-                  disabled={locked || agent.tier === 'player'}
+                  value={agent.tier ?? 'core'}
+                  disabled={locked}
                   virtual={false}
                   options={[
                     { value: 'core', label: '核心角色（core · 全程模型感知与自主行动）' },
                     { value: 'background', label: '背景角色（background · 日常规则，被搭话/定向通知升级模型）' },
                   ]}
                   onChange={(tier: 'core' | 'background') => updateAgent({ tier })}
-                />
+                />}
               </Form.Item>
               <Form.Item label="初始记忆（每行一条，开局注入信息差线索）" htmlFor="agent-initial-memories" help={agentError('initial_memories')}>
                 <Input.TextArea
@@ -487,13 +634,21 @@ export function ExperimentEditor({ onRunCreated }: { onRunCreated: (run: RunSumm
           <Button data-testid="schedule-add" disabled={locked || agent.tier === 'player'} onClick={() => updateAgent({ schedule: [
             ...agent.schedule, { schedule_id: null, at_sim_time_ms: 0, target_location_id: agent.initial_location_id },
           ] })}>添加日程</Button>
-          <Button data-testid="save-experiment" type="primary" htmlType="submit" loading={busy === 'save'} disabled={Boolean(runAttempt || busy)}>
+        </Space></section>
+        <details className="config-summary"><summary>创建摘要</summary><h2>{draft.name}</h2>
+          <p>{draft.agents.length} 位人物　{draft.config.locations.length} 处地点　{draft.config.activities?.length??0} 项活动</p>
+          {clock&&<p>{clock.start_at.replace('T',' ')}　校园时间 ×{clock.time_multiplier}</p>}
+          <p>{draft.config.schema_version===3&&draft.config.simulation_mode==='hybrid'?'混合决策 · 请求上限 '+draft.config.budget.max_model_requests:'纯规则 · 零模型调用'}</p>
+          {hybrid&&<p>模型来源　{personal?(model.session?.preset??'待重新配置')+' · 个人额度':'服务器配置'}</p>}
+        <p>进入校园后等待你开始仿真。</p></details>
+        <footer className="config-actions"><span>{dirty?'尚未保存':'已保存'}</span>
+          <Button data-testid="save-experiment" type="text" htmlType="submit" loading={busy === 'save'} disabled={Boolean(runAttempt || busy)}>
             {createAttempt ? '重试保存原请求' : '保存实验'}
           </Button>
-          <Button data-testid="create-run" loading={busy === 'run'} disabled={locked || dirty || !draft.experimentId}
-            onClick={() => void launch()}>创建运行</Button>
-        </Space>
+          <Button data-testid="create-run" loading={busy === 'run'} type="primary" disabled={locked}
+            onClick={() => void launch()}>创建并进入校园</Button>
+        </footer>
       </Form>}
-    </Card>
+    </article></div>
   );
 }

@@ -43,7 +43,7 @@ class PostgresRunCreationStore:
     def __init__(self, sessions: async_sessionmaker[AsyncSession]):
         self.sessions = sessions
 
-    async def create(self, run_id: str, experiment_id: str) -> CreateRunResult:
+    async def create(self, run_id: str, experiment_id: str, *, access: dict | None = None) -> CreateRunResult:
         validate_identifier(run_id, "run_id")
         validate_identifier(experiment_id, "experiment_id")
         async with self.sessions() as session, session.begin():
@@ -52,7 +52,7 @@ class PostgresRunCreationStore:
                 Run.run_id == run_id,
             ).with_for_update())).one_or_none()
             if existing is not None:
-                if existing.experiment_id != experiment_id:
+                if existing.experiment_id != experiment_id or existing.config_snapshot.get("model_access") != access:
                     raise RequestConflict("运行标识已用于其他实验")
                 return CreateRunResult(created=False, run=creation_summary(existing))
             experiment = (await session.scalars(select(Experiment).where(
@@ -61,6 +61,8 @@ class PostgresRunCreationStore:
             if experiment is None:
                 raise ExperimentNotFound(experiment_id)
             config = validate_config(deepcopy(experiment.config))
+            if access is not None:
+                config = validate_config({**config, "model_access": access})
             run_values = dict(
                 run_id=run_id, experiment_id=experiment_id, status="DRAFT", config_snapshot=config,
                 sim_time_ms=0, last_seq=0, run_epoch=0,
@@ -76,7 +78,7 @@ class PostgresRunCreationStore:
                 **run_values,
             ).on_conflict_do_nothing(index_elements=[Run.run_id]).returning(Run.run_id))).scalar_one_or_none()
             record = (await session.scalars(select(Run).where(Run.run_id == run_id).with_for_update())).one()
-            if record.experiment_id != experiment_id:
+            if record.experiment_id != experiment_id or record.config_snapshot.get("model_access") != access:
                 raise RequestConflict("运行标识已用于其他实验")
             if created_id is None:
                 return CreateRunResult(created=False, run=creation_summary(record))

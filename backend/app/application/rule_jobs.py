@@ -24,6 +24,8 @@ class JobClaim:
     attempt: int
     source_event_id: str | None = None
     source_event_type: str | None = None
+    activity_stimuli: tuple[str, ...] = ()
+    wake_reasons: tuple[str, ...] = ()
 
 
 class RuleJobStore(Protocol):
@@ -66,12 +68,22 @@ class RuleJobWorker:
 
     async def _load_context(self, claim: JobClaim) -> DecisionContext:
         if self._reader_takes_trigger:
-            return await self.reader.load(
+            context = await self.reader.load(
                 claim.run_id,
                 claim.agent_id,
                 trigger_event_id=claim.source_event_id,
                 trigger_event_type=claim.source_event_type,
             )
+            if claim.wake_reasons:
+                context = context.model_copy(update={
+                    "wake_reasons": tuple(sorted(set(context.wake_reasons) | set(claim.wake_reasons)))
+                })
+            if claim.activity_stimuli:
+                summary = "、".join(claim.activity_stimuli)
+                return context.model_copy(update={
+                    "trigger_summary": f"{context.trigger_summary or ''} 关注活动变化 {summary}".strip()
+                })
+            return context
         return await self.reader.load(claim.run_id, claim.agent_id)
 
     async def _decide(self, context: DecisionContext, claim: JobClaim) -> ActionProposal:

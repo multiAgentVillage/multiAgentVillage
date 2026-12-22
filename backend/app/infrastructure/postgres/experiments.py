@@ -86,6 +86,9 @@ class PostgresExperimentStore:
             for index, item in enumerate(agent["schedule"]):
                 item["schedule_id"] = f"{new_id}-schedule-{index + 1}"
         if normalized["schema_version"] == 3:
+            for activity in normalized["activities"]:
+                if activity.get("host_agent_id"):
+                    activity["host_agent_id"] = id_map[activity["host_agent_id"]]
             for agent in normalized["agents"]:
                 relationships = agent.get("relationships")
                 if relationships:

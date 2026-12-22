@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import type { DomainEvent, RunState } from '../../api/simulation';
 import type { usePlayer } from './usePlayer';
+import { joinableActivities } from './controls';
 import './player.css';
 
 type Props = { run: RunState; events: DomainEvent[]; controls: ReturnType<typeof usePlayer>; focus: () => void };
@@ -35,11 +36,7 @@ export function PlayerPanel({ run, events, controls: c, focus }: Props) {
   const objects = run.world_objects ?? [];
   const held = objects.filter(o => o.holder_id === me.agent_id);
   const close = objects.filter(o => p.pickup.includes(o.object_id));
-  const activities = run.activities?.filter(a => {
-    const loc = run.locations.find(l => l.location_id === a.location_id);
-    return loc?.is_open && (loc.location_id === me.location_id || (me.arena_id && loc.arena_id === me.arena_id))
-      && a.starts_at_ms <= run.sim_time_ms && run.sim_time_ms < a.ends_at_ms;
-  }) ?? [];
+  const activities = joinableActivities(run, me);
 
   async function talk(text: string, end = false) {
     if (!p || !text.trim() || !canSpeak) return;
@@ -118,7 +115,7 @@ export function PlayerPanel({ run, events, controls: c, focus }: Props) {
           }}>原地停留 10 秒</button>
           {activities.map(a => <button key={a.activity_id} disabled={paused || !!chat || !!me.action}
             onClick={() => void c.send({ action: 'JOIN_ACTIVITY', target: a.activity_id })}>参加 {a.name}</button>)}
-          {!activities.length && <p>附近暂无进行中的活动。</p>}
+          {!activities.length && <p>暂无可加入的活动。讲座需等主持人开场后，走到指定听众席。</p>}
         </>}
       </div>
       <footer role="status">{!c.enabled ? '等待运行与连接恢复' : c.pending ? '等待确认…' :

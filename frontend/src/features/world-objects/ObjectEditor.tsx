@@ -47,7 +47,7 @@ export function ObjectEditor({ info, draft, setDraft, tile, onPanel, onPicking, 
           <Button type="primary" loading={pending} disabled={disabled || !name.trim() || !tile}
             onClick={place}>确认投放{tile && ` (${tile.x}, ${tile.y})`}</Button>
         </Space>
-        <Typography.Text type="secondary">{reacts ? '在时间线筛选“物体互动”，查看角色反应。' : '已关闭 AI 感知与反应，物体仅在观察者地图上展示。'}</Typography.Text>
+        <Typography.Text type="secondary">{reacts ? '在时间线筛选“物体互动”，查看角色反应。' : '已关闭 AI 感知与反应。玩家仍可按实验设置操作物体。'}</Typography.Text>
       </Space>
   );
 }

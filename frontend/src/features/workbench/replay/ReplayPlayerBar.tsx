@@ -1,3 +1,5 @@
+import {useMemo} from 'react';
+import {campusStamp} from '../campus-time';
 import { Alert, Button, Segmented, Slider, Space, Tag, Typography } from 'antd';
 import { simTime } from '../Workbench';
 import { REPLAY_SPEEDS } from './useReplayController';
@@ -24,6 +26,18 @@ export function ReplayPlayerBar({ controller }: { controller: ReplayControllerSt
     restart,
   } = controller;
 
+  const clock=meta?.initial_state.campus_clock;
+  const time=(ms:number)=>clock?campusStamp(clock,ms):simTime(ms);
+  const marks=useMemo(()=>{
+    const points=new Map<number,typeof controller.allLoadedEvents[number]>();
+    for(const event of controller.allLoadedEvents){
+      if(!['ActivityTimeChanged','NoticePublished','RunPaused','RunResumed','RunStopped'].includes(event.type)
+        && !(event.type==='ActionStarted' && event.payload.activity_id))continue;
+      const bucket=Math.floor(160*event.sim_time_ms/Math.max(durationMs,1));
+      if(!points.has(bucket))points.set(bucket,event);
+    }
+    return [...points.values()];
+  },[controller.allLoadedEvents,durationMs]);
   const sliderMax = Math.max(1, durationMs);
   const canPlay = Boolean(meta) && !remoteOnlyMode && durationMs > 0;
 
@@ -71,7 +85,7 @@ export function ReplayPlayerBar({ controller }: { controller: ReplayControllerSt
             disabled={!meta}
             onClick={restart}
           >
-            重头播放
+            重播
           </Button>
           <Button
             size="small"
@@ -99,8 +113,8 @@ export function ReplayPlayerBar({ controller }: { controller: ReplayControllerSt
           />
         </Space>
 
-        <Space size={6} wrap>
-          <Tag color="purple" data-testid="replay-zero-llm-badge">零 LLM 只读回放</Tag>
+        <Space size={6} wrap className="replay-status">
+          <Tag color="green" data-testid="replay-zero-llm-badge">只读回放</Tag>
           {remoteOnlyMode ? (
             <Tag color="blue">{isSeekingRemote ? '后端寻址中…' : '按需后端寻址'}</Tag>
           ) : fullyLoaded ? (
@@ -118,15 +132,17 @@ export function ReplayPlayerBar({ controller }: { controller: ReplayControllerSt
 
       <div className="replay-scrubber-row">
         <Typography.Text strong className="replay-time-label" data-testid="replay-current-time">
-          {simTime(currentTimeMs)}
+          {time(currentTimeMs).split(' ').at(-1)}
         </Typography.Text>
-        <div className="replay-slider-wrap" data-testid="replay-scrubber">
+        <div className="replay-slider-wrap" data-testid="replay-scrubber" style={{position:'relative'}}>
+          {marks.map(e=><button key={e.seq} className="time-pin" aria-label={time(e.sim_time_ms)+e.type} title={time(e.sim_time_ms)+' · '+e.type}
+            style={{left:100*e.sim_time_ms/sliderMax+'%'}} onClick={()=>controller.seekToEvent(e)}/>)}
           <Slider
             min={0}
             max={sliderMax}
             value={Math.min(currentTimeMs, sliderMax)}
             disabled={!meta || durationMs === 0}
-            tooltip={{ formatter: (val) => (typeof val === 'number' ? simTime(val) : '00:00') }}
+            tooltip={{ formatter: (val) => (typeof val === 'number' ? time(val) : '00:00') }}
             onChange={(value) => {
               if (typeof value === 'number') {
                 seekToTime(value);
@@ -135,7 +151,7 @@ export function ReplayPlayerBar({ controller }: { controller: ReplayControllerSt
           />
         </div>
         <Typography.Text type="secondary" className="replay-time-label" data-testid="replay-duration">
-          {simTime(durationMs)}
+          {time(durationMs).split(' ').at(-1)}
         </Typography.Text>
         <Typography.Text type="secondary" className="replay-seq-label" data-testid="replay-seq-readout">
           #{currentSeq} / #{totalSeq}

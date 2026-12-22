@@ -9,6 +9,7 @@ from sqlalchemy import case, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.domain.world_objects import load_objects, object_views, settings_for
+from app.domain.activities import activity_view, current_identity
 from app.domain.campus_clock import clock_for, routine_view
 from app.application.decision_service import DecisionStatus, RuleStatus
 from app.application.workbench import (
@@ -19,10 +20,11 @@ from app.application.workbench import (
 from app.domain.campus_world import normalize_schedule_item
 from app.domain.commands import CommandReceipt
 from app.domain.movement import action_position
+from app.infrastructure.postgres.decision_reads import invalid_output_filter, rejected_count
 from app.domain.run_states import RunStatus
 from app.infrastructure.postgres.player_view import player_view
 from app.infrastructure.postgres.models import (
-    AgentState, CommandRecord, DecisionJob, EventRecord, LocationState, Memory,
+    Activity, AgentState, CommandRecord, DecisionJob, EventRecord, LocationState, Memory,
     ModelCall, OutboxRecord, Run,
 )
 from app.infrastructure.postgres.repositories import RunNotFound, event_from_record, receipt_from_record
@@ -158,6 +160,7 @@ def agent_view(row: AgentState, profile: dict, location: LocationState | None,
         tier = "core"
     return AgentView(
         **routine_view(row),
+        **current_identity(row, sim_time_ms),
         decision_status=committed_status(row.plan, campus=campus),
         agent_id=row.agent_id, name=profile.get("name", row.agent_id),
         location_id=row.location_id, location_name=location.name if location else None,
@@ -260,6 +263,8 @@ class PostgresWorkbenchQueries:
         async with self.sessions() as session, session.begin():
             run = await self._run(session, run_id, consistent=True)
             sample_time = datetime.now(timezone.utc)
+            activity_rows = (await session.scalars(select(Activity).where(Activity.run_id == run_id)
+                              .order_by(Activity.starts_at_ms, Activity.activity_id))).all()
             locations = (await session.scalars(select(LocationState).where(
                 LocationState.run_id == run_id,
             ).order_by(LocationState.location_id))).all()
@@ -296,7 +301,8 @@ class PostgresWorkbenchQueries:
                 **summary(run).model_dump(),
                 run_epoch=run.run_epoch, sampled_at=sample_time, recovery_reason=run.recovery_reason,
                 routes=config.get("routes", []) if rule_enabled else (),
-                activities=config.get("activities", []) if rule_enabled else (),
+                activities=([activity_view(config, act, agents, run.sim_time_ms) for act in activity_rows]
+                            or config.get("activities", [])) if rule_enabled else (),
                 budget=budget,
                 locations=tuple(_location_view(row, location_configs) for row in locations),
                 agents=tuple(agent_view(
@@ -312,11 +318,20 @@ class PostgresWorkbenchQueries:
             view = view.model_copy(update={"agents": views, "rule_status": rule_status})
         return view
 
-    async def events(self, run_id: str, after_seq: int, limit: int) -> EventPage:
+    async def events(self, run_id: str, after_seq: int, limit: int, *, activity_id: str | None = None,
+                     public_speech: bool = False, to_seq: int | None = None) -> EventPage:
         async with self.sessions() as session:
             await self._run(session, run_id)
+            filters = []
+            if to_seq is not None:
+                filters.append(EventRecord.seq <= to_seq)
+            if public_speech:
+                filters.append(EventRecord.payload.has_key("public_speech"))
+            if activity_id:
+                filters.append(or_(EventRecord.payload["activity_id"].astext == activity_id,
+                                   EventRecord.payload["experience"]["activity_id"].astext == activity_id))
             records = (await session.scalars(select(EventRecord).where(
-                EventRecord.run_id == run_id, EventRecord.seq > after_seq,
+                EventRecord.run_id == run_id, EventRecord.seq > after_seq, *filters,
             ).order_by(EventRecord.seq).limit(limit + 1))).all()
             items = tuple(event_from_record(row) for row in records[:limit])
             return EventPage(items=items, next_seq=items[-1].seq if items else after_seq, has_more=len(records) > limit)
@@ -448,7 +463,7 @@ class PostgresWorkbenchQueries:
 
             call_stats = (await session.execute(
                 select(
-                    func.count(ModelCall.call_id).filter(ModelCall.error_code.ilike("invalid%")),
+                    func.count(ModelCall.call_id).filter(invalid_output_filter()),
                     func.avg(ModelCall.latency_ms),
                     func.percentile_cont(0.95).within_group(ModelCall.latency_ms),
                     func.coalesce(func.sum(ModelCall.input_tokens), 0),
@@ -483,13 +498,7 @@ class PostgresWorkbenchQueries:
                 .where(DecisionJob.run_id == run_id, DecisionJob.status == "completed")
             )).one()
 
-            rejected_proposals = int(await session.scalar(
-                select(func.count(CommandRecord.command_id)).where(
-                    CommandRecord.run_id == run_id,
-                    CommandRecord.type == "ProposeAction",
-                    CommandRecord.status == "rejected",
-                )
-            ) or 0)
+            rejected_proposals = int(await session.scalar(rejected_count(run_id)) or 0)
 
             outbox_unpublished = int(await session.scalar(
                 select(func.count(OutboxRecord.outbox_id)).where(

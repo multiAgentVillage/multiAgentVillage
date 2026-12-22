@@ -33,40 +33,14 @@ export interface NameplateLayoutPlacement {
  * Estimates a conservative bounding box for a character nameplate at compact or normal zoom.
  */
 export function estimateNameplateBox(name: string, compact: boolean): { width: number; height: number } {
-  let units = 0;
-  for (const ch of name) {
-    units += ch.charCodeAt(0) > 255 ? 1.8 : 1;
-  }
-  if (compact) {
-    return {
-      width: Math.round(Math.max(32, Math.min(92, units * 6.4 + 12))),
-      height: 18,
-    };
-  }
-  return {
-    width: Math.round(Math.max(40, Math.min(112, units * 7.2 + 18))),
-    height: 23,
-  };
+  const width = [...name].reduce((sum,ch)=>sum+(ch.charCodeAt(0)>255?16:12),0);
+  return {width: Math.max(compact?32:40,width+8), height:24};
 }
 
-/**
- * Estimates the screen-space bounding box of an arena landmark label used as a soft obstacle.
- */
 export function estimateArenaLabelBox(text: string, compact: boolean): { width: number; height: number } {
-  let units = 0;
-  for (const ch of text) {
-    units += ch.charCodeAt(0) > 255 ? 1.85 : 1;
-  }
-  if (compact) {
-    return {
-      width: Math.round(Math.max(48, units * 6.0 + 16)),
-      height: 20,
-    };
-  }
-  return {
-    width: Math.round(Math.max(56, units * 6.8 + 18)),
-    height: 24,
-  };
+  const size = compact ? 16 : 20;
+  const width = [...text].reduce((sum,ch)=>sum+(ch.charCodeAt(0)>255?size:14),0);
+  return {width: Math.max(56,width+12),height:compact?24:28};
 }
 
 function rectsOverlap(a: NameplateRect, b: NameplateRect, gap: number): boolean {

@@ -30,12 +30,12 @@ class CreateRunResult(ContractModel):
 
 
 class RunCreationStore(Protocol):
-    async def create(self, run_id: str, experiment_id: str) -> CreateRunResult: ...
+    async def create(self, run_id: str, experiment_id: str, *, access: dict | None = None) -> CreateRunResult: ...
 
 
 class RunCreationService:
     def __init__(self, store: RunCreationStore):
         self.store = store
 
-    async def create(self, run_id: str, experiment_id: str) -> CreateRunResult:
-        return await self.store.create(run_id, experiment_id)
+    async def create(self, run_id: str, experiment_id: str, *, access: dict | None = None) -> CreateRunResult:
+        return await self.store.create(run_id, experiment_id, **({"access": access} if access else {}))

@@ -36,6 +36,13 @@ x-backend-environment: &backend-environment
   EMBEDDING_TIMEOUT_SECONDS: ${EMBEDDING_TIMEOUT_SECONDS:-5.0}
   EMBEDDING_BATCH_MAX_TEXTS: ${EMBEDDING_BATCH_MAX_TEXTS:-16}
 
+x-model-environment: &model-environment
+  <<: *backend-environment
+  BYOK_ENABLED: ${BYOK_ENABLED:-false}
+  BYOK_SERVICE_TOKEN: ${BYOK_SERVICE_TOKEN:-}
+  BYOK_ORIGIN: ${BYOK_ORIGIN:-http://127.0.0.1:5173}
+  BYOK_INTERNAL_URL: http://api:8000
+
 x-backend: &backend
   # API is the sole image build owner; workers reuse its exact image tag.
   image: ${BACKEND_IMAGE:-campus-sandbox-backend:dev}
@@ -65,6 +72,7 @@ services:
 
   api:
     <<: *backend
+    environment: *model-environment
     pull_policy: build
     build:
       context: ./backend
@@ -103,6 +111,7 @@ services:
 
   cognition:
     <<: *backend
+    environment: *model-environment
     command: ["python", "-m", "app.workers.cognition"]
     depends_on:
       api:

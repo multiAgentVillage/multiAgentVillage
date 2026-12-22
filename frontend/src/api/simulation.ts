@@ -135,6 +135,8 @@ export interface CampusClock {
 }
 
 export interface AgentSummary {
+  activity_id?: string | null;
+  activity_role?: 'host' | 'participant' | null;
   activity_kind?: string | null;
   is_sleeping?: boolean;
   expected_wake_at_sim_time_ms?: number | null;
@@ -225,7 +227,7 @@ export interface RunState extends RunSummary {
   agents: AgentSummary[];
   locations: LocationView[];
   routes: Route[];
-  activities?: { activity_id: string; name: string; location_id: string; starts_at_ms: number; ends_at_ms: number }[];
+  activities?: ActivityView[];
   run_epoch: number;
   sim_speed: 1;
   sampled_at: string;
@@ -235,6 +237,24 @@ export interface RunState extends RunSummary {
   simulation_mode?: 'rule' | 'hybrid';
   budget?: RunBudgetView | null;
 }
+
+export type PublicSpeech = {
+  activity_id: string;
+  speaker_agent_id: string;
+  speech_index: number;
+  opportunity_index: number;
+  message: string;
+  kind: 'opening' | 'continuation' | 'recovery';
+  recipient_agent_ids: string[];
+}
+export type ActivityView = import('./experiments').ActivityConfig & {
+  status?: string;
+  first_started_at_ms?: number | null;
+  active_host_agent_id?: string | null;
+  listener_agent_ids?: string[];
+  participant_count?: number;
+  speech_count?: number;
+};
 
 export interface DomainEvent {
   event_id: string;
@@ -350,11 +370,14 @@ export function listRuns(
 }
 
 export const deleteRun = (runId: string) =>
-  jsonRequest<DeleteRunResult>(runPath(runId), { method: 'DELETE' });
+  jsonRequest<DeleteRunResult>(runPath(runId), { method: 'DELETE', headers:{'X-Campus-Action':'model'} });
 export const getRunState = (runId: string, signal?: AbortSignal) =>
   jsonRequest<RunState>(`${runPath(runId)}/state`, { signal });
 export const getRunMetrics = (runId: string, signal?: AbortSignal) =>
   jsonRequest<RunMetrics>(`${runPath(runId)}/metrics`, { signal });
+export const activitySpeeches = (runId: string, id: string, seq: number, signal: AbortSignal) =>
+  jsonRequest<EventPage>(`${runPath(runId)}/events?activity_id=${encodeURIComponent(id)}&public_speech=true&to_seq=${seq}&limit=200`, { signal });
+
 export const listEvents = (runId: string, afterSeq: number, signal?: AbortSignal) =>
   jsonRequest<EventPage>(`${runPath(runId)}/events?after_seq=${afterSeq}&limit=100`, { signal });
 export const getReplayMeta = (runId: string, signal?: AbortSignal) =>
@@ -409,7 +432,7 @@ export function getReplayAgent(
 }
 export const submitCommand = (runId: string, request: NoticeRequest | ControlRequest | ObjectRequest) =>
   jsonRequest<CommandReceipt>(`${runPath(runId)}/commands`, {
-    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(request),
+    method: 'POST', headers: { 'X-Campus-Action':'model', 'Content-Type': 'application/json' }, body: JSON.stringify(request),
   });
 export const publishNotice = (runId: string, request: NoticeRequest) => submitCommand(runId, request);
 export const getCommand = (runId: string, commandId: string, signal?: AbortSignal) =>

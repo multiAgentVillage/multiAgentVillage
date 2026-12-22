@@ -97,11 +97,11 @@ def test_stage5_preserves_domain_purity_zero_migration_and_frozen_enums():
             assert all(name.split(".")[0] not in forbidden for name in imported), path.name
             assert all(not name.startswith("app.infrastructure") for name in imported), path.name
 
-    # Zero new migrations (alembic versions remain 0001..0005)
+    # Stage 8 added one migration. Player state reuses the existing agent table.
     migrations_dir = Path(__file__).resolve().parents[1] / "alembic" / "versions"
     migration_files = sorted(p.name for p in migrations_dir.glob("*.py") if not p.name.startswith("__"))
-    assert len(migration_files) == 5
-    assert migration_files[-1].startswith("0005_")
+    assert len(migration_files) == 6
+    assert migration_files[-2:] == ["0005_memory_embeddings.py", "0006_world_objects.py"]
 
     # Zero new EventType / CommandKind enums
     assert tuple(e.value for e in EventType) == EVENT_TYPES

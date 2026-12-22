@@ -15,10 +15,6 @@ class EventType(StrEnum):
     RUN_PAUSED = "RunPaused"
     RUN_RESUMED = "RunResumed"
     RUN_STOPPED = "RunStopped"
-    OBJECT_PLACED = "ObjectPlaced"
-    OBJECT_OBSERVED = "ObjectObserved"
-    OBJECT_MOVED = "ObjectMoved"
-    OBJECT_REMOVED = "ObjectRemoved"
     NOTICE_PUBLISHED = "NoticePublished"
     LOCATION_CLOSED = "LocationClosed"
     ACTIVITY_TIME_CHANGED = "ActivityTimeChanged"
@@ -31,6 +27,10 @@ class EventType(StrEnum):
     MESSAGE_DELIVERED = "MessageDelivered"
     ACTION_INTERRUPTED = "ActionInterrupted"
     ACTION_REJECTED = "ActionRejected"
+    OBJECT_PLACED = "ObjectPlaced"
+    OBJECT_MOVED = "ObjectMoved"
+    OBJECT_OBSERVED = "ObjectObserved"
+    OBJECT_REMOVED = "ObjectRemoved"
 
 
 class EventDraft(ContractModel):

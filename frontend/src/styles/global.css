@@ -1,7 +1,8 @@
 @import 'antd/dist/reset.css';
 
 :root {
-  font-family: Inter, 'Microsoft YaHei', system-ui, sans-serif;
+  --pixel: "Fusion Pixel 10px Proportional SC", "Microsoft YaHei", "PingFang SC", sans-serif;
+  font-family: var(--pixel);
   color: #233e47; background: #f4f7f6;
   font-synthesis: none; text-rendering: optimizeLegibility;
   /* Stage 6 centralized z-index layering tokens */
@@ -49,7 +50,7 @@ h2 { color: #173e45; font-size: 20px; font-weight: 650; line-height: 1.5; margin
 .composer-actions .ant-btn { flex-shrink: 0; }
 .notice-feedback { margin-top: 18px; }
 .notice-feedback .ant-alert-description { overflow-wrap: anywhere; }
-.trace-id { display: block; color: #819497; font-size: 11px; font-family: 'Cascadia Code', Consolas, monospace; overflow-wrap: anywhere; }
+.trace-id { display: block; color: #819497; font-size: 11px; font-family: var(--pixel); overflow-wrap: anywhere; }
 .section-intro { font-size: 12px; margin-bottom: 18px !important; }
 .event-timeline { list-style: none; margin: 0; padding: 0; }
 .event-timeline li { display: flex; position: relative; padding-bottom: 23px; }
@@ -128,7 +129,7 @@ h2 { color: #173e45; font-size: 20px; font-weight: 650; line-height: 1.5; margin
   --pixel-bubble-shadow: #152b3140;
   --pixel-accent: #d8b67c;
   --pixel-selected: #235d6e;
-  --pixel-font: 'Microsoft YaHei', 'PingFang SC', Inter, system-ui, sans-serif;
+  --pixel-font: var(--pixel);
 }
 
 .campus-map-loading {
@@ -706,3 +707,13 @@ h2 { color: #173e45; font-size: 20px; font-weight: 650; line-height: 1.5; margin
 .archive-run-title { display: flex; flex-direction: column; gap: 2px; }
 .archive-run-name-row { display: flex; align-items: center; gap: 6px; }
 .archive-num { font-variant-numeric: tabular-nums; white-space: nowrap; font-size: 12px; }
+
+.campus-stamp { color: #244f56; margin-top: 12px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.public-activities { min-width: 0; overflow-wrap: anywhere; }
+.public-activities details { padding: 10px 0; border-bottom: 1px solid #e4eae8; }
+.public-activities summary { cursor: pointer; font-weight: 600; color: #244f56; }
+.public-activities fieldset { margin: 12px 0; padding: 0; border: 0; display: grid; gap: 10px; min-width: 0; }
+.public-activities label, .public-activities .ant-select { display: block; width: 100%; min-width: 0; }
+.public-activities article { border-left: 3px solid #4c8b85; padding-left: 12px; margin: 12px 0; }
+.public-activities p { margin: 6px 0; white-space: pre-wrap; }
+.public-activities small { color: #546f74; }

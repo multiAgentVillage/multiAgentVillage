@@ -430,6 +430,9 @@ class ReplayWorldState:
         projector: ReplayProjectorRegistry | None = None,
     ) -> None:
         (projector or DEFAULT_REPLAY_PROJECTOR).apply(self, event)
+        facts = event.payload.get("activity_state")
+        if facts and event.payload.get("activity_id") in self.activities:
+            self.activities[event.payload["activity_id"]].state = dict(facts)
 
 
 ReplayEventHandler = Callable[[ReplayWorldState, DomainEvent], None]
@@ -562,6 +565,8 @@ def _handle_decision_recorded(state: ReplayWorldState, event: DomainEvent) -> No
         and decision["source"] != "human"
         and decision["target"] == agent.action_payload.get("to_location_id")
     )
+    if "host_reminders" in payload:
+        agent.plan["host_reminders"] = list(payload["host_reminders"])
     if "plan_version" in payload:
         agent.plan_version = payload["plan_version"]
         agent.plan["wake_reasons"] = list(payload.get("wake_reasons", ()))
@@ -713,6 +718,7 @@ def _handle_action_started(state: ReplayWorldState, event: DomainEvent) -> None:
         raw_note_id = payload.get("location_note_id")
         agent.action_payload = {
             "activity_id": activity_id,
+            **({"activity_role": payload["activity_role"]} if payload.get("activity_role") else {}),
             "location_id": location_id,
             "arena_id": payload.get("arena_id"),
             "description": payload.get("description"),
@@ -826,7 +832,12 @@ def _handle_action_interrupted(state: ReplayWorldState, event: DomainEvent) -> N
         return
     agent = state.agents[agent_id]
     reason = payload.get("reason")
-    if reason in ("conversation_partner_left", "conversation_timeout"):
+    if "plan_version" in payload:
+        agent.plan_version = payload["plan_version"]
+    if reason == "host_left" or (reason == "conversation_started" and agent.action_type == "JOIN_ACTIVITY"
+                                and state.config_snapshot.get("campus_clock")):
+        agent.plan.update(next_evaluation_at_sim_time_ms=None, wake_reasons=[])
+    if reason in ("conversation_partner_left", "conversation_timeout", "conversation_failed"):
         conv_id = payload.get("conversation_id")
         partner_id = payload.get("partner_agent_id")
         partner = state.agents.get(partner_id) if isinstance(partner_id, str) else None

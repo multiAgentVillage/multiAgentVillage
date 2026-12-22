@@ -1,4 +1,4 @@
-import type { RunState } from '../../api/simulation';
+import type { AgentSummary, RunState } from '../../api/simulation';
 import type { WorldObject } from '../world-objects/types';
 
 export interface PlayerView {
@@ -50,4 +50,22 @@ const reasons: Record<string, string> = {
 };
 export function rejection(reason: string | null) {
   return reason && Object.hasOwn(reasons, reason) ? reasons[reason] : '操作未执行，请确认当前状态';
+}
+
+/** Hosted events use designated audience spots, not every tile in the arena. */
+export function joinableActivities(run: RunState, me: AgentSummary) {
+  if (me.action || me.chatting_with || me.is_sleeping) return [];
+  return (run.activities ?? []).filter(activity => {
+    if (me.activity_id === activity.activity_id || activity.status === 'cancelled' || activity.status === 'finished'
+        || run.sim_time_ms < activity.starts_at_ms || run.sim_time_ms >= activity.ends_at_ms) return false;
+    const main = run.locations.find(loc => loc.location_id === activity.location_id);
+    if (!main?.is_open) return false;
+    if (!activity.activity_type) {
+      return main.location_id === me.location_id || (me.arena_id && main.arena_id === me.arena_id);
+    }
+    if (activity.status !== (activity.activity_type === 'hosted' ? 'active' : 'open')) return false;
+    const places = activity.participant_location_ids?.length ? activity.participant_location_ids : [main.location_id];
+    return !!me.location_id && places.includes(me.location_id)
+      && run.locations.some(loc => loc.location_id === me.location_id && loc.is_open);
+  });
 }

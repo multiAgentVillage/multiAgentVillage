@@ -39,23 +39,27 @@ export function estimateBubbleBox(
   text: string,
   speakerName: string,
   viewportWidth?: number,
+  options?: { compactIcon?: boolean },
 ): { width: number; height: number } {
+  if (options?.compactIcon) {
+    return { width: 64, height: 26 };
+  }
   let visualUnits = 0;
   for (const ch of text) {
-    visualUnits += ch.charCodeAt(0) > 255 ? 1.85 : 1;
+    visualUnits += ch.charCodeAt(0) > 255 ? 2 : 1;
   }
-  const speakerUnits = [...speakerName].reduce((sum, ch) => sum + (ch.charCodeAt(0) > 255 ? 1.85 : 1), 0);
-  const contentWidth = Math.max(visualUnits * 7.4 + 26, speakerUnits * 7 + 44);
+  const speakerUnits = [...speakerName].reduce((sum, ch) => sum + (ch.charCodeAt(0) > 255 ? 2 : 1), 0);
+  const contentWidth = Math.max(visualUnits * 8.5 + 22, speakerUnits * 7.5 + 34);
   const maxWidth = typeof viewportWidth === 'number' && viewportWidth > 0
-    ? Math.max(132, Math.min(228, Math.floor(viewportWidth * 0.44)))
+    ? Math.max(104, Math.min(228, Math.floor(viewportWidth * 0.44)))
     : 228;
-  const width = Math.round(Math.max(132, Math.min(maxWidth, contentWidth)));
-  const charsPerLine = Math.max(12, Math.floor((width - 24) / 7.2));
+  const width = Math.round(Math.max(104, Math.min(maxWidth, contentWidth)));
+  const charsPerLine = Math.max(10, Math.floor((width - 20) / 8.5));
   const lines = Math.min(4, text.split('\n').reduce((count, line) => {
-    const units = Array.from(line).reduce((sum, ch) => sum + (ch.charCodeAt(0) > 255 ? 1.85 : 1), 0);
+    const units = Array.from(line).reduce((sum, ch) => sum + (ch.charCodeAt(0) > 255 ? 2 : 1), 0);
     return count + Math.max(1, Math.ceil(units / charsPerLine));
   }, 0));
-  const height = 38 + lines * 18;
+  const height = 30 + lines * 22;
   return { width, height };
 }
 

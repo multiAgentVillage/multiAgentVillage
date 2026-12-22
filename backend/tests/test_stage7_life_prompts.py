@@ -1,13 +1,16 @@
 """Phase 1 feedback: service information must never schedule or gate actions."""
 from copy import deepcopy
+import json
 
 import pytest
 
-from app.cognition.prompts import build_decision_request, build_plan_request
+from app.cognition.memory import CandidateMemory, MemoryRetriever
+from app.cognition.prompts import build_decision_request, build_plan_request, parse_llm_decision
 from app.domain.campus_clock import TSINGHUA_MEALS_V1, meal_hours_for
 from app.domain.configuration import ConfigurationError, default_v3_config, validate_config
 from app.domain.decisions import KnownActivityView, KnownLocation, MemoryRefView, RuleScheduleItem
 from app.domain.maps import load_map_manifest
+from app.infrastructure.postgres.rule_context import _build_trigger_summary
 from test_stage7_time_routine import context
 
 
@@ -21,6 +24,134 @@ def campus(**changes):
                 location_name=origin.name, map_id=manifest.map_id, known_locations=places,
                 tile=(origin.tile.x, origin.tile.y), meal_hours=TSINGHUA_MEALS_V1)
     return context(**{**data, **changes})
+
+
+def lecture(host=False, status="active", spot=None, **changes):
+    places = ("auditorium-stage",) if host else ("auditorium-seats", "auditorium-hearth")
+    spot = spot or places[0]
+    location = load_map_manifest("tsinghua-grid-v1").spot(spot)
+    slot = location.effective_slots()[-1]
+    act = KnownActivityView(activity_id="a", name="讲座", location_id=places[0], location_name="礼堂",
+                            places=places, starts_at_ms=180000, ends_at_ms=270000, host_name="沈知行",
+                            activity_type="hosted", host_agent_id="prof", status=status)
+    return campus(agent_id="prof" if host else "li-mu", location_id=spot, tile=(slot.x, slot.y),
+                  location_name=location.name, known_activities=(act,), **changes)
+
+
+@pytest.mark.parametrize("host,status,now,trigger,hint", [
+    (True, "waiting_host", 180000, "Reevaluation 关注活动变化 a", "等待你开讲 若现在开讲，用 JOIN_ACTIVITY 并附 message"),
+    (True, "waiting_host", 188942, "刚结束对话", "若现在开讲，用 JOIN_ACTIVITY 并附 message"),
+    (False, "not_started", 175000, "提前抵达", "尚不能正式听讲"),
+    (False, "waiting_host", 181000, "刚完成停留", "尚不能正式听讲"),
+    (False, "active", 200000, "刚抵达壁炉沙发", "已到参与地点，可用 JOIN_ACTIVITY 参加"),
+])
+def test_personal_wait_and_formal_join(host, status, now, trigger, hint):
+    ctx = lecture(host, status, None if host else "auditorium-hearth", sim_time_ms=now, trigger_summary=trigger)
+    decision = build_decision_request(ctx)
+    plan = build_plan_request(ctx)
+    assert "日程只记录意向" in plan.system_prompt and "message" not in plan.system_prompt
+    assert hint not in plan.prompt and hint in decision.prompt and trigger in decision.prompt
+    assert "主持 等待主持人" not in decision.prompt and "你已参加" not in decision.prompt
+    assert "开始主持或参加（含听讲）必须用 JOIN_ACTIVITY" in decision.system_prompt
+    assert "仅主持人可附 message" in decision.system_prompt and "首次开讲必填" in decision.system_prompt
+    assert "WAIT 在当前位置进行个人行为" in decision.system_prompt
+    assert "不能代替主持或参加校园活动" in decision.system_prompt
+    assert "对话中只可回复或 MOVE 离开" in decision.system_prompt
+
+
+def test_no_join_hint_when_blocked_already_joined_or_out_of_place():
+    ctx = lecture(sim_time_ms=190000)
+    closed = tuple(loc.model_copy(update={"is_open": False}) for loc in ctx.known_locations)
+    conv = dict(conversation_id="c", partner_agent_id="friend", partner_name="朋友", turn=1, max_turns=4)
+    moving = dict(action_id="move", from_location_id="x", to_location_id="y", started_at_ms=189000,
+                  ends_at_ms=191000, segments=[dict(route_id="path", path=[dict(x=0, y=0), dict(x=1, y=0)],
+                                                   duration_ms=2000)])
+    joined = lecture(sim_time_ms=190000, ongoing_action=dict(action_id="join", type="JOIN_ACTIVITY",
+                     activity_id="a", started_at_ms=185000, ends_at_ms=270000))
+    for blocked in (joined, lecture(sim_time_ms=190000, spot="auditorium-stage"),
+                    lecture(sim_time_ms=190000, current_action=moving),
+                    lecture(sim_time_ms=190000, active_conversation=conv),
+                    lecture(True, "waiting_host", sim_time_ms=190000, active_conversation=conv),
+                    ctx.model_copy(update={"known_locations": closed}), ctx.model_copy(update={"tile": (0, 0)}),
+                    ctx.model_copy(update={"sim_time_ms": 270000})):
+        text = build_decision_request(blocked).prompt
+        assert "若现在开讲" not in text and "可用 JOIN_ACTIVITY 参加" not in text
+    assert "你已参加" in build_decision_request(joined).prompt
+    waiting = lecture(sim_time_ms=190000, ongoing_action=dict(action_id="wait", type="WAIT",
+                      description="听讲", started_at_ms=185000, ends_at_ms=270000))
+    text = build_decision_request(waiting).prompt
+    assert "WAIT 行为描述「听讲」" in text and "你已参加" not in text and "可用 JOIN_ACTIVITY 参加" in text
+
+
+def test_overlapping_activities_keep_ids_without_repeating_rules():
+    ctx = lecture(sim_time_ms=190000)
+    acts = tuple(ctx.known_activities[0].model_copy(update={"activity_id": f"lecture-{i}"}) for i in range(20))
+    req = build_decision_request(ctx.model_copy(update={"known_activities": acts}))
+    assert req.prompt.count("可用 JOIN_ACTIVITY 参加") == 1
+    assert all(f"lecture-{i} " in req.prompt for i in range(20))
+    assert req.system_prompt.count("首次开讲必填") == 1
+    legacy = build_decision_request(campus()).system_prompt
+    assert "WAIT 在当前位置持续行动" in legacy and "参加同区域活动" in legacy
+
+
+@pytest.mark.parametrize("action", ["WAIT", "JOIN_ACTIVITY"])
+def test_compact_action_rules_and_continuation_example(action):
+    ctx = lecture(sim_time_ms=190000)
+    system = build_decision_request(ctx).system_prompt
+    assert system.count("YYYY-MM-DDTHH:mm") == 1 and "until（绝对截止）二选一" in system
+    assert "activity_kind=sleep" in system and "message 必须非空" in system
+    assert "最后一句另加 end_conversation=true" in system
+    assert "勿虚构他人回应、未获信息或未发生的活动" in system
+    assert "continue_current" not in system
+    ctx = lecture(sim_time_ms=190000, ongoing_action=dict(
+        action_id="existing", type=action, started_at_ms=185000, ends_at_ms=270000,
+        activity_id="a" if action == "JOIN_ACTIVITY" else None))
+    system = build_decision_request(ctx).system_prompt
+    example = '{"continue_current":true}'
+    assert system.count(example) == 1 and "勿重发动作或时长" in system
+    assert parse_llm_decision(example, ctx).proposal.continue_current == "existing"
+
+
+@pytest.mark.asyncio
+async def test_dialogue_dedup_preserves_sources_merged_stimuli_and_rating():
+    message = "今晚一起去讨论吗？"
+    summary = _build_trigger_summary("MessageDelivered", {"from_agent_id": "p", "message": message},
+                                     {"p": {"name": "朋友"}}, {})
+    memories = await MemoryRetriever().retrieve(
+        run_id="test", agent_id="li-mu", sim_time_ms=190000, query_text="", trigger_event_id="evt-2",
+        campus_day_ms=1440000, candidates=[
+            CandidateMemory(f"m{i}", f"evt-{i}", 189000, i, "朋友对我说：" + message, 7, ("dialogue",))
+            for i in range(3)])
+    conv = dict(conversation_id="c", partner_agent_id="p", partner_name="朋友", turn=2, max_turns=4,
+                history=[dict(speaker="朋友", message=message, source_event_id=f"evt-{i}") for i in (1, 2)])
+    ctx = lecture(sim_time_ms=190000, active_conversation=conv, trigger_event_type="MessageDelivered",
+                  trigger_event_id="evt-2", trigger_summary=summary + " 关注活动变化 a", retrieved_memories=memories)
+    for request in (build_decision_request(ctx), build_plan_request(ctx)):
+        text = request.prompt
+        assert "收到朋友的消息 关注活动变化 a" in text
+        assert text.count(message) == 3  # Two turns and an identical message from a different event.
+        assert "m0" in text and "m1" in text and "m2 [新记忆] 见当前对话第2句" in text
+        assert "evt-2" not in text
+    assert all(m.content.endswith(message) for m in memories)
+    result = parse_llm_decision(json.dumps(dict(action="TALK", target="p", message="好", end_conversation=True,
+        memory_refs=["m2"], memory_importance_updates=[dict(memory_id="m2", importance=9)])), ctx)
+    assert result.proposal.memory_refs == ("m2",) and result.proposal.end_conversation
+    assert result.importance_updates[0].memory_id == "m2"
+
+
+def test_dialogue_without_provenance_or_visible_turn_keeps_body():
+    conv = dict(conversation_id="c", partner_agent_id="p", partner_name="朋友", turn=1, max_turns=4,
+                history=[dict(speaker="朋友", message="迟到", source_event_id="same")])
+    ctx = lecture(sim_time_ms=190000, active_conversation=conv, retrieved_memories=[
+        dict(memory_id="m", sim_time_ms=189000, importance=7, content="朋友对我说：迟到")])
+    assert build_decision_request(ctx).prompt.count("迟到") == 2
+    # Make the turn too large for the budget, while the corresponding memory still fits.
+    conv["history"][0]["speaker"] = "长" * 3000
+    tight = lecture(sim_time_ms=190000, active_conversation=conv, max_input_tokens_per_call=1500,
+                    retrieved_memories=[ctx.retrieved_memories[0].model_copy(update={"source_event_id": "same"})])
+    req = build_decision_request(tight)
+    assert "朋友对我说：迟到" in req.prompt and "见当前对话" not in req.prompt
+    assert len(req.system_prompt + req.prompt) <= 1500 * 1.7
 
 
 @pytest.mark.parametrize("preset", ["tsinghua17", "tsinghua17_hybrid"])
@@ -60,6 +191,30 @@ def test_daily_windows(at, expected):
         assert "canteen-counter" in request.prompt and "canteen-dining-tables" in request.prompt
 
 
+@pytest.mark.parametrize("bed,sink", [
+    ("dorm-301-beds", "dorm-washroom-sinks"),
+    ("dorm-grad-201-bed", "dorm-washroom-sinks"),
+    ("zhaolan-prof-1-bed", "zhaolan-prof-1-wash"),
+])
+def test_plan_wash_at_facility_and_move_before_wait(bed, sink):
+    manifest = load_map_manifest("tsinghua-grid-v1")
+    def at(key):
+        spot = manifest.spot(key)
+        slot = spot.effective_slots()[0]
+        return campus(initial_location_id=bed, location_id=key, location_name=spot.name, tile=(slot.x, slot.y))
+
+    plan = build_plan_request(at(bed))
+    assert "日常生活需要、学习工作目标及已有约定，自主规划未来安排" in plan.system_prompt
+    assert f"({sink})，洗漱日程的目标地点填此设施" in plan.prompt
+    assert "activity_kind=wash" not in plan.prompt
+    decision = build_decision_request(at(bed))
+    assert "需要前往其他地点才能完成的行为，应先 MOVE，到达后再决定下一步行动" in decision.system_prompt
+    assert f"({sink})，洗漱须先 MOVE 到此设施" in decision.prompt
+    arrived = build_decision_request(at(sink))
+    assert "已到洗漱设施，洗漱用 WAIT + activity_kind=wash" in arrived.prompt
+    assert "洗漱须先 MOVE" not in arrived.prompt
+
+
 def test_custom_hours_and_closed_facilities():
     cfg = default_v3_config("tsinghua17")
     cfg["meal_hours"]["lunch"] = ["10:55", "12:30"]
@@ -75,6 +230,9 @@ def test_custom_hours_and_closed_facilities():
     text = build_decision_request(ctx.model_copy(update={"known_locations": closed})).prompt
     assert "dorm-washroom-sinks" in text and "zhaolan-prof-1-wash" not in text
     assert "canteen-counter" not in text and "canteen-dining-tables" not in text and "供应中" not in text
+    unavailable = tuple(loc for loc in closed if loc.location_id != "dorm-washroom-sinks")
+    for build in (build_plan_request, build_decision_request):
+        assert "洗漱设施" not in build(ctx.model_copy(update={"known_locations": unavailable})).prompt
 
 
 @pytest.mark.parametrize("limit", [880, 1100, 8000])

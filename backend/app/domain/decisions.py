@@ -66,11 +66,13 @@ class NearbyAgentView(ContractModel):
     status: Literal["idle", "waiting", "in_activity", "moving", "talking"]
     activity_description: StrictStr | None = None
     distance_tiles: float
+    hosting: bool = False
 
 
 class ConversationTurnView(ContractModel):
     speaker: StrictStr
     message: StrictStr
+    source_event_id: Identifier | None = None
 
 
 class ActiveConversationView(ContractModel):
@@ -84,6 +86,7 @@ class ActiveConversationView(ContractModel):
 
 class MemoryRefView(ContractModel):
     memory_id: Identifier
+    source_event_id: Identifier | None = None
     sim_time_ms: NonNegativeInt
     content: StrictStr
     importance: NonNegativeInt
@@ -91,6 +94,15 @@ class MemoryRefView(ContractModel):
 
 
 class KnownActivityView(ContractModel):
+    activity_type: Literal["hosted", "open"] | None = None
+    description: StrictStr | None = None
+    host_agent_id: Identifier | None = None
+    host_name: StrictStr | None = None
+    places: tuple[str, ...] = ()
+    remaining_opportunities: NonNegativeInt = 0
+    previous_speeches: tuple[str, ...] = ()
+    opportunity_index: PositiveInt | None = None
+    transition_version: NonNegativeInt = 0
     activity_id: Identifier
     name: StrictStr
     location_id: Identifier
@@ -136,6 +148,7 @@ class DecisionContext(ContractModel):
     agent_plan_version: NonNegativeInt
     visible_facts: tuple[StrictStr, ...]
     model_allowed: StrictBool
+    personal_preset: StrictStr | None = Field(default=None, exclude=True)
     sim_time_ms: NonNegativeInt = 0
     context_event_seq: NonNegativeInt = 0
     location_id: Identifier | None = None
@@ -188,6 +201,31 @@ class DecisionContext(ContractModel):
     daily_plan_done: bool = False
     consecutive_failures: int = 0
     probe_at: int = 0
+    wake_reasons: tuple[str, ...] = ()
+    budget_exhausted: bool = False
+
+    @property
+    def speech_task(self) -> KnownActivityView | None:
+        current = self.ongoing_action
+        if (not self.campus_clock or not self.host_speech_due or not current
+                or self.trigger_event_type != "Reevaluation" or self.active_conversation or self.current_action
+                or self.wake_reasons != (f"speech:{current.activity_id}",)
+                or current.ends_at_ms <= self.sim_time_ms
+                or any(s.at_sim_time_ms <= self.sim_time_ms for s in self.pending_schedules())):
+            return None
+        return next((a for a in self.known_activities if a.activity_id == current.activity_id
+                     and a.location_id == self.location_id and a.starts_at_ms <= self.sim_time_ms
+                     and self.sim_time_ms + self.campus_clock.duration(10) <= a.ends_at_ms
+                     and a.opportunity_index in (2, 3, 4)), None)
+
+    @property
+    def host_speech_due(self) -> bool:
+        current = self.ongoing_action
+        return bool(current and current.type == "JOIN_ACTIVITY" and any(
+            a.activity_id == current.activity_id and a.host_agent_id == self.agent_id
+            and a.status == "active" and a.opportunity_index is not None
+            for a in self.known_activities
+        ))
 
     def pending_schedules(self, excluding: str | None = None) -> tuple[RuleScheduleItem, ...]:
         handled = {*self.completed_schedule_ids, *self.superseded_schedule_ids, self.active_schedule_id, excluding}
@@ -228,6 +266,14 @@ class ActionProposal(ContractModel):
     # --- v3 optional fields (defaults preserve full W2 compatibility) ---
     message: StrictStr | None = None
     end_conversation: StrictBool = False
+    speech_outcome: StrictStr | None = None
+    # Proposal-only provenance for rechecking admission. Never part of a running WAIT.
+    deferred_join: Identifier | None = None
+    release_turn: PositiveInt | None = None
+    release_partner: Identifier | None = None
+    opportunity_index: PositiveInt | None = None
+    transition_version: NonNegativeInt | None = None
+    observed_at_ms: NonNegativeInt | None = None
     conversation_id: BoundedId | None = None
     activity_description: StrictStr | None = None
     emoji: StrictStr | None = None

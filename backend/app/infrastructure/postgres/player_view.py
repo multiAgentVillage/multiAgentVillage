@@ -25,10 +25,11 @@ def player_view(config, agents, objects, now: int) -> PlayerView | None:
     if not speaking and now >= conv.get("locked_until_ms", 0):
         conv = {}
     nearby = []
-    if arena and tile and not me.action_id:
+    if arena and tile and me.action_type not in ("MOVE", "TALK"):
         for other in agents:
             loc = other.position or {}
-            if other.agent_id == aid or sleeping(other) or other.action_type in ("MOVE", "TALK"):
+            if (other.agent_id == aid or sleeping(other) or other.action_type in ("MOVE", "TALK")
+                    or (other.action_payload or {}).get("activity_role") == "host"):
                 continue
             chat = (other.state or {}).get("active_conversation") or {}
             if now < chat.get("locked_until_ms", 0) and chat.get("partner_agent_id") != aid:

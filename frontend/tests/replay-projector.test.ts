@@ -552,3 +552,53 @@ test('Stage 8 object snapshots survive backwards seeking and never alter earlier
   assert.deepEqual(store.projectAtSeq(2).run.world_objects, [initial]);
   assert.deepEqual(store.projectAtSeq(0).run.world_objects, []);
 });
+
+test('public speech is visible only at the intersection of time and seq across keyframes', async () => {
+  const { extractSpeechBubbles, indexDialogueEvents } = await import('../src/features/workbench/map/bubble-state.ts');
+  const meta = makeMeta(15000, 6);
+  const activity_id = 'custom';
+  meta.initial_state.activities = [{
+    name: '讨论', location_id: 'loc-a', activity_id, host_agent_id: 'a1',
+    starts_at_ms: 100, ends_at_ms: 12000, activity_type: 'hosted', speech_count: 0,
+  }];
+  const join = { type: 'JOIN_ACTIVITY', activity_id, ends_at_ms: 12000 };
+  const speech = { speaker_agent_id: 'a1', recipient_agent_ids: ['a1', 'a2'], activity_id, message: '青梧47' };
+  const events = [
+    makeEvent(1, 'DecisionRecorded', 100, { action: 'JOIN_ACTIVITY', agent_id: 'a1' }),
+    makeEvent(2, 'ActionStarted', 100, { ...join, agent_id: 'a1', action_id: 'host', activity_role: 'host',
+      participant_count: 1, activity_state: { first_started_at_ms: 100, speech_count: 1 }, public_speech: speech }),
+    makeEvent(3, 'ActionStarted', 100, { ...join, agent_id: 'a2', action_id: 'listener', participant_count: 2, activity_role: 'participant' }),
+    makeEvent(4, 'DecisionRecorded', 500, { agent_id: 'a1', activity_id, public_speech: { ...speech, message: '松影26' },
+      activity_state: { first_started_at_ms: 100, speech_count: 2 }, continue_current: 'host', plan_version: 1 }),
+    makeEvent(5, 'ActionInterrupted', 900, { agent_id: 'a1', action_id: 'host', reason: 'action_replaced' }),
+    makeEvent(6, 'ActionInterrupted', 900, { agent_id: 'a2', action_id: 'listener', reason: 'host_left', plan_version: 2 }),
+  ];
+  const store = new ReplayTimelineStore(meta, { keyframeStride: 2 });
+  store.appendEvents(events);
+  const at = (seq: number, time: number) => store.projectAtSeq(seq, time).run.activities![0];
+  assert.equal(at(1, 100).status, 'waiting_host');
+  assert.equal(at(2, 100).speech_count, 1);
+  assert.deepEqual(at(3, 100).listener_agent_ids, ['a2']);
+  assert.equal(at(4, 499).speech_count, 1);
+  assert.equal(at(4, 500).speech_count, 2);
+  assert.equal(at(6, 900).status, 'interrupted');
+  assert.equal(at(6, 900).participant_count, 2);
+  assert.equal(at(6, 12000).status, 'ended');
+  assert.equal(at(4, 99).status, 'not_started');
+  const indexed = indexDialogueEvents(events);
+  const bubbles = (ms: number) => extractSpeechBubbles(indexed, meta.initial_state.agents, ms);
+  assert.equal(bubbles(99).length, 0);
+  assert.equal(bubbles(499)[0].text, '青梧47');
+  assert.equal(bubbles(500)[0].text, '松影26');
+  assert.equal(bubbles(10499)[0].speakerName.startsWith('【公开】'), true);
+  assert.equal(bubbles(10500).length, 0);
+});
+
+test('retiming a saved cross-day event preserves both absolute dates without a preset ID', () => {
+  const old = { start_at: '2026-09-07T06:00', time_multiplier: 60, ms_per_tile: 160 };
+  const next = { ...old, start_at: '2026-09-07T08:00', time_multiplier: 77 };
+  const retimed = retimeActivity({ activity_id: 'user-1', name: '夜谈', location_id: 'a',
+    starts_at_ms: 1079000, ends_at_ms: 1081000 }, old, next, false);
+  assert.equal(campusTime(next, retimed.starts_at_ms), '2026-09-07T23:59');
+  assert.equal(campusTime(next, retimed.ends_at_ms), '2026-09-08T00:01');
+});

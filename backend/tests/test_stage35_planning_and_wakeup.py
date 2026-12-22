@@ -628,11 +628,11 @@ def test_stage35_rule_fallback_with_stage1_plan_updates_join_activity_replace_an
 
 
 def test_stage35_invariants_zero_migrations_zero_new_enums_and_domain_purity():
-    # 1. Alembic head remains 0005_memory_embeddings (zero new migrations)
+    # Stage 8 added one migration. Player state reuses the existing agent table.
     backend_dir = Path(__file__).resolve().parents[1]
     cfg = Config(str(backend_dir / "alembic.ini"))
     cfg.set_main_option("script_location", str(backend_dir / "alembic"))
-    assert ScriptDirectory.from_config(cfg).get_heads() == ["0005_memory_embeddings"]
+    assert ScriptDirectory.from_config(cfg).get_heads() == ["0006_world_objects"]
 
     # 2. EventType & CommandKind enums remain identical to frozen DB CHECK constraints
     assert set(EVENT_TYPES) == {e.value for e in EventType}

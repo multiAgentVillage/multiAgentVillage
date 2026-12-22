@@ -2,6 +2,7 @@
 from typing import get_args
 from app.cognition.campus_prompts import campus_prompts
 from app.cognition.object_prompts import object_lines, object_rules, parse_object_action
+from app.domain.activities import HOST_WAIT_MINUTES
 from app.domain.decisions import ActivityKind
 from dataclasses import dataclass
 import json
@@ -9,7 +10,7 @@ import re
 from uuid import uuid4
 
 from app.domain.decisions import (
-    ActionProposal, ActionType, DecisionContext, MemoryImportanceUpdate, ScheduleUpdate,
+    ActionProposal, ActionType, DecisionContext, KnownActivityView, MemoryImportanceUpdate, ScheduleUpdate,
 )
 from app.ports.model_gateway import InvalidModelOutput, ModelRequest
 
@@ -534,6 +535,24 @@ def _parse_importance_updates(
     return tuple(updates)
 
 
+def _defer_join(ctx: DecisionContext, activity: KnownActivityView) -> bool:
+    """Only a time or host barrier at an otherwise legal destination allows waiting."""
+    clock, now = ctx.campus_clock, ctx.sim_time_ms
+    if (not clock or now >= activity.ends_at_ms
+            or ctx.location_id not in (activity.places or (activity.location_id,))
+            or any(loc.location_id == ctx.location_id and not loc.is_open for loc in ctx.known_locations)):
+        raise InvalidModelOutput("invalid activity target")
+    if now < activity.starts_at_ms:
+        if activity.status != "not_started" or activity.starts_at_ms - now > clock.duration(1440):
+            raise InvalidModelOutput("invalid activity target")
+        return True
+    if activity.activity_type == "hosted" and activity.status in ("waiting_host", "interrupted"):
+        return activity.host_agent_id != ctx.agent_id
+    if activity.status != ("open" if activity.activity_type == "open" else "active"):
+        raise InvalidModelOutput("invalid activity target")
+    return False
+
+
 def parse_llm_decision(raw_text: str, context: DecisionContext) -> ParsedLLMDecision:
     """Strict-core + tolerant-metadata parser matching v3-contracts.md §6.3."""
     data = _extract_json_object(raw_text)
@@ -546,6 +565,9 @@ def parse_llm_decision(raw_text: str, context: DecisionContext) -> ParsedLLMDeci
             raise InvalidModelOutput("no ongoing action to continue")
         if any(k in data for k in ("until", "duration_minutes")):
             raise InvalidModelOutput("continuation preserves deadline")
+        if (data.get("action") not in (None, current.type)
+                or data.get("target") not in (None, current.activity_id)):
+            raise InvalidModelOutput("conflicting continuation action")
         data = {**data, "action": current.type, "target": current.activity_id}
     raw_action = data.get("action")
     if not isinstance(raw_action, str):
@@ -564,9 +586,13 @@ def parse_llm_decision(raw_text: str, context: DecisionContext) -> ParsedLLMDeci
     else:
         raise InvalidModelOutput("target must be string or null")
 
+    if clock and context.active_conversation and action not in (ActionType.TALK, ActionType.MOVE):
+        raise InvalidModelOutput("conflicting conversation action")
+    if clock and action not in (ActionType.JOIN_ACTIVITY, ActionType.TALK) and data.get("message"):
+        raise InvalidModelOutput("conflicting message")
     # Core strict validation per action type
     open_location_ids = {loc.location_id for loc in context.known_locations if loc.is_open}
-    talkable_ids = {peer.agent_id for peer in context.nearby_agents if peer.status != "moving"}
+    talkable_ids = {peer.agent_id for peer in context.nearby_agents if peer.status != "moving" and not peer.hosting}
     if context.active_conversation is not None:
         talkable_ids.add(context.active_conversation.partner_agent_id)
 
@@ -575,6 +601,7 @@ def parse_llm_decision(raw_text: str, context: DecisionContext) -> ParsedLLMDeci
     conversation_id: str | None = None
     activity_description: str | None = None
     duration_ms: int | None = None
+    deferred = None
     location_note: str | None = None
     emoji = _clean_text(data.get("emoji"), MAX_EMOJI_CHARS)
 
@@ -632,16 +659,34 @@ def parse_llm_decision(raw_text: str, context: DecisionContext) -> ParsedLLMDeci
         matched = next(
             (
                 act for act in context.known_activities
-                if act.activity_id == target or act.location_id == target
+                if act.activity_id == target or (not act.activity_type and act.location_id == target)
             ),
             None,
         )
         if matched is None:
             raise InvalidModelOutput(f"unknown activity target: {target!r}")
-        same_loc = context.location_id == matched.location_id
-        same_arena = context.arena_id is not None and context.arena_id == matched.arena_id
-        if not (same_loc or same_arena):
-            raise InvalidModelOutput(f"actor is not nearby activity {matched.activity_id}")
+        if matched.activity_type:
+            host = matched.host_agent_id == context.agent_id
+            if _defer_join(context, matched):
+                if continuing:
+                    raise InvalidModelOutput("conflicting continuation action")
+                deferred = matched
+            if host and (matched.status == "active") != bool(continuing):
+                raise InvalidModelOutput("conflicting host action")
+            raw = data.get("message")
+            if raw is not None and not (deferred and host):
+                if (not host or continuing or not isinstance(raw, str) or not raw.strip() or len(raw) > 160
+                        or (matched.status == "interrupted" and not matched.opportunity_index)):
+                    raise InvalidModelOutput("invalid public message")
+                message = raw.strip()
+            if host and matched.status == "waiting_host" and not message:
+                raise InvalidModelOutput("missing opening message")
+        else:
+            # Legacy activities accept the whole arena. Typed activities checked the exact places above.
+            same_loc = context.location_id == matched.location_id
+            same_arena = context.arena_id is not None and context.arena_id == matched.arena_id
+            if not (same_loc or same_arena):
+                raise InvalidModelOutput(f"actor is not nearby activity {matched.activity_id}")
         target = matched.activity_id
         activity_description = _clean_text(data.get("activity_description"), MAX_ACTIVITY_DESCRIPTION_CHARS)
         raw_dur = data.get("duration_ms")
@@ -651,7 +696,14 @@ def parse_llm_decision(raw_text: str, context: DecisionContext) -> ParsedLLMDeci
             location_note = _clean_text(data.get("location_note"), MAX_LOCATION_NOTE_CHARS)
 
     kind = until = None
-    if clock and action in (ActionType.WAIT, ActionType.JOIN_ACTIVITY):
+    if deferred:
+        # Only the decision to wait survives. Discard any premature words, notes and timing.
+        action, target, kind = ActionType.WAIT, None, "other"
+        activity_description = "等待活动开始" if deferred.status == "not_started" else "等待主持人开讲"
+        emoji = location_note = None
+        until = deferred.starts_at_ms if deferred.status == "not_started" else None
+        duration_ms = None if until else clock.duration(HOST_WAIT_MINUTES)
+    elif clock and action in (ActionType.WAIT, ActionType.JOIN_ACTIVITY):
         duration_ms = None
         if action == ActionType.WAIT:
             kind = data.get("activity_kind", "other")
@@ -690,7 +742,7 @@ def parse_llm_decision(raw_text: str, context: DecisionContext) -> ParsedLLMDeci
                 if len(memory_refs) >= MAX_MEMORY_REFS:
                     break
 
-    summary = _clean_text(data.get("summary"), MAX_SUMMARY_CHARS)
+    summary = activity_description if deferred else _clean_text(data.get("summary"), MAX_SUMMARY_CHARS)
     if summary is None:
         if object_summary:
             summary = object_summary
@@ -721,6 +773,8 @@ def parse_llm_decision(raw_text: str, context: DecisionContext) -> ParsedLLMDeci
         emoji=emoji,
         duration_ms=duration_ms,
         until_sim_time_ms=until,
+        deferred_join=deferred.activity_id if deferred else None,
+        transition_version=deferred.transition_version if deferred else None,
         activity_kind=kind,
         continue_current=context.ongoing_action.action_id if continuing else None,
         location_note=location_note,

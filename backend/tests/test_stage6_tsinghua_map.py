@@ -81,6 +81,9 @@ def _make_world(preset: str, run_id: str = "run-stage6", *, legacy=False) -> tup
     config = default_v3_config(preset=preset)
     if legacy:
         config.pop("campus_clock")
+        for activity in config["activities"]:
+            for key in ("activity_type", "host_agent_id", "participant_location_ids", "description"):
+                activity.pop(key, None)
         config["budget"]["max_model_requests"] = 1200
         next(a for a in config["agents"] if a["agent_id"] == "chen-yu")["initial_location_id"] = "dorm-grad-201-study"
     initial = ReplayWorldState.from_config_snapshot(run_id, config)
@@ -665,11 +668,11 @@ def test_stage6_architecture_redlines():
             assert all(name.split(".")[0] not in forbidden for name in imported), path.name
             assert all(not name.startswith("app.infrastructure") for name in imported), path.name
 
-    # Zero new DB migrations (head stays 0005_memory_embeddings)
+    # Stage 8 added one migration. Player state reuses the existing agent table.
     migrations_dir = Path(__file__).resolve().parents[1] / "alembic" / "versions"
     migration_files = sorted(p.name for p in migrations_dir.glob("*.py") if not p.name.startswith("__"))
-    assert len(migration_files) == 5
-    assert migration_files[-1].startswith("0005_")
+    assert len(migration_files) == 6
+    assert migration_files[-2:] == ["0005_memory_embeddings.py", "0006_world_objects.py"]
 
     # Zero new EventType / CommandKind enums
     assert tuple(e.value for e in EventType) == EVENT_TYPES

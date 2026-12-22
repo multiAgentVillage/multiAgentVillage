@@ -91,7 +91,13 @@ def test_database_enumerations_match_domain_contracts(table_name, check_name, en
         if isinstance(c, CheckConstraint) and c.name == check_name
     )
     allowed = set(re.findall(r"'([^']+)'", str(constraint.sqltext)))
-    assert allowed == {item.value for item in enum_type}
+    expected = {item.value for item in enum_type}
+    if enum_type is ActionType:
+        # PICK_UP and PLACE commit instantly. Only timed actions occupy agent_states.action_type.
+        assert allowed == {"MOVE", "TALK", "WAIT", "JOIN_ACTIVITY"}
+        assert expected == allowed | {"PICK_UP", "PLACE"}
+    else:
+        assert allowed == expected
 
 
 def test_postgresql_ddl_preserves_time_payload_and_opaque_ids():

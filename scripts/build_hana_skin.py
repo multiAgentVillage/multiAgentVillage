@@ -1,4 +1,4 @@
-"""Deterministic Hana Caraka external skin compiler (skin v4) and preview renderer.
+"""Deterministic Hana Caraka external skin compiler (skin v5) and preview renderer.
 
 Reads:
   - assets_external/hana_caraka/ (gitignored)
@@ -722,13 +722,13 @@ CHARACTER_RECIPES: dict[str, dict[str, Any]] = {
 }
 
 
-def compile_hana_character_sheet(sprite_key: str) -> Image.Image:
+def compile_hana_character_sheet(sprite_key: str, *, idle=False) -> Image.Image:
     """Compile a 320x160 (8 cols x 4 rows of 40x40) lossless palette-swapped spritesheet."""
     recipe = CHARACTER_RECIPES[sprite_key]
     tpl = recipe["tpl"]
     prof_style = recipe.get("professor_style")
     stu_style = recipe.get("student_style")
-    src = load_hana_image(PREMADE_FILES[tpl]).copy()
+    src = load_hana_image(PREMADE_FILES[tpl].replace(" - walk.png"," - idle.png") if idle else PREMADE_FILES[tpl]).copy()
 
     if not prof_style and not stu_style:
         lut = _swap_for_template(
@@ -754,9 +754,10 @@ def compile_hana_character_sheet(sprite_key: str) -> Image.Image:
         (2, 0, False, "right"),
         (3, 2, False, "up"),
     ]
-    sheet = Image.new("RGBA", (8 * 40, 4 * 40), (0, 0, 0, 0))
+    cols = 4 if idle else 8
+    sheet = Image.new("RGBA", (cols * 40, 4 * 40), (0, 0, 0, 0))
     for dst_row, src_row, flip_x, dir_name in row_plan:
-        for col in range(8):
+        for col in range(cols):
             cx = col * 79
             cy = src_row * 79
             cell_20 = src.crop((cx + 29, cy + 20, cx + 49, cy + 40))
@@ -1012,7 +1013,7 @@ def compose_hana_tsinghua_layers(
     manifest: dict[str, Any],
     blueprint: dict[str, Any],
     tile_dict: dict[str, Any],
-    *, furniture_records: list | None = None, prop_records: list | None = None,
+    *, furniture_records: list | None = None, prop_records: list | None = None, motion: list | None = None,
 ) -> tuple[Image.Image, Image.Image, Image.Image, Image.Image]:
     """Compose (base_2x, foreground_2x, water_frames_strip, waterfall_frames_strip)."""
     out_d = tile_dict["outdoor"]
@@ -1051,10 +1052,11 @@ def compose_hana_tsinghua_layers(
     pebbles = [tex_im.crop((c * 16, r * 16, c * 16 + 16, r * 16 + 16)) for r in (3, 4) for c in (0, 1, 2, 3)]
     tufts_green = [tex_im.crop((c * 16, r * 16, c * 16 + 16, r * 16 + 16)) for r in (0, 1) for c in (4, 5, 6, 7, 8, 9, 10, 11)]
     tufts_autumn = [tex_im.crop((c * 16, r * 16, c * 16 + 16, r * 16 + 16)) for r in (3, 4) for c in (4, 5, 6, 7)]
-    pond_rocks = [
-        rocks_im.crop((0, 128, 16, 144)), rocks_im.crop((16, 128, 32, 144)), rocks_im.crop((32, 128, 48, 144)),
-        rocks_im.crop((0, 144, 16, 160)), rocks_im.crop((16, 144, 32, 160)),
-    ]
+    # Single-tile rock silhouettes. The previous y=128 row bisected 32px rocks.
+    pond_rocks = [rocks_im.crop((x, 144, x + 16, 160)) for x in (64, 80, 96, 112, 48)]
+    for rock in pond_rocks:
+        x0, y0, x1, y1 = rock.getbbox()
+        assert 0 < x0 < x1 < 16 and 0 < y0 < y1 < 16
 
     # Soft natural cobblestone & ceremonial marble flagstone tiles
     def make_cobble_tile(variant: int, ceremonial: bool) -> Image.Image:
@@ -1358,14 +1360,20 @@ def compose_hana_tsinghua_layers(
     ]
     for idx, (lx, ly) in enumerate(lily_spots):
         if water_mask[ly][lx] == 1 and ground[ly][lx] in (map_gen.GID_WATER_POND, map_gen.GID_WATER_LILY):
-            base.alpha_composite(lilies[idx % len(lilies)], (lx * NAT_TILE, ly * NAT_TILE))
+            if motion is not None:
+                motion.append(("lily",idx%len(lilies),lx*NAT_TILE,ly*NAT_TILE,lilies[idx%len(lilies)]))
+            else:
+                base.alpha_composite(lilies[idx % len(lilies)], (lx * NAT_TILE, ly * NAT_TILE))
     reed_spots = [
         (5, 27), (6, 29), (5, 32), (7, 36), (11, 23), (16, 23), (22, 25), (23, 28),
         (23, 34), (20, 36), (15, 37), (10, 37),
     ]
     for idx, (rx, ry) in enumerate(reed_spots):
         if water_mask[ry][rx] == 1 and ground[ry][rx] in (map_gen.GID_WATER_POND, map_gen.GID_WATER_LILY):
-            base.alpha_composite(reeds[idx % len(reeds)], (rx * NAT_TILE, ry * NAT_TILE))
+            if motion is not None:
+                motion.append(("reed",idx%len(reeds),rx*NAT_TILE,ry*NAT_TILE,reeds[idx%len(reeds)]))
+            else:
+                base.alpha_composite(reeds[idx % len(reeds)], (rx * NAT_TILE, ry * NAT_TILE))
     for rx, ry, ridx in [(10, 26, 0), (19, 24, 1), (10, 33, 2), (21, 35, 3)]:
         if water_mask[ry][rx] == 1:
             base.alpha_composite(pond_rocks[ridx], (rx * NAT_TILE, ry * NAT_TILE))
@@ -2023,7 +2031,10 @@ def compose_hana_tsinghua_layers(
             im = tint_image(im, tint)
         px = int(round(tx * NAT_TILE))
         py = int(round(ty * NAT_TILE))
-        target.alpha_composite(im, (px, py))
+        if motion is not None and key in ("fireplace_lit","gramophone","grandfather_clock_med","grandfather_clock_tall"):
+            motion.append((key,0,px,py,im))
+        else:
+            target.alpha_composite(im, (px, py))
         if prop_records is not None:
             prop_records.append((key, (px, py), im))
 
@@ -2310,7 +2321,7 @@ def compose_hana_tsinghua_layers(
     paste_prop("coffee_cup_1", 77.0, 35.85)
     paste_prop("coffee_cup_2", 77.4, 36.1)
     paste_prop("table_side", 79.0, 36.8)
-    paste_prop("gramophone", 79.0, 36.6)
+    paste_prop("gramophone", 79.0 - 3 / NAT_TILE, 36.6 - 11 / NAT_TILE)
     paste_prop("plant_flower_1", 73.2, 37.2)
 
     # --- ⑦ Tsinghua Xuetang (zero table oval shadows!) & Stepped Seminar Wing ---
@@ -2422,7 +2433,10 @@ def compose_hana_tsinghua_layers(
     ]
     for idx, (fx, fy) in enumerate(flower_coords):
         if blueprint["collision"][fy][fx] == 0 and ground[fy][fx] in (map_gen.GID_GRASS_SPRING, map_gen.GID_GRASS_FALL):
-            base.alpha_composite(flowers[idx % len(flowers)], (fx * NAT_TILE, fy * NAT_TILE))
+            if motion is not None:
+                motion.append(("flower",idx%len(flowers),fx*NAT_TILE,fy*NAT_TILE,flowers[idx%len(flowers)]))
+            else:
+                base.alpha_composite(flowers[idx % len(flowers)], (fx * NAT_TILE, fy * NAT_TILE))
 
     # ------------------------------------------------------------------
     # Pass 10: 100% Unclipped, Zero-Float Complete Trees with Crisp Ground Shadows!
@@ -2455,7 +2469,11 @@ def compose_hana_tsinghua_layers(
         alpha_ellipse(base, tx * NAT_TILE - 1, ty * NAT_TILE + 10, tx * NAT_TILE + 17, ty * NAT_TILE + 16, (26, 36, 26, 74))
         split = int(im.height * 0.56)
         base.alpha_composite(im.crop((0, split, im.width, im.height)), (px, py + split))
-        fg.alpha_composite(im.crop((0, 0, im.width, split)), (px, py))
+        crown = im.crop((0, 0, im.width, split))
+        if motion is not None and (tx,ty) in blueprint["ginkgo_trees"] and max(crown.size)<=64:
+            motion.append(("crown",id(im),px,py,crown))
+        else:
+            fg.alpha_composite(crown,(px,py))
 
     all_trees: list[tuple[int, int, Image.Image]] = []
     for idx, (tx, ty) in enumerate(blueprint["green_trees"]):
@@ -2478,12 +2496,7 @@ def compose_hana_tsinghua_layers(
 # 3. Phase A Visual Gate High-Res Previews
 # ==============================================================================
 
-def render_phase_a_previews(preview_dir: Path) -> None:
-    preview_dir.mkdir(parents=True, exist_ok=True)
-    tile_dict = json.loads(DICT_PATH.read_text(encoding="utf-8"))
-    manifest, _, blueprint = map_gen.build_tsinghua_grid_v1()
-    base_2x, fg_2x, water_strip, waterfall_strip = compose_hana_tsinghua_layers(manifest, blueprint, tile_dict)
-
+def compose_still_scene(blueprint, base_2x, fg_2x, water_strip, waterfall_strip):
     # Full live-equivalent composite: shimmering water + full-channel waterfall frame 0 + base + cel landmarks + fg
     full = Image.new("RGBA", (WIDTH * OUT_TILE, HEIGHT * OUT_TILE), (68, 148, 178, 255))
     water_f0 = water_strip.crop((0, 0, OUT_TILE, OUT_TILE))
@@ -2506,6 +2519,31 @@ def render_phase_a_previews(preview_dir: Path) -> None:
             full.alpha_composite(f_im, (lx, ly))
     full.alpha_composite(fg_2x, (0, 0))
 
+    return full
+
+
+def menu_pond(full):
+    # A stepped shoreline vignette around the pavilion, with the native
+    # pond tiles underneath. Leave every edge outside the pavilion sprite.
+    diorama = full.crop((8*32, 24*32, 21*32, 34*32))
+    alpha = Image.new("L", diorama.size)
+    pen = ImageDraw.Draw(alpha)
+    for row, (left, right) in enumerate([
+        (5,9),(4,10),(3,10),(2,11),(2,12),(1,12),(1,13),(0,13),(0,13),(1,12),
+        (1,13),(0,13),(0,12),(1,12),(1,11),(2,11),(2,10),(3,10),(4,9),(5,8)
+    ]):
+        pen.rectangle((left*32,row*16,right*32-1,row*16+15),255)
+    diorama.putalpha(alpha)
+    return diorama
+
+
+def render_phase_a_previews(preview_dir: Path) -> None:
+    preview_dir.mkdir(parents=True, exist_ok=True)
+    tile_dict = json.loads(DICT_PATH.read_text(encoding="utf-8"))
+    manifest, _, blueprint = map_gen.build_tsinghua_grid_v1()
+    base_2x, fg_2x, water_strip, waterfall_strip = compose_hana_tsinghua_layers(manifest, blueprint, tile_dict)
+
+    full = compose_still_scene(blueprint, base_2x, fg_2x, water_strip, waterfall_strip)
     full_path = preview_dir / "tsinghua_full_preview.png"
     full.save(full_path)
     print(f"Wrote {full_path} ({full.size[0]}x{full.size[1]})")
@@ -2627,13 +2665,34 @@ def render_phase_a_previews(preview_dir: Path) -> None:
 def build_full_external_skin() -> None:
     tile_dict = json.loads(DICT_PATH.read_text(encoding="utf-8"))
     manifest, _, blueprint = map_gen.build_tsinghua_grid_v1()
-    base_2x, fg_2x, water_strip, waterfall_strip = compose_hana_tsinghua_layers(manifest, blueprint, tile_dict)
+    from hana_motion import characters, scene_data, verify_layers
+    motion, props, furniture = [], [], []
+    still, still_fg, _, _ = compose_hana_tsinghua_layers(manifest, blueprint, tile_dict)
+    base_2x, fg_2x, water_strip, waterfall_strip = compose_hana_tsinghua_layers(
+        manifest, blueprint, tile_dict, furniture_records=furniture, prop_records=props, motion=motion)
 
     map_out = SKIN_OUT_DIR / "maps" / map_gen.MAP_ID
     sprites_out = SKIN_OUT_DIR / "sprites"
     map_out.mkdir(parents=True, exist_ok=True)
     sprites_out.mkdir(parents=True, exist_ok=True)
 
+    still.save(map_out / "still.png")
+    still_fg.save(map_out / "still-fg.png")
+    root=f"/skins/hana/maps/{map_gen.MAP_ID}"
+    bed_props = tile_dict["indoor"]["props"]
+    extras = scene_data(
+        manifest, blueprint, motion, props, load_hana_image, map_gen.bed_head, map_out,
+        road_ids={map_gen.GID_PATH_COBBLE, map_gen.GID_PATH_AXIS},
+        grass_ids={map_gen.GID_GRASS_SPRING, map_gen.GID_GRASS_FALL},
+        furniture=furniture,
+        bed_crop=lambda key: crop_spec(bed_props[key]),
+    )
+    verify_layers(still,still_fg,base_2x,fg_2x,extras["sceneObjects"],map_out)
+    extras["lighting"]["url"] = root + "/light-masks.png"
+    menu_pond(compose_still_scene(blueprint, still, still_fg, water_strip, waterfall_strip)).save(map_out / "pond.png")
+    extras["pond"] = root + "/pond.png"
+    extras.update(idle=characters(CHARACTER_RECIPES,compile_hana_character_sheet,map_out),
+                  pose_url=root+"/poses.png",ambient=root+"/ambient.png",still=root+"/still.png",still_fg=root+"/still-fg.png")
     base_2x.save(map_out / "base.png")
     fg_2x.save(map_out / "foreground.png")
     water_strip.save(map_out / "water-frames.png")
@@ -2647,9 +2706,10 @@ def build_full_external_skin() -> None:
 
     skin_manifest = {
         "skin_id": "hana",
-        "version": 4,
+        "version": 5,
         "maps": {
             map_gen.MAP_ID: {
+                **extras,
                 "base_url": f"/skins/hana/maps/{map_gen.MAP_ID}/base.png",
                 "foreground_url": f"/skins/hana/maps/{map_gen.MAP_ID}/foreground.png",
                 "water_frames_url": f"/skins/hana/maps/{map_gen.MAP_ID}/water-frames.png",
@@ -2683,7 +2743,7 @@ def build_full_external_skin() -> None:
         json.dumps(skin_manifest, ensure_ascii=False, indent=2) + "\n",
         encoding="utf-8",
     )
-    print(f"Built full external Hana skin v4 into {SKIN_OUT_DIR} ({len(sprite_urls)} sprites, map layers + full waterfall ready)")
+    print(f"Built full external Hana skin v5 into {SKIN_OUT_DIR} ({len(sprite_urls)} sprites, map layers + full waterfall ready)")
 
 
 def main() -> None:

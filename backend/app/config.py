@@ -25,6 +25,10 @@ class Settings(BaseSettings):
     consumer_reconcile_interval_seconds: float = Field(default=3.0, gt=0)
 
     # --- Stage 3/4 LLM & 25-agent concurrency settings (backend-only; never expose via VITE_*) ---
+    byok_enabled: bool = False
+    byok_origin: str = "http://127.0.0.1:5173"
+    byok_internal_url: str = "http://127.0.0.1:8000"
+    byok_service_token: SecretStr = SecretStr("")
     llm_enabled: bool = False
     llm_provider: Literal["openai_compatible"] = "openai_compatible"
     llm_base_url: str = ""
@@ -78,6 +82,8 @@ class Settings(BaseSettings):
 
     @model_validator(mode="after")
     def validate_llm_and_embedding_settings(self) -> "Settings":
+        if self.byok_enabled and len(self.byok_service_token.get_secret_value()) < 32:
+            raise ValueError("BYOK requires an independent service token (at least 32 characters)")
         min_lease = self.llm_timeout_seconds * (1 + self.llm_max_retries)
         if self.decision_job_lease_seconds <= min_lease:
             raise ValueError(

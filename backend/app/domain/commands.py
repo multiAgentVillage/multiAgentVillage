@@ -24,13 +24,13 @@ class CommandKind(StrEnum):
     PAUSE = "PauseRun"
     RESUME = "ResumeRun"
     STOP = "StopRun"
-    PLACE_OBJECT = "PlaceObject"
-    REMOVE_OBJECT = "RemoveObject"
     PUBLISH_NOTICE = "PublishNotice"
     CLOSE_LOCATION = "CloseLocation"
     CHANGE_ACTIVITY_TIME = "ChangeActivityTime"
     PROPOSE_ACTION = "ProposeAction"
     COMPLETE_ACTION = "CompleteAction"
+    PLACE_OBJECT = "PlaceObject"
+    REMOVE_OBJECT = "RemoveObject"
 
 
 class CommandStatus(StrEnum):

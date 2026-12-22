@@ -2,6 +2,7 @@ import { Button, Space, Tooltip } from 'antd';
 import type { CameraCommandKind } from './types';
 
 interface MapToolbarProps {
+  interactions?: import('react').ReactNode;
   zoomPercent: number;
   selectedAgentName?: string;
   followSelectedAgent: boolean;
@@ -20,6 +21,7 @@ interface MapToolbarProps {
 }
 
 export function MapToolbar({
+  interactions,
   zoomPercent,
   selectedAgentName,
   followSelectedAgent,
@@ -38,6 +40,7 @@ export function MapToolbar({
 }: MapToolbarProps) {
   return (
     <div className="map-toolbar" role="toolbar" aria-label="地图视角控制">
+      {interactions}
       <Space size={6} wrap>
         <Button
           size="small"
@@ -93,7 +96,7 @@ export function MapToolbar({
         </Button>
 
         {hasBackgroundAgents && (
-          <Tooltip title="低缩放(<60%)默认仅显示核心/选中/对话名牌；开启后展示全部角色名牌">
+          <Tooltip title="全景优先选中、发言及主持角色，开启后展示全部名牌">
             <Button
               size="small"
               type={showAllNameplates ? 'primary' : 'default'}

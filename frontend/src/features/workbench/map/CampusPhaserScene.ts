@@ -1,4 +1,6 @@
 import { tileAt } from '../../player/controls.ts';
+import { GardenScene } from './GardenScene.ts';
+import { frameAt, phase, bubbleCapacity, speechTier } from './garden-time.ts';
 import type Phaser from 'phaser';
 import { ObjectRenderer } from '../../world-objects/ObjectRenderer.ts';
 import type { MapPublicView } from '../../../api/maps.ts';
@@ -32,7 +34,6 @@ import type { NameplateRect } from './nameplate-layout.ts';
 import { buildOverlayContentSignature } from './overlay-helpers.ts';
 import type {
   CameraCommand,
-  FacingDirection,
   MapLabelModel,
   ProjectedAgentOverlay,
   ProjectedBubbleOverlay,
@@ -198,6 +199,9 @@ export function createCampusPhaserScene(
   bridge: SceneBridge,
 ): Phaser.Scene {
   class CampusPhaserScene extends PhaserLib.Scene {
+    private garden?:GardenScene;
+    private skin=bridge.mapInfo?resolveMapSkinConfig(bridge.mapInfo.map_id):null;
+    private marker:Phaser.GameObjects.Graphics|null=null;
     private worldWidth = LEGACY_WIDTH;
     private worldHeight = LEGACY_HEIGHT;
     private minZoom = 0.35;
@@ -223,6 +227,11 @@ export function createCampusPhaserScene(
     private dragStartScrollY = 0;
     private initialized = false;
     private frameTime = 0;
+    private spotStart=0;
+    private hoverId='';
+    private insetRight=0;
+    private folioRect:{x:number;y:number;width:number;height:number}|null=null;
+    private readonly reduced=window.matchMedia('(prefers-reduced-motion: reduce)');
     private focusedSpot: string | null = null;
     private objectRenderer?: ObjectRenderer;
     private spotRing: Phaser.GameObjects.Graphics | null = null;
@@ -240,6 +249,9 @@ export function createCampusPhaserScene(
         this.worldHeight = mapInfo.height_tiles * mapInfo.tile_size_px;
 
         if (mapSkin) {
+          if(mapSkin.lighting?.url)this.load.image('garden-light-masks',mapSkin.lighting.url);
+          if(mapSkin.pose_url)this.load.spritesheet('garden-poses',mapSkin.pose_url,{frameWidth:40,frameHeight:40});
+          if(mapSkin.ambient)this.load.spritesheet('garden-ambient',mapSkin.ambient,{frameWidth:128,frameHeight:128});
           this.load.image(`hana-base:${mapInfo.map_id}`, mapSkin.base_url);
           if (mapSkin.foreground_url) {
             this.load.image(`hana-fg:${mapInfo.map_id}`, mapSkin.foreground_url);
@@ -275,6 +287,11 @@ export function createCampusPhaserScene(
       }
 
       this.load.on('loaderror', (file: { key?: string; src?: string }) => {
+        if(file.key==='garden-poses')return;
+        if(file.key==='garden-ambient'&&this.skin?.still&&this.skin?.still_fg){
+          this.load.image('still-base',this.skin.still);
+          this.load.image('still-fg',this.skin.still_fg);return;
+        }
         bridge.onSceneError(`素材加载失败：${file.src ?? file.key ?? '未知资源'}`);
       });
     }
@@ -310,10 +327,11 @@ export function createCampusPhaserScene(
     }
 
     create(): void {
-      this.registerWalkAnimations();
+      this.marker=this.add.graphics().setDepth(5200);
 
       if (bridge.mapInfo) {
         this.buildTiledWorld(bridge.mapInfo);
+        if(this.skin?.lighting)this.garden=new GardenScene(this,this.skin,this.worldWidth,this.worldHeight);
       } else {
         this.buildLegacyWorld();
       }
@@ -342,6 +360,7 @@ export function createCampusPhaserScene(
     private cleanupScene(): void {
       this.initialized = false;
       this.scale.off('resize', this.handleResize, this);
+      this.garden=undefined;this.marker=null;
       this.sprites.clear();
       this.ambientAnimSprites = [];
       this.selectionRing = null;
@@ -351,25 +370,6 @@ export function createCampusPhaserScene(
       this.legacyGraphics = null;
     }
 
-    private registerWalkAnimations(): void {
-      const directions: FacingDirection[] = ['down', 'left', 'right', 'up'];
-      for (const spec of resolveAllSpriteSheetSpecs()) {
-        if (!this.textures.exists(spec.key)) continue;
-        for (const dir of directions) {
-          const animKey = `${spec.key}:walk-${dir}`;
-          if (this.anims.exists(animKey)) continue;
-          this.anims.create({
-            key: animKey,
-            frames: this.anims.generateFrameNumbers(spec.key, {
-              frames: spriteWalkFrames(spec, dir),
-            }),
-            frameRate: spec.frameRate,
-            repeat: -1,
-          });
-        }
-      }
-    }
-
     private buildTiledWorld(mapInfo: MapPublicView): void {
       const asset = resolveMapAssetSpec(mapInfo.map_id);
       const mapSkin = resolveMapSkinConfig(mapInfo.map_id);
@@ -377,54 +377,30 @@ export function createCampusPhaserScene(
       if (mapSkin) {
         const tilePx = mapInfo.tile_size_px;
         const waterKey = `hana-water:${mapInfo.map_id}`;
-        const waterAnimKey = `hana-water-anim:${mapInfo.map_id}`;
         if (this.textures.exists(waterKey) && mapSkin.water_tiles.length > 0) {
-          if (!this.anims.exists(waterAnimKey)) {
-            this.anims.create({
-              key: waterAnimKey,
-              frames: this.anims.generateFrameNumbers(waterKey, {
-                start: 0,
-                end: Math.max(0, (mapSkin.water_frame_count || 8) - 1),
-              }),
-              frameRate: mapSkin.water_fps || 6,
-              repeat: -1,
-            });
-          }
           for (const [tx, ty] of mapSkin.water_tiles) {
             const tileSprite = this.add
               .sprite(tx * tilePx, ty * tilePx, waterKey, 0)
               .setOrigin(0, 0)
               .setDepth(PHASER_DEPTH.WATER);
-            tileSprite.play(waterAnimKey);
+
             this.ambientAnimSprites.push(tileSprite);
           }
         }
 
         const baseKey = `hana-base:${mapInfo.map_id}`;
         if (this.textures.exists(baseKey)) {
-          this.add.image(0, 0, baseKey).setOrigin(0, 0).setDepth(PHASER_DEPTH.MAP_BASE);
+          this.add.image(0, 0, this.textures.exists('still-base')?'still-base':baseKey).setOrigin(0, 0).setDepth(PHASER_DEPTH.MAP_BASE);
         }
 
         const waterfallKey = `hana-waterfall:${mapInfo.map_id}`;
-        const waterfallAnimKey = `hana-waterfall-anim:${mapInfo.map_id}`;
         if (mapSkin.waterfall_tile && this.textures.exists(waterfallKey)) {
-          if (!this.anims.exists(waterfallAnimKey)) {
-            this.anims.create({
-              key: waterfallAnimKey,
-              frames: this.anims.generateFrameNumbers(waterfallKey, {
-                start: 0,
-                end: Math.max(0, (mapSkin.waterfall_frame_count || 4) - 1),
-              }),
-              frameRate: mapSkin.waterfall_fps || 7,
-              repeat: -1,
-            });
-          }
           const [wx, wy] = mapSkin.waterfall_tile;
           const wfSprite = this.add
             .sprite(wx * tilePx, wy * tilePx, waterfallKey, 0)
             .setOrigin(0, 0)
             .setDepth(PHASER_DEPTH.WATERFALL);
-          wfSprite.play(waterfallAnimKey);
+
           this.ambientAnimSprites.push(wfSprite);
         }
 
@@ -432,7 +408,7 @@ export function createCampusPhaserScene(
 
         const fgKey = `hana-fg:${mapInfo.map_id}`;
         if (mapSkin.foreground_url && this.textures.exists(fgKey)) {
-          this.add.image(0, 0, fgKey).setOrigin(0, 0).setDepth(PHASER_DEPTH.MAP_FOREGROUND);
+          this.add.image(0, 0, this.textures.exists('still-fg')?'still-fg':fgKey).setOrigin(0, 0).setDepth(PHASER_DEPTH.MAP_FOREGROUND);
         }
         return;
       }
@@ -574,6 +550,7 @@ export function createCampusPhaserScene(
 
       this.input.on('pointerdown', (pointer: Phaser.Input.Pointer) => {
         if (!pointer.leftButtonDown()) return;
+        this.game.canvas.dataset.hit='no';
         this.isDragging = true;
         this.didDrag = false;
         this.dragStartX = pointer.x;
@@ -588,6 +565,7 @@ export function createCampusPhaserScene(
         const dy = pointer.y - this.dragStartY;
         if (!this.didDrag && Math.hypot(dx, dy) > DRAG_THRESHOLD_PX) {
           this.didDrag = true;
+          this.game.canvas.dataset.hit='yes';
           if (bridge.followSelectedAgent) {
             bridge.onUserPanBreakFollow();
           }
@@ -605,7 +583,7 @@ export function createCampusPhaserScene(
       this.input.on('pointerup', (p: Phaser.Input.Pointer, hits: unknown[] = []) => {
         const info = bridge.mapInfo;
         if (info && this.isDragging && !this.didDrag && bridge.onWalk && !bridge.pickingObject) {
-          if (hits.length === 0 && p.button === 0) {
+          if (hits.length === 0 && p.button === 0 && this.game.canvas.dataset.hit !== 'yes') {
             const world = cam.getWorldPoint(p.x, p.y);
             const tile = tileAt(world.x, world.y, info);
             if (tile) bridge.onWalk(tile.x, tile.y);
@@ -613,7 +591,10 @@ export function createCampusPhaserScene(
         } else if (info && this.isDragging && !this.didDrag && bridge.onObjectTile) {
           const world = cam.getWorldPoint(p.x, p.y);
           const tile = this.objectRenderer?.hit(world.x, world.y, bridge.pickingObject);
-          if (tile) bridge.onObjectTile(tile.x, tile.y);
+          if (tile && (bridge.pickingObject || hits.length === 0)) {
+            this.game.canvas.dataset.hit = 'yes';
+            bridge.onObjectTile(tile.x, tile.y);
+          }
         }
         stopDrag();
       });
@@ -677,14 +658,15 @@ export function createCampusPhaserScene(
       const oy = cam.height * 0.5;
       const visibleW = cam.width / cam.zoom;
       const visibleH = cam.height / cam.zoom;
-      const padX = Math.max(64, visibleW * 0.15);
-      const padY = Math.max(64, visibleH * 0.15);
+      const padX = Math.max(96, visibleW * 0.18, this.folioRect ? (this.folioRect.width * 0.5) / cam.zoom : 0);
+      const padY = Math.max(80, visibleH * 0.16);
+      const extraRight = this.insetRight / cam.zoom;
 
-      if (visibleW >= this.worldWidth + padX) {
-        cam.scrollX = this.worldWidth * 0.5 - ox;
+      if (visibleW >= this.worldWidth + padX + extraRight) {
+        cam.scrollX = this.worldWidth * 0.5 - ox + extraRight * 0.5;
       } else {
         const minScrollX = -padX + visibleW * 0.5 - ox;
-        const maxScrollX = this.worldWidth + padX - visibleW * 0.5 - ox;
+        const maxScrollX = this.worldWidth + padX + extraRight - visibleW * 0.5 - ox;
         cam.scrollX = clamp(cam.scrollX, minScrollX, maxScrollX);
       }
 
@@ -732,19 +714,27 @@ export function createCampusPhaserScene(
         const spots = activeSpots(info, bridge.run).filter(s => cmd.kind === 'sector'
           ? s.sector_id === cmd.sectorId : s.location_id === cmd.locationId);
         if (!spots.length) return;
-        const bounds = pointBounds(spots);
+        const tile = info.tile_size_px;
+        const bounds = pointBounds(spots.flatMap(spot => [
+          { position: spot.position },
+          ...(spot.slots ?? []).map(slot => ({
+            position: { x: (slot.x + .5) * tile, y: (slot.y + .5) * tile },
+          })),
+        ]));
         const x = (bounds.left + bounds.right) / 2;
         const y = (bounds.top + bounds.bottom) / 2;
-        const pad = 10 * info.tile_size_px;
-        const fit = Math.min(cam.width / (bounds.right - bounds.left + pad),
+        const pad = (cmd.kind === 'locate' ? 4 : 10) * tile;
+        const openW = Math.max(120, cam.width - this.insetRight);
+        const fit = Math.min(openW / (bounds.right - bounds.left + pad),
           cam.height / (bounds.bottom - bounds.top + pad));
-        cam.setZoom(clamp(cmd.kind === 'locate' ? 1.55 : fit, this.fitZoom, MAX_ZOOM));
-        cam.scrollX = x - cam.width / 2;
+        cam.setZoom(clamp(cmd.kind === 'locate' ? Math.min(1.55, fit) : fit, this.fitZoom, MAX_ZOOM));
+        cam.scrollX = x - cam.width / 2 + this.insetRight / (2 * cam.zoom);
         cam.scrollY = y - cam.height / 2;
         if (cmd.kind === 'locate') {
           this.focusedSpot = cmd.locationId;
-          this.spotRing?.lineStyle(5, 0x204543).strokeCircle(x, y, 22)
-            .lineStyle(3, 0xffda6a).strokeCircle(x, y, 22);
+          this.spotStart=performance.now();
+          this.spotRing?.lineStyle(5, 0x204543).strokeCircle(spots[0].position.x, spots[0].position.y, 22)
+            .lineStyle(3, 0xffda6a).strokeCircle(spots[0].position.x, spots[0].position.y, 22);
         }
         this.clampCameraScroll();
         this.emitZoomIfChanged();
@@ -768,27 +758,26 @@ export function createCampusPhaserScene(
         if (!selected) return;
         const targetZoom = Math.max(cam.zoom, bridge.mapInfo ? 1.05 : 1.0);
         cam.setZoom(clamp(targetZoom, this.minZoom, MAX_ZOOM));
-        cam.scrollX = selected.x - cam.width * 0.5;
+        cam.scrollX = selected.x - cam.width * 0.5 + this.insetRight / (2 * cam.zoom);
         cam.scrollY = selected.y - cam.height * 0.5;
         this.clampCameraScroll();
         this.emitZoomIfChanged();
       }
     }
 
-    private syncAmbientAnimations(frozen: boolean, animTimeScale: number): void {
-      for (const sprite of this.ambientAnimSprites) {
-        sprite.anims.timeScale = animTimeScale;
-        if (frozen) {
-          if (sprite.anims.isPlaying) {
-            sprite.anims.pause();
-          }
-        } else if (sprite.anims.isPaused) {
-          sprite.anims.resume();
-        }
+    private syncAmbientAnimations(ms:number): void {
+      if(!this.skin)return;
+      const water=frameAt(ms,this.skin.water_frame_count,this.skin.water_fps);
+      const waterfall=frameAt(ms,this.skin.waterfall_frame_count??4,this.skin.waterfall_fps??7);
+      for(const sprite of this.ambientAnimSprites){
+        const frame=sprite.texture.key.startsWith('hana-waterfall')?waterfall:water;
+        if(Number(sprite.frame.name)!==frame)sprite.setFrame(frame);
       }
     }
 
-    private syncSprites(poses: ResolvedAgentPose[], frozen: boolean, animTimeScale: number, counts: Map<string, number>): void {
+    private syncSprites(poses:ResolvedAgentPose[], run:RunState, ms:number, counts:Map<string,number>):void {
+      const mark=this.marker?.clear();
+      const reduced=this.reduced.matches;
       const activeIds = new Set<string>();
       const ring = this.selectionRing;
       ring?.clear();
@@ -798,8 +787,8 @@ export function createCampusPhaserScene(
         const spec = resolveSpriteSheetSpec(pose.spriteKey);
         let sprite = this.sprites.get(pose.agentId);
 
-        if (!sprite || sprite.texture.key !== spec.key) {
-          sprite?.destroy();
+        if (!sprite) {
+
           sprite = this.add.sprite(pose.x, pose.y, spec.key, spriteIdleFrame(spec, pose.direction));
           sprite.setOrigin(0.5, 0.84);
           sprite.setInteractive({
@@ -810,9 +799,12 @@ export function createCampusPhaserScene(
           const capturedId = pose.agentId;
           sprite.on('pointerup', () => {
             if (!this.didDrag && !bridge.pickingObject) {
+              this.game.canvas.dataset.hit='yes';
               bridge.onSelectAgent(capturedId);
             }
           });
+          sprite.on('pointerover',()=>{this.hoverId=capturedId});
+          sprite.on('pointerout',()=>{if(this.hoverId===capturedId)this.hoverId=''});
           this.sprites.set(pose.agentId, sprite);
         }
 
@@ -822,30 +814,48 @@ export function createCampusPhaserScene(
         }
         sprite.setDepth(PHASER_DEPTH.ENTITY_Y_BASE + pose.y + (pose.selected || counts.has(pose.agentId) ? 0.5 : 0));
 
-        const animKey = `${spec.key}:walk-${pose.direction}`;
-        sprite.anims.timeScale = animTimeScale;
-        if (!frozen && pose.phase === 'moving' && this.anims.exists(animKey)) {
-          if (sprite.anims.currentAnim?.key !== animKey) {
-            sprite.anims.play(animKey, true);
-          } else if (sprite.anims.isPaused) {
-            sprite.anims.resume();
-          } else if (!sprite.anims.isPlaying) {
-            sprite.anims.play(animKey, true);
+        const agent=run.agents.find(a=>a.agent_id===pose.agentId);
+        const offset=this.skin?.idle?.[spec.key];
+        const delay=phase(pose.agentId);
+        const slot=!pose.moving && Number.isInteger((pose.x-16)/32) && Number.isInteger((pose.y-16)/32)
+          ? this.skin?.poses?.[Math.floor(pose.x/32)+','+Math.floor(pose.y/32)] : undefined;
+        const seat=slot && (!slot.location || slot.location===agent?.location_id) ? slot : undefined;
+        const sleeping=agent?.is_sleeping===true;
+        const lying=sleeping && seat?.kind==='bed';
+        sprite.setAngle(0).setOrigin(.5,.84);
+        if(offset!=null && this.textures.exists('garden-poses') && (!pose.moving||sleeping)){
+          const facing=seat && (!pose.chattingWith || sleeping) ? seat.facing : pose.direction;
+          const row=lying?0:spec.directions[facing];
+          const style=lying?2:sleeping?3:seat && seat.kind!=='bed'?1:0;
+          const f=offset+16*style+row*4+frameAt(reduced?0:ms,4,sleeping?1:2,delay);
+          sprite.setTexture('garden-poses',f);
+          if(lying){
+            const [dx,dy]=seat.head;
+            const [sx,sy]=seat.sleep??[pose.x+dx*6,pose.y-10+dy*4];
+            sprite.setOrigin(.5,.60).setAngle(dx*90).setPosition(sx,sy);
+          }else if(seat && seat.kind!=='bed'){
+            const lift = {sofa: 1, bench: 3, auditorium_seat: 5, chair: 4}[seat.kind] ?? 2;
+            sprite.setY(pose.y-lift);
           }
-        } else if (frozen && pose.moving) {
-          // Freeze strictly on current animation frame when paused or offline mid-walk.
-          if (sprite.anims.isPlaying) {
-            sprite.anims.pause();
-          } else if (!sprite.anims.currentAnim) {
-            sprite.setFrame(spriteIdleFrame(spec, pose.direction));
+          if(sleeping && !reduced && mark && this.cameras.main.zoom>=.69 && (ms+delay)%6000<2650){
+            const [dx,dy]=lying?seat.head:[0,-1];
+            const [bx,by]=lying&&seat.sleep?seat.sleep:[pose.x,pose.y-12];
+            const hx=bx+dx*12;
+            const y=by+dy*12-14-Math.floor(((ms+delay)%6000)/300);
+            mark.lineStyle(2,0xffedba,.95);
+            for(const [zx,zy,n] of [[6,0,4],[12,-8,6],[21,-17,8]]){
+              const x=hx+zx;
+              mark.beginPath().moveTo(x,y+zy).lineTo(x+n,y+zy).lineTo(x,y+zy+n).lineTo(x+n,y+zy+n).strokePath();
+            }
           }
-        } else {
-          if (sprite.anims.isPlaying || sprite.anims.isPaused) {
-            sprite.anims.stop();
-          }
-          sprite.setFrame(spriteIdleFrame(spec, pose.direction));
+        }else{
+          const frames=spriteWalkFrames(spec,pose.direction);
+          sprite.setTexture(spec.key,pose.moving?frames[frameAt(ms,frames.length,spec.frameRate)]:spriteIdleFrame(spec,pose.direction));
         }
-
+        if(mark&&bridge.selectedAgentId&&pose.chattingWith===bridge.selectedAgentId){
+          mark.lineStyle(2,0xffce60,.85).strokeEllipse(pose.x,pose.y,28,11);
+        }
+        if(pose.selected&&mark)mark.fillStyle(0xffd264).fillTriangle(pose.x-6,pose.y-47,pose.x+6,pose.y-47,pose.x,pose.y-40);
         if (pose.selected && ring) {
           ring.setDepth(PHASER_DEPTH.SELECTION_RING);
           const scale = sprite.scaleX;
@@ -884,10 +894,31 @@ export function createCampusPhaserScene(
         this.redrawLegacyWorld(activeRun);
       }
 
+      const folioEl = this.game.canvas.closest('.with-panel')?.querySelector('.folio') as HTMLElement | null;
+      if (folioEl) {
+        const canvasRect = this.game.canvas.getBoundingClientRect();
+        const fr = folioEl.getBoundingClientRect();
+        this.folioRect = {
+          x: Math.round(fr.left - canvasRect.left),
+          y: Math.round(fr.top - canvasRect.top),
+          width: Math.round(fr.width),
+          height: Math.round(fr.height),
+        };
+        this.insetRight = folioEl.dataset.floating === 'true'
+          ? 0
+          : Math.max(0, Math.round(canvasRect.right - fr.left));
+      } else {
+        this.folioRect = null;
+        this.insetRight = 0;
+      }
       this.processCameraCommand(step.poses);
+      if(this.spotRing && this.focusedSpot){
+        this.spotRing.setAlpha(Math.max(0,1-(nowMs-this.spotStart)/1700));
+      }
       const counts = bridge.mapInfo ? sharedPositions(step.poses) : new Map<string, number>();
-      this.syncAmbientAnimations(step.frozen, step.animTimeScale);
-      this.syncSprites(step.poses, step.frozen, step.animTimeScale, counts);
+      this.syncAmbientAnimations(step.displayTimeMs);
+      this.syncSprites(step.poses,activeRun,step.displayTimeMs,counts);
+      this.garden?.draw(activeRun,step.poses,step.displayTimeMs,nowMs-this.frameTime);
       const elapsed = nowMs - this.frameTime;
       this.frameTime = nowMs;
 
@@ -896,11 +927,11 @@ export function createCampusPhaserScene(
         const target = step.poses.find((p) => p.selected);
         if (target) {
           const cam = this.cameras.main;
-          const desiredX = target.x - cam.width * 0.5;
+          const desiredX = target.x - cam.width * 0.5 + this.insetRight / (2 * cam.zoom);
           const desiredY = target.y - cam.height * 0.5;
           const blend = step.frozen ? 1 : 1 - Math.exp(-elapsed / FOLLOW_TIME_MS);
-          cam.scrollX += (desiredX - cam.scrollX) * blend;
-          cam.scrollY += (desiredY - cam.scrollY) * blend;
+          if(Math.abs(desiredX-cam.scrollX)*cam.zoom>9)cam.scrollX += (desiredX - cam.scrollX) * blend;
+          if(Math.abs(desiredY-cam.scrollY)*cam.zoom>8)cam.scrollY += (desiredY - cam.scrollY) * blend;
           this.clampCameraScroll();
         }
       }
@@ -910,6 +941,16 @@ export function createCampusPhaserScene(
         this.indexedDialogueEvents = indexDialogueEvents(activeEvents, 80);
       }
 
+      const viewport=this.cameras.main;
+      const freeRight=Math.max(1,viewport.width-this.insetRight);
+      const freeWidth=freeRight;
+      const inView=new Set(step.poses.filter(p=>{
+        const point=this.worldToScreen(p.x,p.y);
+        if(point.x<0||point.x>=viewport.width||point.y<0||point.y>=viewport.height)return false;
+        const fr=this.folioRect;
+        if(fr && point.x>=fr.x && point.x<=fr.x+fr.width && point.y>=fr.y && point.y<=fr.y+fr.height)return false;
+        return true;
+      }).map(p=>p.agentId));
       const bubbles = extractSpeechBubbles(
         this.indexedDialogueEvents,
         activeRun.agents,
@@ -917,9 +958,10 @@ export function createCampusPhaserScene(
         {
           previewEvents: bridge.replayDrive ? [] : bridge.previewEvents,
           selectedAgentId: bridge.selectedAgentId,
-          maxBubbles: MAX_CONCURRENT_BUBBLES,
+          maxBubbles: Math.min(MAX_CONCURRENT_BUBBLES,bubbleCapacity(freeWidth,viewport.height,viewport.zoom)),
+          inView,
         },
-      );
+      ).map(b=>speechTier(b,viewport.zoom));
 
       // Refresh label definitions only when run locations / map change.
       const labelSig = `${activeRun.run_id}:${bridge.mapInfo?.map_id ?? 'legacy'}:${activeRun.locations.map((l) => `${l.location_id}:${l.name}:${l.is_open}:${l.notes?.length ?? 0}`).join(',')}`;
@@ -929,7 +971,9 @@ export function createCampusPhaserScene(
       }
 
       // Notify React overlay structure ONLY when discrete content changes (never on 60fps x/y updates).
-      const contentSig = buildOverlayContentSignature(step.poses, bubbles, labelSig);
+      const contentSig = buildOverlayContentSignature(step.poses, bubbles, labelSig)+
+        activeRun.agents.map(a=>a.activity_role??'').join(',')+
+        bubbles.map(b=>`${b.compactIcon?'1':'0'}:${b.text}`).join('|');
 
       if (contentSig !== this.lastContentSignature) {
         this.lastContentSignature = contentSig;
@@ -937,7 +981,8 @@ export function createCampusPhaserScene(
           agents: step.poses.map((p) => ({
             agentId: p.agentId,
             name: p.name,
-            emoji: p.emoji,
+            emoji: activeRun.agents.find(a=>a.agent_id===p.agentId)?.activity_role==='host'?'🎙':
+              activeRun.agents.find(a=>a.agent_id===p.agentId)?.activity_role==='participant'?(p.emoji??'◈'):p.emoji,
             activityDescription: p.activityDescription,
             selected: p.selected,
             spriteKey: p.spriteKey,
@@ -965,13 +1010,14 @@ export function createCampusPhaserScene(
         const kindVisible = bridge.showLabels && (label.kind !== 'sector' || overview)
           && (label.kind !== 'arena' || !overview)
           && (label.kind !== 'spot' || showSpotLabels || label.noteCount > 0 || pinned);
-        const inView = pt.x >= 0 && pt.x <= vw && pt.y >= 0 && pt.y <= vh;
+        const box = estimateArenaLabelBox(label.text, compactZoom);
+        const inView = pt.x >= box.width/2 && pt.x <= freeRight - box.width/2
+          && pt.y >= box.height/2 && pt.y <= vh-box.height/2;
         const obscures = kindVisible && inView && !pinned && (label.kind === 'spot' || label.kind === 'arena') && !label.noteCount
-          && people.some(person => Math.abs(pt.x - person.x) < 22 + label.text.length * 6
+          && people.some(person => Math.abs(pt.x - person.x) < 16 + box.width/2
             && pt.y > person.y - 40 && pt.y < person.y + 18);
         const visible = kindVisible && inView && !obscures;
         if (visible && label.kind !== 'legacy') {
-          const box = estimateArenaLabelBox(label.text, compactZoom);
           arenaObstacles.push({
             x: pt.x - box.width / 2,
             y: pt.y - box.height / 2,
@@ -987,18 +1033,27 @@ export function createCampusPhaserScene(
         };
       });
 
-      const poseScreenMap = new Map<string, { x: number; y: number; visible: boolean; nameplateVisible: boolean }>();
+      const bubbleSpeakerIds = new Set(bubbles.map((b) => b.agentId));
+      const agentSummaryById = new Map(activeRun.agents.map((a) => [a.agent_id, a]));
+      const poseScreenMap = new Map<string, { x: number; y: number; visible: boolean; nameplateVisible: boolean; badgeVisible: boolean }>();
       const visibleNameplateInputs = [];
       for (const [index, pose] of step.poses.entries()) {
         const pt = people[index];
         const visible = pt.x >= 0 && pt.x <= vw && pt.y >= 0 && pt.y <= vh + 18;
         if (visible) arenaObstacles.push({ x: pt.x - 9, y: pt.y - 23, width: 18, height: 23 });
+        const summary = agentSummaryById.get(pose.agentId);
+        const isHost = summary?.activity_role === 'host';
+        const isSleeping = summary?.is_sleeping === true;
+        const isSpeaking = bubbleSpeakerIds.has(pose.agentId);
+        const badgeVisible = !isSleeping && !isSpeaking && (!overview || pose.selected || isHost);
         const nameplateVisible = !compactZoom
           || bridge.showAllNameplates
           || pose.selected
-          || pose.tier !== 'background'
+          || pose.tier === 'player'
+          || this.hoverId===pose.agentId || isSpeaking
+          || isHost
           || Boolean(pose.chattingWith);
-        poseScreenMap.set(pose.agentId, { x: pt.x, y: pt.y, visible, nameplateVisible });
+        poseScreenMap.set(pose.agentId, { x: pt.x, y: pt.y, visible, nameplateVisible, badgeVisible });
         if (visible && nameplateVisible) {
           const box = estimateNameplateBox(pose.name, compactZoom);
           visibleNameplateInputs.push({
@@ -1009,7 +1064,7 @@ export function createCampusPhaserScene(
             height: box.height,
             selected: pose.selected,
             compact: compactZoom,
-            hasOverheadBadge: Boolean(pose.emoji || pose.activityDescription),
+            hasOverheadBadge: badgeVisible && Boolean(pose.emoji || pose.activityDescription),
             priority: pose.chattingWith ? 2 : pose.tier !== 'background' ? 1 : 0,
           });
         }
@@ -1039,6 +1094,7 @@ export function createCampusPhaserScene(
           nameplateOffsetY: placed?.offsetY ?? 0,
           nameplateShifted: placed?.shifted ?? false,
           nameplateVisible: pt.nameplateVisible,
+          badgeVisible: pt.badgeVisible,
           sharedCount: counts.get(pose.agentId),
           visible: pt.visible,
         };
@@ -1048,7 +1104,9 @@ export function createCampusPhaserScene(
         .map((bubble) => {
           const anchor = poseScreenMap.get(bubble.agentId);
           if (!anchor) return null;
-          const box = estimateBubbleBox(bubble.text, bubble.speakerName, vw);
+          const box = estimateBubbleBox(bubble.text, bubble.speakerName, freeWidth, {
+            compactIcon: bubble.compactIcon,
+          });
           return {
             bubble,
             input: {
@@ -1058,7 +1116,7 @@ export function createCampusPhaserScene(
               anchorY: anchor.y,
               width: box.width,
               height: box.height,
-              priority: bubble.agentId === bridge.selectedAgentId ? 2 : 1,
+              priority: bubble.agentId === bridge.selectedAgentId ? 3 : bubble.isPublic ? 2 : 1,
               startedAtMs: bubble.startedAtMs,
             },
           };
@@ -1068,7 +1126,10 @@ export function createCampusPhaserScene(
       const placements = resolveBubbleLayout(
         bubbleInputs.map((entry) => entry.input),
         { width: vw, height: vh },
-        nameplatePlacements.map((placement) => placement.rect),
+        [...nameplatePlacements.map((placement) => placement.rect),
+          ...(this.folioRect ? [{ x: this.folioRect.x - 6, y: this.folioRect.y - 6, width: this.folioRect.width + 12, height: this.folioRect.height + 12 }] : []),
+          ...(this.game.canvas.closest('.game')?[{x:0,y:0,width:vw,height:72},
+            {x:0,y:vh-(bridge.replayDrive?145:64),width:vw,height:bridge.replayDrive?145:64}]:[])],
       );
       const bubbleById = new Map(bubbleInputs.map((entry) => [entry.bubble.id, entry]));
 

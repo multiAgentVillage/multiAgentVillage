@@ -27,13 +27,13 @@ export function ObjectSettingsEditor({ value, disabled, onChange }: Props) {
         {settings.enabled && <>
           <Space wrap>
             <Checkbox checked={settings.allow_user_placement} disabled={disabled}
-              onChange={e => update({ allow_user_placement: e.target.checked })}>观察者投放与移除</Checkbox>
+              onChange={e => update({ allow_user_placement: e.target.checked })}>允许投放（观察者可移除）</Checkbox>
             <Checkbox checked={settings.enable_ai_reaction} disabled={disabled}
               onChange={e => update({ enable_ai_reaction: e.target.checked })}>AI 感知与反应</Checkbox>
-            <Checkbox checked={settings.allow_agent_pickup} disabled={disabled || !settings.enable_ai_reaction}
+            <Checkbox checked={settings.allow_agent_pickup} disabled={disabled}
               onChange={e => update({ allow_agent_pickup: e.target.checked })}>允许拾取</Checkbox>
             <Checkbox checked={settings.allow_agent_hiding}
-              disabled={disabled || !settings.enable_ai_reaction || !settings.allow_agent_pickup}
+              disabled={disabled || !settings.allow_agent_pickup}
               onChange={e => update({ allow_agent_hiding: e.target.checked })}>允许藏匿</Checkbox>
           </Space>
           <Space wrap>

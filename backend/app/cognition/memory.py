@@ -267,6 +267,7 @@ class MemoryRetriever:
         return tuple(
             MemoryRefView(
                 memory_id=item.memory_id,
+                source_event_id=item.source_event_id,
                 sim_time_ms=item.sim_time_ms,
                 content=item.content,
                 importance=item.importance,

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { intentBody, playerEnabled, rejection, tileAt } from '../src/features/player/controls.ts';
+import { intentBody, joinableActivities, playerEnabled, rejection, tileAt } from '../src/features/player/controls.ts';
 import { assignInitialSlotPositions, mutableStateFromRunView, DEFAULT_REPLAY_PROJECTOR } from '../src/features/workbench/replay/replay-projector.ts';
 import type { RunState, DomainEvent } from '../src/api/simulation.ts';
 import type { MapPublicView } from '../src/api/maps.ts';
@@ -27,6 +27,39 @@ test('only live and connected runs accept input', () => {
   for (const status of ['PAUSED', 'FINISHED', 'FAILED', 'DRAFT', 'READY'] as const) {
     assert.equal(playerEnabled({ ...run, status }, true, false), false);
   }
+});
+
+test('player attends a live lecture from the audience, never the stage or a closed spot', () => {
+  const lecture = {
+    activity_id: 'tsinghua-lecture', name: '讲座', activity_type: 'hosted' as const,
+    location_id: 'auditorium-stage', participant_location_ids: ['auditorium-seats'],
+    host_agent_id: 'host', status: 'active', starts_at_ms: 50, ends_at_ms: 100,
+  };
+  const state = { ...run, activities: [lecture], locations: ['auditorium-stage', 'auditorium-seats'].map(
+    location_id => ({ location_id, name: location_id, is_open: true, arena_id: 'hall', position: null }),
+  ) };
+  const me = { ...run.agents[1], location_id: 'auditorium-seats', arena_id: 'hall' };
+  assert.deepEqual(joinableActivities(state, me), [lecture]);
+  assert.deepEqual(joinableActivities(state, { ...me, location_id: 'auditorium-stage' }), []);
+  assert.deepEqual(joinableActivities(state, { ...me, activity_id: lecture.activity_id }), []);
+  assert.deepEqual(joinableActivities(state, { ...me, chatting_with: 'ai' }), []);
+  assert.deepEqual(joinableActivities(state, { ...me, action: { type: 'MOVE' } as NonNullable<typeof me.action> }), []);
+  for (const status of ['not_started', 'waiting_host', 'interrupted', 'ended', 'cancelled']) {
+    assert.deepEqual(joinableActivities({ ...state, activities: [{ ...lecture, status }] }, me), []);
+  }
+  assert.deepEqual(joinableActivities({ ...state, sim_time_ms: 100 }, me), []);
+  state.locations[1].is_open = false;
+  assert.deepEqual(joinableActivities(state, me), []);
+});
+
+test('open activities use their listed spots while legacy ones still allow the same arena', () => {
+  const main = { location_id: 'a', name: 'A', is_open: true, arena_id: 'hall', position: null };
+  const legacy = { activity_id: 'coffee', name: '咖啡', location_id: 'a', starts_at_ms: 0, ends_at_ms: 99 };
+  const open = { ...legacy, activity_id: 'open', activity_type: 'open' as const, status: 'open' };
+  const state = { ...run, activities: [legacy, open], locations: [main] };
+  const me = { ...run.agents[1], location_id: 'b', arena_id: 'hall' };
+  assert.deepEqual(joinableActivities(state, me), [legacy]);
+  assert.deepEqual(joinableActivities(state, { ...me, location_id: 'a' }), [legacy, open]);
 });
 
 test('only intent and sample versions leave the browser', () => {

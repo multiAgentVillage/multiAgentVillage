@@ -29,7 +29,7 @@
 .pixel-agent-anchor[data-shared-count]::after {
   content: attr(data-shared-count); position: absolute; top: max(-27px, var(--badge-min-top, -100px)); left: 7px;
   background: #1d4f47; color: #fff6cb; border: 1px solid #ffe4a2;
-  border-radius: 10px; font: 700 10px/14px system-ui; min-width: 16px;
+  border-radius: 10px; font: 700 10px/14px var(--pixel); min-width: 16px;
   padding-inline: 2px; text-align: center; box-shadow: 0 1px 0 #133e39;
 }
 .map-dom-overlay[data-sprite-height="40"] .pixel-agent-anchor[data-shared-count]::after {
@@ -39,7 +39,7 @@
 .campus-atlas {
   --pine: #174842; --accent: #236d5c; --muted: #59756d; --edge: #d3e1da;
   color: var(--pine); background: #edf3ed;
-  min-height: 100dvh; font-family: 'Microsoft YaHei', system-ui, sans-serif;
+  min-height: 100dvh; font-family: var(--pixel);
 }
 .campus-atlas.atlas-modal { position: fixed; inset: 0; z-index: var(--z-focus-atlas, 900); overflow: auto; }
 .campus-atlas button:focus-visible { outline: 2px solid #d6a244; outline-offset: -2px; }
@@ -52,7 +52,7 @@
 }
 .atlas-brand { gap: 10px; font-size: 20px; font-weight: 700; letter-spacing: 2px; white-space: nowrap; }
 .atlas-brand span { display: block; font-size: 8px; letter-spacing: 1.6px; color: #bbd9cb; margin-top: 4px; }
-.atlas-header time { font: 600 14px/1.2 Consolas, monospace; white-space: nowrap; }
+.atlas-header time { font: 600 14px/1.2 var(--pixel); white-space: nowrap; }
 .atlas-playback time span { color: #b2d1c8; }
 .atlas-live, .atlas-playback { font-size: 13px; color: #eef7ed; }
 .atlas-playback label { white-space: nowrap; }
