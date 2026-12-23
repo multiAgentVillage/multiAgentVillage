@@ -343,7 +343,12 @@ async def test_interrupted_intent_is_personal_and_not_a_promise(campus):
     assert not ctx.cognition.notes
     prompt = build_decision_request(ctx).prompt
     assert prompt.count("绘制河流水位图") == 1 and "想问一下借书手续" in prompt
-    assert not (await reader.load(rid, b)).cognition.interruption
+    sender = await reader.load(rid, b)
+    assert not sender.cognition.interruption
+    for view, prefix in [(ctx, f"{sender.agent_name}对我说"), (sender, f"我对{ctx.agent_name}说")]:
+        memory, = [m for m in view.retrieved_memories if m.source_event_id == event.event_id]
+        assert memory.content == f"{prefix}：「想问一下借书手续」"
+    assert event.payload["message"] == "想问一下借书手续"
 
 
 @pytest.mark.parametrize("campus", ["cognitive_public"], indirect=True)

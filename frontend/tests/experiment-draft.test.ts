@@ -1,6 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  changeDecisionSettings,
+  memoryControl,
   createNewAgentDraft,
   experimentInput,
   makeDraft,
@@ -81,4 +83,33 @@ test('v3 roster helpers enforce Tsinghua 18-agent cap, pick open beds and unused
 
   // Cannot remove the last remaining agent
   assert.equal(removeAgentFromDraft(removed.nextDraft, 0), null);
+});
+
+
+test('cognition toggles omit the property from requests and preserve days within this draft only', () => {
+  const cfg = { schema_version: 3, agents: [], simulation_mode: 'hybrid', campus_clock: {},
+    cognition: {version: 1, budget_days: 2} } as unknown as CampusConfigV3;
+  const start = makeDraft(cfg, '清华园');
+  const edited = changeDecisionSettings(start, false, { days: 3 });
+  const off = changeDecisionSettings(edited, false, { enabled: false });
+  assert.deepEqual(memoryControl(off, false), { disabled: false, value: 'off' });
+  const payload = experimentInput(off);
+  assert.ok(!('cognition' in payload.config));
+  assert.doesNotMatch(JSON.stringify(payload), /cognition|memoryPreference|budget_days/);
+  const rule = changeDecisionSettings(off, false, {mode: 'rule'});
+  const back = changeDecisionSettings(rule, false, {mode: 'hybrid'});
+  assert.equal(memoryControl(rule, false), null);
+  assert.ok(!('cognition' in back.config));
+  const on = changeDecisionSettings(back, false, {enabled: true});
+  assert.deepEqual((experimentInput(on).config as CampusConfigV3).cognition, {version: 1, budget_days: 3});
+  const pure = changeDecisionSettings(on, false, {mode: 'rule'});
+  assert.ok(!('cognition' in pure.config));
+  assert.deepEqual(changeDecisionSettings(pure, false, {mode:'hybrid'}).config, on.config);
+  assert.deepEqual(memoryControl(on, true), { disabled: true, value: 'on' });
+  assert.equal(changeDecisionSettings(on, true, {enabled:false}), on);
+  assert.equal(changeDecisionSettings(on, true, {days: 9}), on);
+  const legacy = makeDraft(payload.config, '旧模板');
+  assert.deepEqual((changeDecisionSettings(legacy, false, {enabled:true}).config as CampusConfigV3).cognition,
+    {version:1, budget_days:1});
+  assert.equal(memoryControl(makeDraft({...cfg, campus_clock: null}, '其他校园'), false), null);
 });

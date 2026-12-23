@@ -5,7 +5,43 @@ export interface AgentDraft extends Omit<AgentConfig, 'interests' | 'goals' | 'i
   goals: string;
   initial_memories: string;
 }
-export interface EditorDraft { config: CampusConfig; name: string; agents: AgentDraft[]; experimentId?: string }
+export interface EditorDraft {
+  config: CampusConfig;
+  name: string;
+  agents: AgentDraft[];
+  experimentId?: string;
+  // Editor-only state. Never included in ExperimentInput or copied to another template.
+  memoryPreference?: { enabled: boolean; days: number };
+}
+
+export function memoryControl(draft: EditorDraft, locked: boolean) {
+  const config = draft.config;
+  if (config.schema_version !== 3 || config.simulation_mode !== 'hybrid' || !config.campus_clock) return null;
+  return { disabled: locked, value: config.cognition ? 'on' : 'off' } as const;
+}
+
+export function changeDecisionSettings(
+  draft: EditorDraft, locked: boolean, change: { mode: 'hybrid' | 'rule' } | { enabled: boolean } | { days: number },
+): EditorDraft {
+  if (locked || draft.config.schema_version !== 3) return draft;
+  if (!('mode' in change) && !memoryControl(draft, locked)) return draft;
+  const { cognition, ...config } = draft.config;
+  const previous = draft.memoryPreference ?? {
+    enabled: Boolean(cognition) || config.simulation_mode === 'rule',
+    days: cognition?.budget_days ?? 1,
+  };
+  const mode = 'mode' in change ? change.mode : config.simulation_mode;
+  const enabled = 'enabled' in change ? change.enabled : previous.enabled;
+  const days = 'days' in change ? Math.min(100000, Math.max(1, Math.floor(change.days) || 1)) : previous.days;
+  return {
+    ...draft, memoryPreference: { enabled, days },
+    config: {
+      ...config, simulation_mode: mode,
+      ...(mode === 'hybrid' && config.campus_clock && enabled
+        ? { cognition: { version: 1 as const, budget_days: days } } : {}),
+    },
+  };
+}
 
 const TSINGHUA_BED_CAPACITY: ReadonlyArray<readonly [string, number]> = [
   ['dorm-303-beds', 4],

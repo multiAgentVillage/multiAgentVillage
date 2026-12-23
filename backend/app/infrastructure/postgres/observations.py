@@ -160,8 +160,8 @@ async def ensure_event_memories(
         to_name = profiles.get(to_id, {}).get("name", to_id)
         conv_topic = [conv_id] if isinstance(conv_id, str) and conv_id else []
         for agent_id, other_id, text in (
-            (from_id, to_id, f"我对{to_name}说：{message.strip()}"),
-            (to_id, from_id, f"{from_name}对我说：{message.strip()}"),
+            (from_id, to_id, f"我对{to_name}说：「{message.strip()}」"),
+            (to_id, from_id, f"{from_name}对我说：「{message.strip()}」"),
         ):
             if agent_id not in actual_agents:
                 continue

@@ -17,6 +17,8 @@ import {
 } from '../../api/experiments';
 import type { Experiment, ExperimentCreation, RunCreation } from '../../api/experiments';
 import {
+  changeDecisionSettings,
+  memoryControl,
   createNewAgentDraft,
   experimentInput,
   makeDraft,
@@ -262,6 +264,7 @@ export function ExperimentEditor({ onRunCreated, onDirty }: { onDirty: {current:
     setDirty(true);
   }
   const locked = Boolean(busy || createAttempt || runAttempt);
+  const memory = draft && memoryControl(draft, locked);
   const agent = draft?.agents[agentIndex];
   const locationOptions = draft?.config.locations.map(({ location_id, name }) => ({ value: location_id, label: name }));
   const agentError = (...path: (string | number)[]) => fieldError('agents', agentIndex, ...path);
@@ -394,11 +397,7 @@ export function ExperimentEditor({ onRunCreated, onDirty }: { onDirty: {current:
                   { value: 'rule', label: '纯规则 · 零模型调用' },
                 ]}
                 onChange={(simulation_mode: 'rule' | 'hybrid') => {
-                  if (draft.config.schema_version !== 3) return;
-                  const cognition = simulation_mode === 'hybrid' && draft.config.campus_clock
-                    ? draft.config.cognition ?? { version: 1 as const, budget_days: 1 }
-                    : undefined;
-                  setDraft({ ...draft, config: { ...draft.config, simulation_mode, cognition } });
+                  setDraft(changeDecisionSettings(draft, locked, { mode: simulation_mode }));
                   setDirty(true);
                 }}
               />
@@ -426,14 +425,22 @@ export function ExperimentEditor({ onRunCreated, onDirty }: { onDirty: {current:
                 }}
               />
             </Form.Item>
-            {hybrid && draft.config.cognition && <Form.Item label="预算覆盖校园日数" htmlFor="cognitive-days"
+            {memory && <Form.Item label="多轮认知记忆" htmlFor="cognition-mode"
+              help={fieldError('cognition', 'version') || (memory.value === 'on'
+                ? '结合过往行动、约定和反思做决定。' : '沿用 Stage 7.1 单轮决策，整场共享请求额度。')}>
+              <Select id="cognition-mode" data-testid="cognition-mode" virtual={false} {...memory}
+                options={[{ value: 'on', label: '开启 · 多轮认知' }, { value: 'off', label: '关闭 · 单轮对照' }]}
+                onChange={(value: 'on' | 'off') => {
+                  setDraft(changeDecisionSettings(draft, locked, { enabled: value === 'on' }));
+                  setDirty(true);
+                }} />
+            </Form.Item>}
+            {memory && draft.config.cognition && <Form.Item label="预算覆盖校园日数" htmlFor="cognitive-days"
               help={fieldError('cognition', 'budget_days') || '从开局起每 24 校园小时分配额度，余量结转。不会自动结束运行。'}>
               <Input id="cognitive-days" type="number" min={1} max={100000} disabled={locked}
                 value={draft.config.cognition.budget_days}
                 onChange={event => {
-                  if (draft.config.schema_version !== 3 || !draft.config.cognition) return;
-                  const days = Math.min(100000, Math.max(1, Math.floor(Number(event.target.value) || 1)));
-                  setDraft({ ...draft, config: { ...draft.config, cognition: { version: 1, budget_days: days } } });
+                  setDraft(changeDecisionSettings(draft, locked, { days: event.target.valueAsNumber }));
                   setDirty(true);
                 }} />
             </Form.Item>}
