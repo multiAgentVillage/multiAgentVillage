@@ -262,6 +262,11 @@ def _validate_v3(config: dict) -> dict:
         for mem_idx, memory in enumerate(agent["initial_memories"]):
             if not memory.strip():
                 raise ConfigurationError("初始记忆不能为空白文本", ("agents", index, "initial_memories", mem_idx))
+        if len(agent["relationships"]) > 20:
+            raise ConfigurationError("单个角色最多配置20条人际关系", ("agents", index, "relationships"))
+        for rel_key, rel_desc in agent["relationships"].items():
+            if not rel_desc.strip():
+                raise ConfigurationError("关系描述不能为空白文本", ("agents", index, "relationships", rel_key))
         schedule_ids = set()
         for number, item in enumerate(agent["schedule"]):
             if item["target_location_id"] not in locations:

@@ -3,7 +3,7 @@ import type { Ref } from 'react';
 import { resolveSpriteSheetSpec } from './asset-registry';
 import type { OverlayContentSnapshot } from './CampusPhaserScene';
 import { COMPACT_ZOOM_THRESHOLD } from './nameplate-layout';
-import { formatCompactActivityBadge, resolveTooltipPlacement } from './overlay-helpers';
+import { formatCompactActivityBadge, resolveTooltipPlacement, sanitizeDisplayEmoji } from './overlay-helpers';
 import type { ProjectedOverlayFrame } from './types';
 
 export interface MapOverlayHandle {
@@ -163,7 +163,8 @@ export function MapOverlayLayer({
       {/* Character nameplates, overhead emojis/activities, and semantic verification anchors */}
       <div className="map-overlay-agents">
         {content.agents.map((agent) => {
-          const hasEmoji = Boolean(agent.emoji);
+          const displayEmoji = sanitizeDisplayEmoji(agent.emoji);
+          const hasEmoji = Boolean(displayEmoji);
           const hasActivity = Boolean(agent.activityDescription);
           const compactActivity = !hasEmoji && hasActivity
             ? formatCompactActivityBadge(agent.activityDescription)
@@ -198,7 +199,7 @@ export function MapOverlayLayer({
                   title={agent.activityDescription ?? undefined}
                   tabIndex={hasActivity ? 0 : undefined}
                 >
-                  <span className="pixel-badge-glyph">{hasEmoji ? agent.emoji : compactActivity}</span>
+                  <span className="pixel-badge-glyph">{hasEmoji ? displayEmoji : compactActivity}</span>
                   {hasActivity && (
                     <span
                       className="pixel-activity-tooltip"
@@ -249,13 +250,16 @@ export function MapOverlayLayer({
             data-tail="bottom"
             style={{ visibility: 'hidden' }}
           >
-            {!bubble.compactIcon && (
-              <div className="pixel-bubble-head">
-                {bubble.emoji && <span className="pixel-bubble-emoji">{bubble.emoji}</span>}
-                <strong className="pixel-bubble-speaker">{bubble.speakerName}</strong>
-                {bubble.isPreview && <span className="pixel-bubble-tag">演示</span>}
-              </div>
-            )}
+            {!bubble.compactIcon && (() => {
+              const bubbleEmoji = sanitizeDisplayEmoji(bubble.emoji);
+              return (
+                <div className="pixel-bubble-head">
+                  {bubbleEmoji && <span className="pixel-bubble-emoji">{bubbleEmoji}</span>}
+                  <strong className="pixel-bubble-speaker">{bubble.speakerName}</strong>
+                  {bubble.isPreview && <span className="pixel-bubble-tag">演示</span>}
+                </div>
+              );
+            })()}
             <p className="pixel-bubble-text">{bubble.text}</p>
             <span className="pixel-bubble-tail" aria-hidden="true" />
           </div>

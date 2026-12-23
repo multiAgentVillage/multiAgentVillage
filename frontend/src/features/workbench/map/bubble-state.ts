@@ -1,4 +1,5 @@
 import type { AgentSummary, DomainEvent, RunState } from '../../../api/simulation.ts';
+import { sanitizeDisplayEmoji } from './overlay-helpers.ts';
 import type { SpeechBubbleModel } from './types.ts';
 
 export const BUBBLE_DEFAULT_DURATION_MS = 4_500;
@@ -94,9 +95,9 @@ export function extractSpeechBubbles(
     const remainingMs = expiresAtMs - displayTimeMs;
     const opacity = remainingMs >= fadeMs ? 1 : Math.max(0, Math.min(1, remainingMs / fadeMs));
     const toAgentId = typeof event.payload.to_agent_id === 'string' ? event.payload.to_agent_id : null;
-    const emoji = typeof event.payload.emoji === 'string' && event.payload.emoji.trim()
-      ? event.payload.emoji.trim().slice(0, 16)
-      : null;
+    const emoji = sanitizeDisplayEmoji(
+      typeof event.payload.emoji === 'string' ? event.payload.emoji : null,
+    );
 
     bubbles.push({
       id: `${agentId}:${event.event_id}`,

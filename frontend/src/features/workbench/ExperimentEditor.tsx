@@ -23,7 +23,11 @@ import {
   experimentInput,
   makeDraft,
   maxAgentsForConfig,
+  MAX_RELATIONSHIPS_PER_AGENT,
+  MAX_RELATIONSHIP_TEXT_CHARS,
+  nextRelationshipRowKey,
   removeAgentFromDraft,
+  syncRelationshipToPeer,
   type AgentDraft,
   type EditorDraft,
 } from './experiment-draft';
@@ -209,6 +213,39 @@ export function ExperimentEditor({ onRunCreated, onDirty }: { onDirty: {current:
     setDraft((current) => current && { ...current, agents: current.agents.map((agent, index) =>
       index === agentIndex ? { ...agent, ...patch } : agent) });
     setDirty(true);
+  }
+
+  function addRelationship() {
+    if (!draft) return;
+    const current = draft.agents[agentIndex];
+    if (!current || current.relationships.length >= MAX_RELATIONSHIPS_PER_AGENT) return;
+    const used = new Set(current.relationships.map((row) => row.target));
+    const nextPeer = draft.agents.find((peer, idx) => idx !== agentIndex && !used.has(peer.agent_id));
+    if (!nextPeer) return;
+    updateAgent({
+      relationships: [
+        ...current.relationships,
+        { key: nextRelationshipRowKey(), target: nextPeer.agent_id, description: '' },
+      ],
+    });
+  }
+
+  function syncRelationship(targetKey: string, description: string) {
+    if (!draft) return;
+    const result = syncRelationshipToPeer(draft, agentIndex, targetKey, description);
+    if (result.status === 'added' || result.status === 'updated') {
+      setDraft(result.nextDraft);
+      setDirty(true);
+      setMessage({
+        type: 'success',
+        text: `已将该关系同步给「${result.peerName}」，可在对方人物页中调整称呼或视角。`,
+      });
+    } else if (result.status === 'limit') {
+      setMessage({
+        type: 'warning',
+        text: `「${result.peerName}」的人际关系已达上限（${MAX_RELATIONSHIPS_PER_AGENT} 条），未能同步。`,
+      });
+    }
   }
 
   const maxAgents = draft ? maxAgentsForConfig(draft.config) : null;
@@ -578,6 +615,115 @@ export function ExperimentEditor({ onRunCreated, onDirty }: { onDirty: {current:
               onChange={(event) => updateAgent({ goals: event.target.value })} />
           </Form.Item>
         </div>
+        {isV3 && (() => {
+          const peers = draft.agents.filter((_, idx) => idx !== agentIndex);
+          const peerIds = new Set(peers.map((p) => p.agent_id));
+          const usedTargets = new Set(agent.relationships.map((row) => row.target));
+          const hasAvailablePeer = peers.some((p) => !usedTargets.has(p.agent_id));
+          const relSectionError = agentError('relationships');
+          return (
+            <div className="relationship-section" data-testid="agent-relationships-section">
+              <div className="activity-row relationship-toolbar">
+                <div className="roster-toolbar-title">
+                  <strong>人际关系 · {agent.relationships.length}/{MAX_RELATIONSHIPS_PER_AGENT}</strong>
+                  <small>
+                    {draft.config.schema_version === 3 && draft.config.simulation_mode === 'rule'
+                      ? '纯规则模式暂不生效，切换为混合模型后将注入角色提示词'
+                      : '单向视角，可一键同步给对方'}
+                  </small>
+                </div>
+                <Button
+                  type="primary"
+                  className="activity-add-btn"
+                  data-testid="relationship-add"
+                  disabled={locked || agent.relationships.length >= MAX_RELATIONSHIPS_PER_AGENT || !hasAvailablePeer}
+                  onClick={addRelationship}
+                >
+                  ＋ 添加关系
+                </Button>
+              </div>
+              {relSectionError && <Alert className="editor-feedback" type="error" showIcon title={relSectionError} />}
+              {!agent.relationships.length && (
+                <Typography.Paragraph type="secondary">
+                  {peers.length ? '该角色暂未设定人际关系。' : '当前只有 1 位角色，添加更多人物后可建立关系。'}
+                </Typography.Paragraph>
+              )}
+              {agent.relationships.map((row, index) => {
+                const isKnownPeer = peerIds.has(row.target);
+                const rowError = agentError('relationships', row.target);
+                const otherUsed = new Set(agent.relationships.filter((_, i) => i !== index).map((r) => r.target));
+                const options = [
+                  ...peers.map((peer) => ({
+                    value: peer.agent_id,
+                    label: `${peer.name}（${peer.tier === 'background' ? '背景' : '核心'}）`,
+                    disabled: otherUsed.has(peer.agent_id),
+                  })),
+                  ...(!isKnownPeer && row.target
+                    ? [{ value: row.target, label: `${row.target}（外部/历史名称）`, disabled: false }]
+                    : []),
+                ];
+                return (
+                  <div className="relationship-row" key={row.key} data-testid={`relationship-row-${index}`}>
+                    <Form.Item label="关系对象" htmlFor={`relationship-target-${index}`}>
+                      <Select
+                        id={`relationship-target-${index}`}
+                        data-testid={`relationship-target-${index}`}
+                        showSearch
+                        optionFilterProp="label"
+                        value={row.target}
+                        options={options}
+                        disabled={locked}
+                        virtual={false}
+                        onChange={(target: string) => updateAgent({
+                          relationships: agent.relationships.map((item, i) => (i === index ? { ...item, target } : item)),
+                        })}
+                      />
+                    </Form.Item>
+                    <Form.Item
+                      label="关系描述"
+                      htmlFor={`relationship-desc-${index}`}
+                      help={rowError || (!row.description.trim() ? '填写描述后保存生效（≤200字）' : undefined)}
+                      validateStatus={rowError ? 'error' : undefined}
+                    >
+                      <Input
+                        id={`relationship-desc-${index}`}
+                        data-testid={`relationship-desc-${index}`}
+                        value={row.description}
+                        maxLength={MAX_RELATIONSHIP_TEXT_CHARS}
+                        placeholder="如：301 室友、博士导师、摄影搭档"
+                        disabled={locked}
+                        onChange={(event) => updateAgent({
+                          relationships: agent.relationships.map((item, i) =>
+                            (i === index ? { ...item, description: event.target.value } : item)),
+                        })}
+                      />
+                    </Form.Item>
+                    <div className="relationship-actions">
+                      <Button
+                        data-testid={`relationship-sync-${index}`}
+                        disabled={locked || !isKnownPeer || !row.description.trim()}
+                        onClick={() => syncRelationship(row.target, row.description)}
+                      >
+                        同步给对方
+                      </Button>
+                      <Button
+                        danger
+                        aria-label={`删除关系 ${index + 1}`}
+                        data-testid={`relationship-remove-${index}`}
+                        disabled={locked}
+                        onClick={() => updateAgent({
+                          relationships: agent.relationships.filter((_, i) => i !== index),
+                        })}
+                      >
+                        删除
+                      </Button>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          );
+        })()}
         <Typography.Title level={5}>角色日程</Typography.Title>
         {!agent.schedule.length && <Typography.Paragraph type="secondary">该角色没有日程。</Typography.Paragraph>}
         {agent.schedule.map((item, index) => (

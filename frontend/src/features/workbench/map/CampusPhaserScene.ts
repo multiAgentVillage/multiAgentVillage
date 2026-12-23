@@ -29,7 +29,7 @@ import {
   resolveNameplateLayout,
 } from './nameplate-layout.ts';
 import type { NameplateRect } from './nameplate-layout.ts';
-import { buildOverlayContentSignature } from './overlay-helpers.ts';
+import { buildOverlayContentSignature, sanitizeDisplayEmoji } from './overlay-helpers.ts';
 import type {
   CameraCommand,
   MapLabelModel,
@@ -948,16 +948,19 @@ export function createCampusPhaserScene(
       if (contentSig !== this.lastContentSignature) {
         this.lastContentSignature = contentSig;
         bridge.onOverlayContentChange({
-          agents: step.poses.map((p) => ({
-            agentId: p.agentId,
-            name: p.name,
-            emoji: activeRun.agents.find(a=>a.agent_id===p.agentId)?.activity_role==='host'?'🎙':
-              activeRun.agents.find(a=>a.agent_id===p.agentId)?.activity_role==='participant'?(p.emoji??'◈'):p.emoji,
-            activityDescription: p.activityDescription,
-            selected: p.selected,
-            spriteKey: p.spriteKey,
-            tier: p.tier,
-          })),
+          agents: step.poses.map((p) => {
+            const role = activeRun.agents.find((a) => a.agent_id === p.agentId)?.activity_role;
+            const cleanEmoji = sanitizeDisplayEmoji(p.emoji);
+            return {
+              agentId: p.agentId,
+              name: p.name,
+              emoji: role === 'host' ? '🎙' : role === 'participant' ? (cleanEmoji ?? '◈') : cleanEmoji,
+              activityDescription: p.activityDescription,
+              selected: p.selected,
+              spriteKey: p.spriteKey,
+              tier: p.tier,
+            };
+          }),
           bubbles,
           labels: this.labelsCache,
         });
@@ -1033,7 +1036,7 @@ export function createCampusPhaserScene(
             height: box.height,
             selected: pose.selected,
             compact: compactZoom,
-            hasOverheadBadge: badgeVisible && Boolean(pose.emoji || pose.activityDescription),
+            hasOverheadBadge: badgeVisible && Boolean(sanitizeDisplayEmoji(pose.emoji) || pose.activityDescription),
             priority: pose.chattingWith ? 2 : pose.tier === 'core' ? 1 : 0,
           });
         }

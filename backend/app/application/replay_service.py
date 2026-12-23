@@ -206,7 +206,8 @@ def _agent_view(
             emoji = agent.action_payload.get("emoji")
         elif agent.action_id is not None and agent.action_type in ("TALK", "WAIT", "JOIN_ACTIVITY"):
             emoji = agent.action_payload.get("emoji")
-            activity_description = agent.action_payload.get("description")
+            if agent.action_type != "TALK":
+                activity_description = agent.action_payload.get("description")
             if arena_id is None:
                 arena_id = agent.action_payload.get("arena_id")
 

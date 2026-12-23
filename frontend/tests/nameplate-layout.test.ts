@@ -9,6 +9,7 @@ import type { NameplateLayoutInput, NameplateRect } from '../src/features/workbe
 import {
   buildOverlayContentSignature,
   formatCompactActivityBadge,
+  sanitizeDisplayEmoji,
 } from '../src/features/workbench/map/overlay-helpers.ts';
 
 function overlaps(a: NameplateRect, b: NameplateRect): boolean {
@@ -127,6 +128,21 @@ test('formatCompactActivityBadge truncates cleanly and preserves raw XSS tags as
 
   const xss = formatCompactActivityBadge('<b>hi</b>');
   assert.equal(xss, '<b>hi</b>');
+});
+
+test('sanitizeDisplayEmoji keeps single emoji clusters and rejects dialogue text', () => {
+  assert.equal(sanitizeDisplayEmoji('💬'), '💬');
+  assert.equal(sanitizeDisplayEmoji('✍️'), '✍️');
+  assert.equal(sanitizeDisplayEmoji('🧑‍💻'), '🧑‍💻');
+  assert.equal(sanitizeDisplayEmoji('🎙'), '🎙');
+  assert.equal(sanitizeDisplayEmoji('◈'), '◈');
+  assert.equal(sanitizeDisplayEmoji('💬好的，9月8日七点见！'), '💬');
+  assert.equal(sanitizeDisplayEmoji('🎉🎂'), '🎉');
+  assert.equal(sanitizeDisplayEmoji('好的，9月8日七点见！'), null);
+  assert.equal(sanitizeDisplayEmoji('12345'), null);
+  assert.equal(sanitizeDisplayEmoji('<b>xss</b>'), null);
+  assert.equal(sanitizeDisplayEmoji('   '), null);
+  assert.equal(sanitizeDisplayEmoji(null), null);
 });
 
 test('resolveNameplateLayout separates 25 densely packed agents with zero overlap and respects priority', () => {

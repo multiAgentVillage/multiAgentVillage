@@ -1872,7 +1872,25 @@ class CampusWorld:
             "ends_at_ms": ends_at_ms,
         }, command.command_id))
 
-        events.append(self._draft(EventType.MESSAGE_DELIVERED, {
+        overheard_ids: list[str] = []
+        if proposal.aloud:
+            for other in self.agents.values():
+                if other.agent_id in (agent.agent_id, target_agent.agent_id) or sleeping(other):
+                    continue
+                if self._schema_version() == 3:
+                    if other.action_id and other.action_type == "MOVE":
+                        other_arena = self._position_for_world(
+                            action_position(other.current_action(), self.sim_time_ms)
+                        ).get("arena_id")
+                    else:
+                        other_arena, _ = self._agent_arena_and_tile(other)
+                    if actor_arena is not None and other_arena == actor_arena:
+                        overheard_ids.append(other.agent_id)
+                elif agent.location_id is not None and other.location_id == agent.location_id:
+                    overheard_ids.append(other.agent_id)
+            overheard_ids.sort()
+
+        message_payload = {
             "conversation_id": conv_id,
             "turn": turn,
             "from_agent_id": agent.agent_id,
@@ -1883,7 +1901,11 @@ class CampusWorld:
             "arena_id": actor_arena,
             "position": dict(agent.position),
             "emoji": emoji,
-        }, command.command_id))
+        }
+        if proposal.aloud:
+            message_payload["aloud"] = True
+            message_payload["overheard_agent_ids"] = overheard_ids
+        events.append(self._draft(EventType.MESSAGE_DELIVERED, message_payload, command.command_id))
         return tuple(events)
 
     def _execute_join_activity(self, agent: AgentRuntime, command: ProposeActionCommand) -> tuple[EventDraft, ...]:

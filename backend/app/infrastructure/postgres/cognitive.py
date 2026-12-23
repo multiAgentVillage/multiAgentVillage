@@ -3,6 +3,7 @@ from sqlalchemy import or_, select, tuple_
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import aliased
 
+from app.domain.campus_clock import clock_for
 from app.domain.decisions import PersonalContext, PersonalNote, MemoryRefView
 from app.domain.events import EventType
 from app.infrastructure.postgres.models import CognitiveEntry as Entry, CommandRecord, DecisionJob, EventRecord, Memory
@@ -66,11 +67,27 @@ async def project(session, run, events):
         stimulus = ctx.get("trigger_event_type") or "自主行动"
         descriptions = {"MessageDelivered": "收到私聊", "AgentArrived": "抵达", "ActionCompleted": "动作结束",
                         "ScheduleDue": "日程到点", "ActionInterrupted": "动作中断", "Reminder": "约定将至"}
+        stimulus_label = (
+            "听到当众发言"
+            if stimulus == "MessageDelivered" and str(ctx.get("trigger_summary") or "").startswith("在同区域听到")
+            else descriptions.get(stimulus, "根据当时情况作出决定")
+        )
         action = p["action"]
-        intent = p.get("summary", "") if action != "TALK" else "发起或回应交谈"
+        if action == "TALK":
+            target_id = p.get("target") or ""
+            target_name = next((a.get("name", target_id) for a in run.config_snapshot.get("agents", [])
+                                if isinstance(a, dict) and a.get("agent_id") == target_id), target_id)
+            spoken = (p.get("message") or "").strip()
+            if spoken:
+                snippet = spoken[:60] + ("…" if len(spoken) > 60 else "")
+                intent = f"对{target_name}说「{snippet}」"
+            else:
+                intent = p.get("summary") or f"与{target_name}交谈"
+        else:
+            intent = p.get("summary", "")
         if p.get("continue_current"):
             intent = "沿用原行动与原截止"
-        turn = {"stimulus": descriptions.get(stimulus, "根据当时情况作出决定"),
+        turn = {"stimulus": stimulus_label,
                 "text": f"{action} {p.get('target') or ''} {intent[:120]}",
                 "rule": p["source"] == "rule"}
         turn["action_id"] = p.get("continue_current") or next((
@@ -122,6 +139,23 @@ async def load_personal(session, run, actor):
         Entry.seq > (turns[0].seq if turns else 0)).order_by(Entry.seq.desc()).limit(1))).all()
     interruption = await session.scalar(select(Entry).where(*scope, Entry.kind == "interruption")
                                         .order_by(Entry.seq.desc()).limit(1))
+    if interruption is not None:
+        clock = clock_for(run.config_snapshot)
+        stale_window = clock.duration(120) if clock else 120_000
+        if run.sim_time_ms - interruption.sim_time_ms > stale_window:
+            interruption = None
+        else:
+            resolved = await session.scalar(select(EventRecord.seq).where(
+                EventRecord.run_id == run.run_id,
+                EventRecord.seq > interruption.seq,
+                EventRecord.seq <= run.last_seq,
+                EventRecord.sim_time_ms <= run.sim_time_ms,
+                EventRecord.type == EventType.ACTION_COMPLETED.value,
+                EventRecord.payload["agent_id"].astext == actor,
+                EventRecord.payload["type"].astext.in_(("WAIT", "JOIN_ACTIVITY")),
+            ).limit(1))
+            if resolved is not None:
+                interruption = None
     notes = []
     for kinds, limit in [(("promise", "goal"), 12), (("insight", "impression", "lesson"), 12)]:
         rows = (await session.scalars(select(Entry).where(*scope, Entry.kind.in_(kinds), latest(run.last_seq),
@@ -138,6 +172,7 @@ async def load_personal(session, run, actor):
         Memory.sim_time_ms <= run.sim_time_ms, EventRecord.seq <= run.last_seq,
         tuple_(EventRecord.seq, Memory.memory_id) > (cursor, cursor_id),
         ~Memory.topics.contains(["initial"]),
+        ~Memory.topics.contains(["observation"]),
         or_(Memory.importance >= 4, EventRecord.type == EventType.ACTION_INTERRUPTED.value)
     ).order_by(EventRecord.seq, Memory.memory_id).limit(24))).all()
     evidence = tuple(MemoryRefView(memory_id=m.memory_id, seq=seq, topics=tuple(m.topics), source_event_id=m.source_event_id,

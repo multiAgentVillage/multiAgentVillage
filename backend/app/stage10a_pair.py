@@ -17,24 +17,24 @@ from app.domain.routine import routine
 from app.infrastructure.postgres.experiments import _profile_values, creation_intent_hash
 from app.infrastructure.postgres.models import AgentProfile, Experiment
 
-IDS = ("stage10a-48h-a-v1", "stage10a-48h-b-v1")
-TITLES = ("A · 清华园 48h · 单轮对照", "B · 清华园 48h · 多轮认知")
+IDS = ("stage10a-48h-a-v2", "stage10a-48h-b-v2")
+TITLES = ("A · 清华园 48h v2 · 单轮对照", "B · 清华园 48h v2 · 多轮认知")
 # Only the speakers start out knowing the two complementary observations.
 HOOKS = {
-    "shen-zhixing": ("我在虚构的庭院遮光研究里记录过，青枫院西窗装的是斜纹格栅，南窗装的是直纹格栅。",
-                      "第一天上午讲座分享青枫院的材料记录，次日上午听听大家的解释。"),
-    "lu-mingyuan": ("我的模拟测试里，斜纹格栅在傍晚会压低眩光，直纹格栅没有这一现象。我不知道哪处用了哪种。",
-                     "第一天下午研讨时介绍格栅测试和局限，次日向参与者征求反例。"),
-    "sun-ke": ("我最近在追踪校园建筑中的采光问题，资料零散，想找到讲者和原始出处。",
-               "尽量参加大礼堂早场与学堂午后场，比较不同讲者的说法，再向校报记者解释哪些是推测。"),
-    "li-mu": ("校报建筑专栏还差一篇有出处的采访，我通常会请王悦核对图片说明。",
-              "第一天在咖啡角找王悦商量次日午餐碰面校稿，时间地点由双方商定。第二天想采访孙可。"),
-    "wang-yue": ("我的速写和相片需要一位搭档核对标题，我对校报约稿有兴趣。",
-                 "第一天下午到咖啡角和李沐谈配图。根据实际交流决定是否接下校稿和再次合作。"),
-    "chen-yu": ("我在整理一张采光对照表，数据与访谈需要分开标注。",
-                "上午在老馆研习间制表，也想找同学核对；下午去清华学堂讨论。"),
-    "lin-xia": ("诗会有同学想听一段关于光影的文字，我还在收集不同人的观察。",
-                "首日晚间荷塘诗会征集见闻，次日请大家区分亲历和转述。"),
+    "shen-zhixing": ("我在庭院采光调研笔记里记过：青枫院西窗装的是斜纹格栅，南窗装的是直纹格栅。",
+                     "第一天上午讲座聊聊青枫院的窗户设计，次日上午继续和大家交流校园老建筑的采光巧思。"),
+    "lu-mingyuan": ("我在采光模拟实验里测到：斜纹格栅在傍晚能明显减弱西晒眩光，直纹格栅则没有这个效果；我还不清楚校园里哪栋院子用了斜纹格栅。",
+                    "第一天下午研讨会分享斜纹与直纹格栅的傍晚采光对比结果，次日和大家交流实际观察到的例子。"),
+    "sun-ke": ("我最近在写一篇关于校园建筑采光的随笔，很想听听建筑系和工科老师各自的观察。",
+               "尽量参加大礼堂早场讲座与清华学堂午后研讨，整理两边的收获，有空也和校报同学聊聊。"),
+    "li-mu": ("校报校园风物专栏还差一篇建筑采光特稿，我平时常找王悦搭档配图和定图注。",
+              "第一天下午在咖啡角找王悦约个次日午饭碰面看图稿的时间地点；第二天顺便找孙可聊聊采光选题。"),
+    "wang-yue": ("我最近拍和画了不少秋日校园光影速写，很想给校报专栏配图。",
+                 "第一天下午去咖啡角和李沐聊配图合作，合适的话就定下碰面一起整理图稿。"),
+    "chen-yu": ("我在老馆整理一份校园建筑采光案例笔记，想找有兴趣的同学交流补充。",
+                "上午在老馆研习间整理案例，下午去清华学堂参加研讨会和大家聊聊。"),
+    "lin-xia": ("秋日荷塘光影很有诗意，我想在诗会上和大家分享写生感受与新诗。",
+                "两晚都在荷塘主持诗会，和大家一起读诗、聊写生灵感和校园秋色。"),
 }
 
 
@@ -50,10 +50,10 @@ def pair():
             actor["goals"].append(hook[1])
     events = base["activities"]
     windows = {
-        "tsinghua-lecture": (540, 630, "大礼堂·校园建筑与采光", "介绍青枫院的现场材料记录。", "交流现场记录的不同解释。"),
-        "lotus-poetry-salon": (1140, 1215, "荷塘·光影诗会与写生", "交流光影见闻与写生。", "讨论亲历和转述如何影响创作。"),
-        "xuetang-ai-seminar": (840, 915, "清华学堂·采光模拟研讨", "介绍遮光构件的模拟测试与局限。", "复核昨日讨论的假设，征求反例。"),
-        "zijing-coffee-chat": (960, 1020, "紫荆咖啡角·校报茶话会", "自由交流校园观察与配图选题。", "核对采访来源并商量后续合作。"),
+        "tsinghua-lecture": (540, 630, "大礼堂·校园建筑与采光", "聊聊青枫院等校园老建筑的窗户与采光设计。", "延伸聊聊大家眼中校园建筑的光影细节。"),
+        "lotus-poetry-salon": (1140, 1215, "荷塘·秋日诗会与写生", "围绕秋日荷塘光影读诗、分享写生与随感。", "继续共读秋日小诗，聊聊最近打动自己的校园画面。"),
+        "xuetang-ai-seminar": (840, 915, "清华学堂·采光实验研讨", "分享斜纹与直纹遮光格栅的傍晚采光对比实验。", "结合大家这两天的观察，继续交流建筑遮光思路。"),
+        "zijing-coffee-chat": (960, 1020, "紫荆咖啡角·校报茶话会", "轻松交流校园新鲜事、采风故事与配图灵感。", "聊聊这两天收集到的选题灵感和后续合作想法。"),
     }
     base["activities"] = [
         dict(activity, activity_id=f"d{day+1}-{activity['activity_id']}",
@@ -83,7 +83,7 @@ def storage_pair():
     # AgentProfile IDs are globally unique. Use ordered, reproducible pairs with
     # matching rule behavior. Ordering also determines the slot in shared rooms.
     a, b = pair()
-    rng = random.Random("stage10a-48h-v1")
+    rng = random.Random("stage10a-48h-v2")
     maps = [{}, {}]
     for index, actor in enumerate(a["agents"]):
         def draw():

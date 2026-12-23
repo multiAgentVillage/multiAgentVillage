@@ -1,9 +1,19 @@
 import type { AgentConfig, CampusConfig, ExperimentInput } from '../../api/experiments';
 
-export interface AgentDraft extends Omit<AgentConfig, 'interests' | 'goals' | 'initial_memories'> {
+export const MAX_RELATIONSHIPS_PER_AGENT = 20;
+export const MAX_RELATIONSHIP_TEXT_CHARS = 200;
+
+export interface RelationshipDraft {
+  key: string;
+  target: string;
+  description: string;
+}
+
+export interface AgentDraft extends Omit<AgentConfig, 'interests' | 'goals' | 'initial_memories' | 'relationships'> {
   interests: string;
   goals: string;
   initial_memories: string;
+  relationships: RelationshipDraft[];
 }
 export interface EditorDraft {
   config: CampusConfig;
@@ -111,7 +121,57 @@ export function createNewAgentDraft(
     tier: 'core',
     sprite_key,
     initial_memories: '',
-    relationships: {},
+    relationships: [],
+  };
+}
+
+let relationshipRowCounter = 0;
+export function nextRelationshipRowKey(): string {
+  relationshipRowCounter += 1;
+  return `rel-${relationshipRowCounter}`;
+}
+
+export function syncRelationshipToPeer(
+  draft: EditorDraft,
+  fromAgentIndex: number,
+  targetKey: string,
+  description: string,
+): {
+  nextDraft: EditorDraft;
+  peerName?: string;
+  status: 'added' | 'updated' | 'limit' | 'invalid';
+} {
+  const fromAgent = draft.agents[fromAgentIndex];
+  const trimmedDesc = description.trim().slice(0, MAX_RELATIONSHIP_TEXT_CHARS);
+  if (!fromAgent || !targetKey.trim() || !trimmedDesc) {
+    return { nextDraft: draft, status: 'invalid' };
+  }
+  const peerIndex = draft.agents.findIndex(
+    (item, idx) => idx !== fromAgentIndex && (item.agent_id === targetKey || item.name === targetKey),
+  );
+  if (peerIndex < 0) {
+    return { nextDraft: draft, status: 'invalid' };
+  }
+  const peer = draft.agents[peerIndex];
+  const existingIdx = peer.relationships.findIndex(
+    (row) => row.target === fromAgent.agent_id || row.target === fromAgent.name,
+  );
+  if (existingIdx < 0 && peer.relationships.length >= MAX_RELATIONSHIPS_PER_AGENT) {
+    return { nextDraft: draft, peerName: peer.name, status: 'limit' };
+  }
+  const nextPeerRelationships = existingIdx >= 0
+    ? peer.relationships.map((row, idx) =>
+        idx === existingIdx ? { ...row, target: fromAgent.agent_id, description: trimmedDesc } : row)
+    : [...peer.relationships, { key: nextRelationshipRowKey(), target: fromAgent.agent_id, description: trimmedDesc }];
+
+  return {
+    nextDraft: {
+      ...draft,
+      agents: draft.agents.map((actor, idx) =>
+        idx === peerIndex ? { ...actor, relationships: nextPeerRelationships } : actor),
+    },
+    peerName: peer.name,
+    status: existingIdx >= 0 ? 'updated' : 'added',
   };
 }
 
@@ -131,10 +191,10 @@ export function removeAgentFromDraft(
   const remaining = draft.agents
     .filter((_, idx) => idx !== removeIndex)
     .map((actor) => {
-      if (!actor.relationships || !(removed.agent_id in actor.relationships)) return actor;
-      const nextRel = { ...actor.relationships };
-      delete nextRel[removed.agent_id];
-      return { ...actor, relationships: nextRel };
+      const nextRel = actor.relationships.filter(
+        (row) => row.target !== removed.agent_id && row.target !== removed.name,
+      );
+      return nextRel.length === actor.relationships.length ? actor : { ...actor, relationships: nextRel };
     });
 
   const fallbackHost = remaining[0];
@@ -160,12 +220,42 @@ export function removeAgentFromDraft(
 }
 
 export function makeDraft(config: CampusConfig, name: string, experimentId?: string): EditorDraft {
-  return { config, name, experimentId, agents: config.agents.map((agent) => ({
-    ...agent,
-    interests: agent.interests.join('\n'),
-    goals: agent.goals.join('\n'),
-    initial_memories: (agent.initial_memories ?? []).join('\n'),
-  })) };
+  const byId = new Set(config.agents.map((actor) => actor.agent_id));
+  const nameMatches = new Map<string, string[]>();
+  for (const actor of config.agents) {
+    const trimmed = actor.name.trim();
+    if (!trimmed) continue;
+    const list = nameMatches.get(trimmed) ?? [];
+    list.push(actor.agent_id);
+    nameMatches.set(trimmed, list);
+  }
+  return { config, name, experimentId, agents: config.agents.map((agent) => {
+    const seenTargets = new Set<string>();
+    const relationships: RelationshipDraft[] = [];
+    for (const [rawKey, rawDesc] of Object.entries(agent.relationships ?? {})) {
+      let target = rawKey;
+      if (!byId.has(rawKey)) {
+        const ids = nameMatches.get(rawKey);
+        if (ids && ids.length === 1 && ids[0] !== agent.agent_id) {
+          target = ids[0];
+        }
+      }
+      if (target === agent.agent_id || seenTargets.has(target)) continue;
+      seenTargets.add(target);
+      relationships.push({
+        key: nextRelationshipRowKey(),
+        target,
+        description: rawDesc,
+      });
+    }
+    return {
+      ...agent,
+      interests: agent.interests.join('\n'),
+      goals: agent.goals.join('\n'),
+      initial_memories: (agent.initial_memories ?? []).join('\n'),
+      relationships,
+    };
+  }) };
 }
 
 export function experimentInput(draft: EditorDraft): ExperimentInput {
@@ -174,12 +264,22 @@ export function experimentInput(draft: EditorDraft): ExperimentInput {
   return {
     name: draft.name,
     config: { ...draft.config, name: draft.name, agents: draft.agents.map((agent) => {
-      const { initial_memories: rawMemories, ...rest } = agent;
+      const { initial_memories: rawMemories, relationships: rawRelationships, ...rest } = agent;
+      const relationships: Record<string, string> = {};
+      if (isV3) {
+        for (const row of rawRelationships.slice(0, MAX_RELATIONSHIPS_PER_AGENT)) {
+          const key = row.target.trim();
+          const desc = row.description.trim().slice(0, MAX_RELATIONSHIP_TEXT_CHARS);
+          if (key && desc) {
+            relationships[key] = desc;
+          }
+        }
+      }
       return {
         ...rest,
         interests: lines(agent.interests),
         goals: lines(agent.goals),
-        ...(isV3 ? { initial_memories: lines(rawMemories) } : {}),
+        ...(isV3 ? { initial_memories: lines(rawMemories), relationships } : {}),
       };
     }) },
   };

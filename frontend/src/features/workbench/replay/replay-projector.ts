@@ -21,6 +21,7 @@ import type {
   RunStatus,
 } from '../../../api/simulation.ts';
 import { movePosition } from '../map-motion.ts';
+import { sanitizeDisplayEmoji } from '../map/overlay-helpers.ts';
 
 export const REPLAY_KEYFRAME_STRIDE = 250;
 export const REPLAY_FULL_CLIENT_EVENT_LIMIT = 20_000;
@@ -457,8 +458,8 @@ export function createDefaultReplayProjector(): ReplayProjectorRegistry {
       entry.activeActionType = 'TALK';
       entry.activeActionId = actionId;
       entry.agent.action = null;
-      entry.agent.emoji = asString(event.payload.emoji) ?? '💬';
-      entry.agent.activity_description = asString(event.payload.description);
+      entry.agent.emoji = sanitizeDisplayEmoji(asString(event.payload.emoji)) ?? '💬';
+      entry.agent.activity_description = null;
       if (targetId) {
         entry.activeConversation = {
           conversationId: convId,

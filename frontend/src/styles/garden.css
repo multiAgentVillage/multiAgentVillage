@@ -130,10 +130,14 @@ input::-webkit-datetime-edit {font:inherit}
 #experiment-name{max-width:570px}
 .setup-room .ant-form-item-label>label,.setup-room .public-activities summary,.config-summary summary{color:var(--gold);font-weight:400}
 .setup-room .public-activities details{border:0;padding:12px 0}
-.setup-room .activity-toolbar,.setup-room .roster-toolbar{
+.setup-room .activity-toolbar,.setup-room .roster-toolbar,.setup-room .relationship-toolbar{
   align-items:center;padding:8px 0 14px;border-bottom:2px solid #455c58;margin-bottom:12px;flex-wrap:wrap;
 }
-.setup-room .activity-toolbar strong,.setup-room .roster-toolbar strong{color:var(--cream);font-size:20px}
+.setup-room .activity-toolbar strong,.setup-room .roster-toolbar strong,.setup-room .relationship-toolbar strong{color:var(--cream);font-size:20px}
+.setup-room .relationship-section{margin:8px 0 22px}
+.setup-room .relationship-row{display:grid;grid-template-columns:minmax(180px,0.9fr) minmax(240px,1.5fr) auto;align-items:start;gap:12px}
+.setup-room .relationship-row .ant-form-item{margin-bottom:14px}
+.setup-room .relationship-actions{display:flex;align-items:center;gap:6px;margin-top:30px;flex-wrap:wrap}
 .setup-room .roster-toolbar-title{display:flex;align-items:baseline;gap:14px;flex-wrap:wrap}
 .setup-room .roster-toolbar-title small{color:#bbcfbc;font-size:16px}
 .setup-room .activity-add-btn{padding-inline:18px;min-height:42px}
@@ -469,7 +473,8 @@ input::-webkit-datetime-edit {font:inherit}
   .setup-room>header{gap:0;margin-bottom:12px}
   .setup-room>header .wood{font-size:16px;padding:6px 0}
   .setup-room h1{font-size:20px}
-  .setup-room :is(.clock-fields,.model-fields,.schedule-row){display:block}
+  .setup-room :is(.clock-fields,.model-fields,.schedule-row,.relationship-row){display:block}
+  .setup-room .relationship-actions{margin:0 0 14px}
   .setup-room .experiment-toolbar>*,.setup-room .config-actions .ant-btn{max-width:100%}
   .config-actions{gap:4px}.config-actions>span{width:100%;font-size:16px}
   .config-actions .ant-btn{padding-inline:6px}

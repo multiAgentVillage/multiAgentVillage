@@ -377,6 +377,40 @@ async def test_interrupted_intent_is_personal_and_not_a_promise(campus):
         memory, = [m for m in view.retrieved_memories if m.source_event_id == event.event_id]
         assert memory.content == f"{prefix}：「想问一下借书手续」"
     assert event.payload["message"] == "想问一下借书手续"
+    # Multi-turn history retains the TALK partner name and utterance snippet instead of generic placeholder.
+    assert any("想问一下借书手续" in turn_text and ctx.agent_name in turn_text for _, turn_text in sender.cognition.turns)
+    # Finish b's TALK action first, then completing a subsequent stationary WAIT retires the interruption banner.
+    scheduler = PostgresSchedulerSource(sessions)
+    await processor.advance_time(rid, 1500)
+    for due in await scheduler.due_actions(rid):
+        await scheduler.enqueue_completion(due)
+        assert (await processor.process_next(rid)).status == ProcessStatus.APPLIED
+    await propose(a, "WAIT", duration_ms=10000, activity_kind="study", activity_description="继续绘制河流水位图")
+    await processor.advance_time(rid, 10000)
+    for due in await scheduler.due_actions(rid):
+        await scheduler.enqueue_completion(due)
+        assert (await processor.process_next(rid)).status == ProcessStatus.APPLIED
+    after_done = await reader.load(rid, a)
+    assert after_done.cognition.interruption is None
+
+
+@pytest.mark.parametrize("campus", ["cognitive"], indirect=True)
+async def test_observation_notes_excluded_from_reflection_evidence(campus):
+    from sqlalchemy import insert as sa_insert
+    from app.infrastructure.postgres.models import Memory
+    sessions, rid, _, send, _ = campus
+    reader = PostgresRuleContextReader(sessions, llm_enabled=True)
+    async with sessions() as session:
+        aid = (await session.get(Run, rid)).config_snapshot["agents"][0]["agent_id"]
+    await send(CommandKind.PUBLISH_NOTICE, dict(content="校园讲座通知", recipient_agent_ids=[aid]))
+    ev = next(e for e in await events(sessions, rid) if e.type == "NoticePublished")
+    async with sessions.begin() as session:
+        await session.execute(sa_insert(Memory).values(
+            memory_id=f"obs-{rid}", run_id=rid, agent_id=aid, source_event_id=ev.event_id,
+            sim_time_ms=ev.sim_time_ms, importance=4, topics=["observation", "auditorium"],
+            content="在当前区域看到环境便签：我的私人学习计划"))
+    ctx = await reader.load(rid, aid)
+    assert all("observation" not in m.topics for m in ctx.cognition.evidence)
 
 
 @pytest.mark.parametrize("campus", ["cognitive_public"], indirect=True)

@@ -5,21 +5,21 @@ from app.domain.maps import MapSpot, load_map_manifest
 from app.domain.routine import wash_locations
 from app.domain.travel import distance, sector_distances
 
-_COMMON = """代入角色，根据当前校园时间、个人习惯、日常生活需要、已有安排和近期经历独立判断。消息和便签是他人说法。只输出 JSON 对象。
-绝对时间统一用 YYYY-MM-DDTHH:mm。日程按行动或出发时间填 at 或 after_minutes（从现在起的正整数分钟），二选一，另填 target_location_id、description、priority（high/normal/low）。"""
+_COMMON = """代入角色，按当前时空、习惯、日常生活需要、安排、周围同学与经历自然交流，只输出 JSON。
+绝对时间用 YYYY-MM-DDTHH:mm；约定日期对照【当前时空】写具体月日，勿照抄旧记忆的“明天/明晚”。日程填 at 或 after_minutes（正整数分钟）二选一，及 target_location_id、description、priority（high/normal/low）。"""
 _PLAN = """根据当前时间、个人习惯、日常生活需要、学习工作目标及已有约定，自主规划未来安排。输出 {"schedule_items":[]}，数组包含 0 至 20 个新增日程。"""
 _PUBLIC_PLAN = "校园活动均为一次性。日程只记录意向，target_location_id 填地点 ID。到场后再决定是否主持或参加。"
 _PUBLIC = """校园活动均为一次性。决定开始主持或参加（含听讲）必须用 JOIN_ACTIVITY，target 为活动 ID，须在指定地点。提前申请会转为等待，到时再决定。自由活动可单人参加。
 JOIN_ACTIVITY 仅主持人可附 message（公开正文≤160字），首次开讲必填，换行动会中断主持。"""
-_DECIDE = """新行动输出 action、target、summary、emoji、memory_refs。
-MOVE 的 target 为可达地点 ID，移动中可沿原目标前进或改道。
-TALK 的 target 为可搭话角色 ID，message 必须非空（≤{talk_limit}字），最后一句另加 end_conversation=true。对话中只可回复或 MOVE 离开。
+_DECIDE = """新行动输出 action、target、summary、emoji（仅1个表情如💬☕📖）、memory_refs。
+MOVE 的 target 为可达地点 ID，移动中可沿原目标或改道。
+TALK 的 target 为“可搭话”角色 ID，message 必须非空且自然口语（≤{talk_limit}字），遇熟人可主动搭话；开场或提问留给对方回复机会（end_conversation=false），道别或末轮设 end_conversation=true；默认私聊，aloud=true 时同区域清醒角色皆可听见。对话中只可回复或 MOVE 离开。
 WAIT {wait_scope}，target 为 null，期间位置不会改变。需要前往其他地点才能完成的行为，应先 MOVE，到达后再决定下一步行动。
-入睡（含午睡）须用 WAIT、activity_kind=sleep 并指定时长或截止，期间免打扰并错过日程。其余类别为 rest（保持清醒）、meal、wash、study、work、leisure、other。
-{join_rule}停留或参加时，activity_description 只写自己的实际行为，勿虚构他人回应、未获信息或未发生的活动。可用 location_note 留便签。
-时长用 duration_minutes（正整数）或 until（绝对截止）二选一，最长 24 小时，普通 WAIT 默认 30 分钟。
-{continue_rule}可附 schedule_updates 数组（≤10项），op 为 add、update 或 cancel，后两者须填 schedule_id。
-可用 memory_importance_updates 数组给新记忆标注 memory_id 和 importance（1–10）。"""
+入睡（含午睡）用 WAIT、activity_kind=sleep 并指定时长或截止，期间免打扰并错过日程；其余为 rest（保持清醒）、meal、wash、study、work、leisure、other。
+{join_rule}停留或参加时，activity_description 只写实际行为，勿虚构他人回应、未获信息或未发生的活动。
+时长用 duration_minutes 或 until（绝对截止）二选一，≤24小时，默认30分。
+{continue_rule}可附 schedule_updates（≤10项，op 为 add/update/cancel，后两者填 schedule_id）；答应有时间地点的邀约顺手 add 进日程。
+可用 memory_importance_updates 标注 memory_id 和 importance（1–10）。"""
 _CONTINUE = '保持当前动作和原截止仅输出 {"continue_current":true}，勿重发动作或时长。\n'
 
 
@@ -40,12 +40,17 @@ def _services(ctx, manifest, dt, available, *, planning):
 
     bed = ctx.initial_location_id or ""
     spot = manifest.spot(bed)
-    facilities = [("打餐台", "canteen-counter"), ("餐桌", "canteen-dining-tables")]
-    if spot and "bed" in spot.default_tags:
-        facilities.append(("个人住所", bed))
-    for label, key in facilities:
+    for label, key in (("打餐台", "canteen-counter"), ("餐桌", "canteen-dining-tables")):
         if key in available:
             result.append(f"{label} {available[key].name}({key})")
+    if spot and "bed" in spot.default_tags and bed in available:
+        if planning:
+            bed_hint = "入睡日程填此床位"
+        elif ctx.location_id == bed and not ctx.current_action:
+            bed_hint = "已到床位，入睡用 WAIT + activity_kind=sleep"
+        else:
+            bed_hint = "入睡须先 MOVE 到此床位，再 WAIT + activity_kind=sleep"
+        result.append(f"个人住所 {available[bed].name}({bed})，{bed_hint}")
     sinks = [key for key in wash_locations(bed) if key in available]
     if sinks:
         wash = ctx.location_id if ctx.location_id in sinks else sinks[0]
@@ -138,7 +143,7 @@ def campus_prompts(ctx: DecisionContext, *, planning: bool, shown=None) -> tuple
         zones.get(here.sector_id) if here else None, ctx.arena_name, ctx.location_name or "途中",
     )))
     sections = {
-        "当前时空": [(0, f"{c.format(now, weekday=True)} 今日余约{1440-dt.hour*60-dt.minute}分钟")],
+        "当前时空": [(0, f"{c.format(now, weekday=True)}（今天{dt.month}月{dt.day}日） 余约{1440-dt.hour*60-dt.minute}分钟")],
         "我的身份": [(0, f"{ctx.agent_name}({ctx.agent_id})"), (1, ctx.biography),
                      (2, "兴趣 " + "、".join(ctx.interests) + " 目标 " + "、".join(ctx.goals))],
         "当前位置": [(0, f"{location} {ctx.location_id or ''}")],
@@ -157,15 +162,19 @@ def campus_prompts(ctx: DecisionContext, *, planning: bool, shown=None) -> tuple
     if cxt := ctx.cognition:
         if prior := cxt.interruption:
             sections["被交谈打断的原任务"].append((1,
-                f"{c.format(prior.sim_time_ms)} 私聊打断了「{prior.content}」。这是当时正在做的事。"
-                "后续是否恢复或做完，须另看实际记录。"))
+                f"{c.format(prior.sim_time_ms)} 因交谈暂停了「{prior.content}」，可按当前情况决定继续做或先办别的事。"))
         for n in cxt.notes:
             sections["目标与判断"].append((
                 0 if n.due_ms is not None and n.due_ms <= now else 1 if n.kind in ("promise", "goal") else 3,
                 note_line(n, ctx)))
         sections["当前状态"].extend((1, text) for text in cxt.feedback)
     if ctx.relationships:
-        sections["我的身份"].append((5, "关系 " + "，".join(f"{k} {v}" for k, v in ctx.relationships.items())))
+        nearby_names = {p.agent_id: p.name for p in ctx.nearby_agents}
+        rel_items = [
+            f"{nearby_names[k]}({k}) {v}" if k in nearby_names else f"{k} {v}"
+            for k, v in ctx.relationships.items()
+        ]
+        sections["我的身份"].append((2, "关系 " + "，".join(rel_items)))
     act = ctx.ongoing_action or ctx.current_action
     if act:
         desc = ctx.ongoing_action.description if ctx.ongoing_action else f"前往 {act.to_location_id}"
@@ -174,7 +183,11 @@ def campus_prompts(ctx: DecisionContext, *, planning: bool, shown=None) -> tuple
     dialogue_refs = {}
     turn_numbers = {}
     if conv := ctx.active_conversation:
-        sections["当前对话"].append((1, f"与{conv.partner_name}({conv.partner_agent_id})对话 {conv.turn}/{conv.max_turns}"))
+        if conv.turn + 1 >= conv.max_turns:
+            turn_hint = "（本轮为末轮，回复后对话将自然结束，可顺带道别并设 end_conversation=true）"
+        else:
+            turn_hint = "（对方正等你回复；想继续聊请保持 end_conversation=false，仅在道别时设 true）"
+        sections["当前对话"].append((1, f"与{conv.partner_name}({conv.partner_agent_id})对话 第{conv.turn}/{conv.max_turns}轮{turn_hint}"))
         for number, turn in enumerate(conv.history, 1):
             trigger = False
             if turn.source_event_id:
@@ -233,9 +246,25 @@ def campus_prompts(ctx: DecisionContext, *, planning: bool, shown=None) -> tuple
             f"{a.name} {a.activity_id} {a.location_name}({a.location_id}) {identity} "
             f"{c.format(a.starts_at_ms)}~{c.format(a.ends_at_ms)} {state} {a.description or ''}"))
     environment = sections["周围环境"]
-    environment.extend((4, f"邻近 {p.name}({p.agent_id}) {p.status} {p.activity_description or ''}") for p in ctx.nearby_agents)
-    environment.extend((6, text) for text in ctx.arena_environment_info)
-    environment.extend((6, "便签 " + note) for note in ctx.nearby_notes[-6:])
+    for p in ctx.nearby_agents:
+        if p.hosting:
+            label, desc, prio = "主持中（不可搭话）", "", 4
+        elif p.status == "moving":
+            label, desc, prio = "移动中（不可搭话）", p.activity_description or "", 4
+        elif p.status == "talking":
+            label, desc, prio = "正与他人交谈（不可搭话）", p.activity_description or "", 4
+        else:
+            status_map = {"idle": "空闲", "waiting": "停留中", "in_activity": "参与活动中"}
+            label = f"{status_map.get(p.status, p.status)}（可搭话）"
+            desc, prio = p.activity_description or "", 2
+        rel = (
+            ctx.relationships.get(f"{p.name}({p.agent_id})")
+            or ctx.relationships.get(p.agent_id)
+            or ctx.relationships.get(p.name)
+        )
+        rel_tag = f"关系:{rel}" if rel else ""
+        environment.append((prio, " ".join(filter(None, (f"邻近 {p.name}({p.agent_id})", label, rel_tag, desc)))))
+    environment.extend((5, text) for text in ctx.arena_environment_info)
     if planning and manifest:
         matrix = sector_distances(ctx.map_id)
         rows = [zones[zone] + " " + " ".join(str(c.minutes(n*c.ms_per_tile)) if n is not None else "-"

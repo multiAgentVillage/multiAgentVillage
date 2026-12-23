@@ -174,3 +174,126 @@ def test_old_sources_are_not_watermarks_and_model_control_suffix_is_not_a_comman
     action = parse_llm_decision(json.dumps(dict(action="TALK", target="p",
         message="我再核对一下。end_conversation=true")), ctx).proposal
     assert action.message == "我再核对一下。" and not action.end_conversation
+
+
+def test_prompts_are_natural_and_non_defensive():
+    from app.cognition import continuity, host_speech
+    from app.domain.decisions import KnownActivityView
+    from app.stage10a_pair import pair
+
+    c = PersonalContext(
+        notes=(PersonalNote(item_id="p1", kind="promise", peer="p", text="中午食堂见", at_ms=100),),
+        evidence=(source(2), source(1)),
+        interruption=source(1),
+    )
+    ctx = context(sim_time_ms=500, cognition=c)
+    dec_req = build_decision_request(ctx)
+    comp_req, _, _ = compact_request(ctx)
+    a_cfg, _ = pair()
+
+    forbidden = ("说明来源及不确定性", "保留不确定性", "履行待核实", "亲历和转述", "必须有新信息")
+    for text in (continuity.GUIDE, dec_req.system_prompt, dec_req.prompt, comp_req.system_prompt,
+                 host_speech.SYSTEM, json.dumps(a_cfg, ensure_ascii=False)):
+        for phrase in forbidden:
+            assert phrase not in text
+    assert "自然" in dec_req.system_prompt and "可搭话" in dec_req.system_prompt
+    assert "不同时段" in comp_req.system_prompt
+    assert "明天/明晚" in comp_req.system_prompt
+    assert "schedule_updates（op=add）" in dec_req.system_prompt
+
+
+def test_promise_accepts_colloquial_confirmations_and_rejects_tentatives():
+    from app.cognition.continuity import personal_changes
+    ctx = context(cognition=PersonalContext(), retrieved_memories=(source(1),))
+    for phrase in (
+        "有空呀，9月8日晚上七点紫荆咖啡角我准时到！",
+        "9月8日19:00我记着呢，肯定去！",
+        "七点去！到时候见",
+    ):
+        action = SimpleNamespace(action="TALK", message=phrase, target="p")
+        raw = [dict(kind="promise", text=phrase[:12], at="2026-09-08T19:00")]
+        notes = personal_changes(ctx, action, raw, {"m1"})
+        assert len(notes) == 1 and notes[0].kind == "promise"
+    for phrase in (
+        "九月八号晚上七点有空吗？",
+        "我尽量七点去，不一定来得及",
+        "七点不能去，不好意思",
+    ):
+        action = SimpleNamespace(action="TALK", message=phrase, target="p")
+        raw = [dict(kind="promise", text=phrase[:10], at="2026-09-08T19:00")]
+        assert not personal_changes(ctx, action, raw, {"m1"})
+
+
+@pytest.mark.asyncio
+async def test_cognitive_talk_history_interruption_expiry_and_observation_filter():
+    from types import SimpleNamespace
+    from sqlalchemy.dialects import postgresql
+    from app.domain.events import EventType
+    from app.infrastructure.postgres import cognitive
+
+    compiled = []
+
+    def record_stmt(stmt):
+        c = stmt.compile(dialect=postgresql.dialect())
+        compiled.append((str(c), dict(c.params)))
+
+    class FakeSession:
+        def __init__(self, *, interruption=None, resolved_seq=None):
+            self.interruption = interruption
+            self.resolved_seq = resolved_seq
+            self.scalar_calls = 0
+
+        async def get(self, model, key):
+            return None
+
+        async def scalar(self, stmt):
+            record_stmt(stmt)
+            self.scalar_calls += 1
+            if self.scalar_calls == 1:
+                return self.interruption
+            if self.scalar_calls == 2 and self.interruption is not None:
+                return self.resolved_seq
+            return None
+
+        async def scalars(self, stmt):
+            record_stmt(stmt)
+            return SimpleNamespace(all=lambda: [])
+
+        async def execute(self, stmt):
+            record_stmt(stmt)
+            return SimpleNamespace(all=lambda: [])
+
+    cfg = default_v3_config("tsinghua17_hybrid")
+    a1, a2 = cfg["agents"][0], cfg["agents"][1]
+    run = SimpleNamespace(run_id="r1", last_seq=50, sim_time_ms=10_000, config_snapshot=cfg)
+
+    # 1. TALK DecisionRecorded projects partner name + utterance snippet instead of generic text
+    talk_event = SimpleNamespace(
+        run_id="r1", seq=10, event_id="ev-talk", sim_time_ms=1_000, causation_id="cmd-1",
+        type=EventType.DECISION_RECORDED,
+        payload={
+            "agent_id": a1["agent_id"], "action": "TALK", "target": a2["agent_id"],
+            "source": "model", "summary": "聊聊采光",
+            "message": "中午要不要一起去食堂顺便看看那几张建筑速写？",
+        },
+    )
+    sess = FakeSession()
+    await cognitive.project(sess, run, [talk_event])
+    assert any(
+        isinstance(val, dict) and f"对{a2['name']}说「中午要不要一起去食堂顺便看看那几张建筑速写？」" in val.get("text", "")
+        for _, params in compiled for val in params.values()
+    )
+
+    # 2. load_personal compiles observation exclusion + retires interruption on completion or >120 campus minutes
+    intr = SimpleNamespace(seq=12, event_id="ev-i", sim_time_ms=5_000, data={"ref": "m-i", "text": "整理笔记"})
+    res_active = await cognitive.load_personal(FakeSession(interruption=intr, resolved_seq=None), run, a1["agent_id"])
+    assert res_active.interruption is not None and res_active.interruption.content == "整理笔记"
+    assert any(["observation"] in params.values() for _, params in compiled)
+    assert any("ActionCompleted" in params.values() for _, params in compiled)
+
+    res_done = await cognitive.load_personal(FakeSession(interruption=intr, resolved_seq=20), run, a1["agent_id"])
+    assert res_done.interruption is None
+
+    later_run = SimpleNamespace(run_id="r1", last_seq=80, sim_time_ms=5_000 + 121_000, config_snapshot=cfg)
+    res_stale = await cognitive.load_personal(FakeSession(interruption=intr, resolved_seq=None), later_run, a1["agent_id"])
+    assert res_stale.interruption is None

@@ -4,6 +4,7 @@ from app.cognition.campus_prompts import campus_prompts
 from app.cognition.continuity import history, personal_changes
 from app.domain.activities import HOST_WAIT_MINUTES
 from app.domain.decisions import ActivityKind
+from app.domain.maps import load_map_manifest
 from dataclasses import dataclass
 import json
 import re
@@ -37,6 +38,23 @@ _PRIORITY_LABELS = {"high": "高", "normal": "中", "low": "低"}
 _VALID_PRIORITIES = ("high", "normal", "low")
 
 _FENCE_RE = re.compile(r"```(?:json)?\s*(.*?)\s*```", re.DOTALL | re.IGNORECASE)
+_EMOJI_BASE = (
+    r"(?:[\U0001F1E6-\U0001F1FF]{2}"
+    r"|[\U0001F300-\U0001FAFF\U0001F000-\U0001F0FF\u2600-\u27BF\u2300-\u23FF\u2B00-\u2BFF"
+    r"\u203C\u2049\u2122\u2139\u2194-\u2199\u21A9-\u21AA\u25AA-\u25AB\u25B6\u25C0\u25FB-\u25FE\u3030\u303D\u3297\u3299]"
+    r"\uFE0F?[\U0001F3FB-\U0001F3FF]?)"
+)
+_EMOJI_CLUSTER_RE = re.compile(rf"{_EMOJI_BASE}(?:\u200D{_EMOJI_BASE})*")
+_DEFAULT_WAIT_EMOJI: dict[str, str] = {
+    "sleep": "😴",
+    "rest": "🛋️",
+    "meal": "🍽️",
+    "wash": "🧼",
+    "study": "📖",
+    "work": "💻",
+    "leisure": "☕",
+    "other": "💭",
+}
 
 _PLAN_SYSTEM_PROMPT = """你是校园多智能体仿真中的日程规划模块。请完全代入该角色的人设、兴趣、目标、人际关系与最新记忆，为其接下来 1~5 分钟的校园生活规划 2~4 个有节奏、不同地点的后续日程块，避免反复原地停留或陷入单一话题死循环。
 
@@ -363,6 +381,17 @@ def _clean_text(value: object, max_chars: int) -> str | None:
     return stripped
 
 
+def _clean_emoji(value: object) -> str | None:
+    """Extract at most one valid pictographic emoji cluster; never pass prose/dialogue."""
+    if not isinstance(value, str):
+        return None
+    match = _EMOJI_CLUSTER_RE.search(value.strip())
+    if not match:
+        return None
+    glyph = match.group(0)
+    return glyph if len(glyph) <= MAX_EMOJI_CHARS else None
+
+
 def _parse_future_time_ms(entry: dict, sim_time_ms: int, clock=None) -> int | None:
     if clock:
         if ("at" in entry) == ("after_minutes" in entry):
@@ -593,18 +622,22 @@ def parse_llm_decision(raw_text: str, context: DecisionContext) -> ParsedLLMDeci
         raise InvalidModelOutput("conflicting message")
     # Core strict validation per action type
     open_location_ids = {loc.location_id for loc in context.known_locations if loc.is_open}
-    talkable_ids = {peer.agent_id for peer in context.nearby_agents if peer.status != "moving" and not peer.hosting}
+    talkable_ids = {
+        peer.agent_id for peer in context.nearby_agents
+        if peer.status not in ("moving", "talking") and not peer.hosting
+    }
     if context.active_conversation is not None:
         talkable_ids.add(context.active_conversation.partner_agent_id)
 
     message: str | None = None
     end_conversation = False
+    aloud = False
     conversation_id: str | None = None
     activity_description: str | None = None
     duration_ms: int | None = None
     deferred = None
     location_note: str | None = None
-    emoji = _clean_text(data.get("emoji"), MAX_EMOJI_CHARS)
+    emoji = _clean_emoji(data.get("emoji"))
 
     if action == ActionType.MOVE:
         if target is None or target not in open_location_ids:
@@ -627,6 +660,8 @@ def parse_llm_decision(raw_text: str, context: DecisionContext) -> ParsedLLMDeci
             raise InvalidModelOutput("TALK requires non-empty message")
         raw_end = data.get("end_conversation")
         end_conversation = bool(raw_end) if isinstance(raw_end, bool) else False
+        raw_aloud = data.get("aloud")
+        aloud = bool(raw_aloud) if isinstance(raw_aloud, bool) else False
         if context.active_conversation is not None and context.active_conversation.partner_agent_id == target:
             if context.active_conversation.turn >= context.dialogue_max_turns:
                 raise InvalidModelOutput("dialogue turn limit already reached")
@@ -634,6 +669,9 @@ def parse_llm_decision(raw_text: str, context: DecisionContext) -> ParsedLLMDeci
             if context.active_conversation.turn + 1 >= context.dialogue_max_turns:
                 end_conversation = True
         else:
+            if clock and context.dialogue_max_turns > 1:
+                # Opening turn of a campus conversation always leaves room for the recipient to reply.
+                end_conversation = False
             raw_conv = data.get("conversation_id")
             if not context.cognition and isinstance(raw_conv, str) and raw_conv.strip() and len(raw_conv.strip()) <= 128:
                 conversation_id = raw_conv.strip()
@@ -649,7 +687,7 @@ def parse_llm_decision(raw_text: str, context: DecisionContext) -> ParsedLLMDeci
             duration_ms = max(MIN_WAIT_DURATION_MS, min(MAX_WAIT_DURATION_MS, raw_dur))
         else:
             duration_ms = DEFAULT_MODEL_WAIT_DURATION_MS
-        if context.location_id is not None:
+        if not clock and context.location_id is not None:
             location_note = _clean_text(data.get("location_note"), MAX_LOCATION_NOTE_CHARS)
 
     elif action == ActionType.JOIN_ACTIVITY:
@@ -693,7 +731,7 @@ def parse_llm_decision(raw_text: str, context: DecisionContext) -> ParsedLLMDeci
         raw_dur = data.get("duration_ms")
         if isinstance(raw_dur, int) and not isinstance(raw_dur, bool) and raw_dur > 0:
             duration_ms = max(MIN_WAIT_DURATION_MS, min(MAX_WAIT_DURATION_MS, raw_dur))
-        if context.location_id is not None:
+        if not clock and context.location_id is not None:
             location_note = _clean_text(data.get("location_note"), MAX_LOCATION_NOTE_CHARS)
 
     kind = until = None
@@ -728,9 +766,25 @@ def parse_llm_decision(raw_text: str, context: DecisionContext) -> ParsedLLMDeci
             raise InvalidModelOutput("sleep requires an explicit duration")
         elif kind and not continuing:
             duration_ms = clock.duration(30)
+        if kind == "sleep" and not continuing:
+            sleep_ms = (until - context.sim_time_ms) if until is not None else (duration_ms or 0)
+            bed = context.initial_location_id
+            if (
+                context.map_id == "tsinghua-grid-v1"
+                and isinstance(bed, str)
+                and bed
+                and context.location_id != bed
+                and sleep_ms > clock.duration(60)
+                and any(loc.location_id == bed and loc.is_open for loc in context.known_locations)
+            ):
+                bed_spot = load_map_manifest(context.map_id).spot(bed)
+                if bed_spot and "bed" in bed_spot.default_tags:
+                    raise InvalidModelOutput("long sleep requires own bed")
         if continuing:
             kind = None
             location_note = None
+        elif action == ActionType.WAIT and emoji is None:
+            emoji = _DEFAULT_WAIT_EMOJI.get(kind or "other", "💭")
 
     # Tolerant metadata normalization
     allowed_memory_ids = {mem.memory_id for mem in context.retrieved_memories}
@@ -771,6 +825,7 @@ def parse_llm_decision(raw_text: str, context: DecisionContext) -> ParsedLLMDeci
         memory_refs=tuple(memory_refs),
         message=message,
         end_conversation=end_conversation,
+        aloud=aloud,
         conversation_id=conversation_id,
         activity_description=activity_description,
         emoji=emoji,

@@ -2,6 +2,21 @@ import type { ResolvedAgentPose, SpeechBubbleModel } from './types.ts';
 
 const ACTIVITY_BADGE_MAX_UNITS = 10;
 export const TOOLTIP_FLIP_TOP_THRESHOLD_PX = 96;
+const DISPLAY_EMOJI_RE =
+  /(?:[\u{1F1E6}-\u{1F1FF}]{2}|\p{Extended_Pictographic}(?:\uFE0F|\p{Emoji_Modifier})?(?:\u200D\p{Extended_Pictographic}(?:\uFE0F|\p{Emoji_Modifier})?)*)/u;
+
+/**
+ * Extracts at most one valid pictographic emoji cluster for overhead badges and speech bubbles.
+ * Strips prose/dialogue text (including from historical archived runs) while preserving '◈'.
+ */
+export function sanitizeDisplayEmoji(raw: string | null | undefined): string | null {
+  if (typeof raw !== 'string') return null;
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  if (trimmed === '◈') return '◈';
+  const match = DISPLAY_EMOJI_RE.exec(trimmed);
+  return match ? match[0] : null;
+}
 
 export function resolveTooltipPlacement(screenY: number): 'top' | 'bottom' {
   return screenY < TOOLTIP_FLIP_TOP_THRESHOLD_PX ? 'bottom' : 'top';

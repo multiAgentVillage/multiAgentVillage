@@ -28,6 +28,7 @@ _DETAILS = {
     "cannot WAIT while moving": "wait_while_moving",
     "dialogue turn limit": "turn_limit",
     "TALK requires": "talk_missing_message",
+    "long sleep requires own bed": "sleep_outside_bed",
     "missing schedule_items": "schedule_items_type",
     "no valid schedule items": "schedule_items_invalid",
     "missing speech field": "speech_missing_message",
@@ -39,7 +40,7 @@ _DETAILS = {
     "model output does not contain": "no_json",
 }
 _FIELDS = (
-    "action", "target", "continue_current", "message", "end_conversation", "activity_kind",
+    "action", "target", "continue_current", "message", "end_conversation", "aloud", "activity_kind",
     "duration_ms", "duration_minutes", "until", "activity_description", "location_note",
     "schedule_items", "schedule_updates", "memory_importance_updates", "activity_id",
     "target_location_id", "target_agent_id", "action_type", "emoji",

@@ -151,9 +151,15 @@ async def ensure_event_memories(
         conv_id = event.payload.get("conversation_id")
         if not (isinstance(from_id, str) and isinstance(to_id, str) and isinstance(message, str) and message.strip()):
             return 0
+        raw_overheard = event.payload.get("overheard_agent_ids") or ()
+        overheard_ids = tuple(dict.fromkeys(
+            aid for aid in raw_overheard
+            if isinstance(aid, str) and aid and aid not in (from_id, to_id)
+        ))
+        lookup_ids = (from_id, to_id, *overheard_ids)
         actual_agents = set((await session.scalars(
             select(AgentState.agent_id).where(
-                AgentState.run_id == event.run_id, AgentState.agent_id.in_((from_id, to_id)),
+                AgentState.run_id == event.run_id, AgentState.agent_id.in_(lookup_ids),
             ),
         )).all())
         from_name = profiles.get(from_id, {}).get("name", from_id)
@@ -175,6 +181,20 @@ async def ensure_event_memories(
                 "content": text,
                 "importance": 7,
                 "topics": ["dialogue", other_id, *conv_topic],
+            })
+        for agent_id in overheard_ids:
+            if agent_id not in actual_agents:
+                continue
+            memory_id = "mem-" + str(uuid5(NAMESPACE_URL, f"{event.event_id}:{agent_id}:overheard"))
+            rows.append({
+                "memory_id": memory_id,
+                "run_id": event.run_id,
+                "agent_id": agent_id,
+                "source_event_id": event.event_id,
+                "sim_time_ms": event.sim_time_ms,
+                "content": f"在同区域听到{from_name}当众对{to_name}说：「{message.strip()}」",
+                "importance": 6,
+                "topics": ["dialogue", from_id, "aloud", *conv_topic],
             })
 
     elif event.type == EventType.AGENT_OBSERVED:

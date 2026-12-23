@@ -28,6 +28,7 @@ class PerceptionService:
             participants = [
                 event.payload.get("from_agent_id"),
                 event.payload.get("to_agent_id"),
+                *(event.payload.get("overheard_agent_ids") or ()),
             ]
             valid = [aid for aid in participants if isinstance(aid, str) and aid]
             return tuple(dict.fromkeys(valid))

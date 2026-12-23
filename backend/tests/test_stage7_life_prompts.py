@@ -100,7 +100,8 @@ def test_compact_action_rules_and_continuation_example(action):
     system = build_decision_request(ctx).system_prompt
     assert system.count("YYYY-MM-DDTHH:mm") == 1 and "until（绝对截止）二选一" in system
     assert "activity_kind=sleep" in system and "message 必须非空" in system
-    assert "最后一句另加 end_conversation=true" in system
+    assert "留给对方回复机会" in system and "end_conversation=true" in system
+    assert "location_note" not in system
     assert "勿虚构他人回应、未获信息或未发生的活动" in system
     assert "continue_current" not in system
     ctx = lecture(sim_time_ms=190000, ongoing_action=dict(
@@ -267,3 +268,201 @@ def test_reading_order_and_budget(limit):
         # At 880 the system protocol and mandatory facts leave room for fewer than four.
         if idx < (1 if limit == 880 else 4) or memory.memory_id in small.prompt:
             assert memory.content in small.prompt
+
+
+def test_campus_static_env_kept_dynamic_notes_disabled_and_dialogue_guards():
+    from app.domain.decisions import ActiveConversationView, NearbyAgentView
+    from app.ports.model_gateway import InvalidModelOutput
+    peers = (
+        NearbyAgentView(agent_id="p-idle", name="王悦", status="idle", distance_tiles=1.0),
+        NearbyAgentView(agent_id="p-talk", name="李沐", status="talking", distance_tiles=1.5),
+        NearbyAgentView(agent_id="p-move", name="赵航", status="moving", distance_tiles=2.0),
+        NearbyAgentView(agent_id="p-host", name="林夏", status="in_activity",
+                        activity_description="正在主持，不可搭话", distance_tiles=2.0, hosting=True),
+    )
+    ctx = lecture(sim_time_ms=190000, nearby_agents=peers,
+                  arena_environment_info=("[老馆公告栏] 秋季借阅开放至 22:00",),
+                  nearby_notes=("[大礼堂] 赵航私人计划：等会回老馆",))
+    prompt = build_decision_request(ctx).prompt
+    assert "[老馆公告栏] 秋季借阅开放至 22:00" in prompt
+    assert "赵航私人计划" not in prompt and "便签 " not in prompt
+    assert "王悦(p-idle) 空闲（可搭话）" in prompt
+    assert "李沐(p-talk) 正与他人交谈（不可搭话）" in prompt
+    assert "赵航(p-move) 移动中（不可搭话）" in prompt
+    assert "林夏(p-host) 主持中（不可搭话）" in prompt and prompt.count("不可搭话") == 3
+
+    # Campus clock silently ignores agent-emitted location_note on WAIT & JOIN_ACTIVITY
+    wait_p = parse_llm_decision(json.dumps(dict(
+        action="WAIT", activity_kind="study", duration_minutes=20, location_note="我的私人待办")), ctx).proposal
+    assert wait_p.location_note is None
+    join_p = parse_llm_decision(json.dumps(dict(
+        action="JOIN_ACTIVITY", target="a", location_note="活动私人待办")), ctx).proposal
+    assert join_p.location_note is None
+
+    # Turn 1 shields against accidental end_conversation=true so recipient gets a reply turn
+    open_talk = parse_llm_decision(json.dumps(dict(
+        action="TALK", target="p-idle", message="你也来听讲座啦？", end_conversation=True)), ctx).proposal
+    assert open_talk.end_conversation is False
+
+    # Talking peer is rejected at parser level (unless active conversation partner)
+    with pytest.raises(InvalidModelOutput):
+        parse_llm_decision(json.dumps(dict(action="TALK", target="p-talk", message="插句话")), ctx)
+
+    # Turn 2+ preserves explicit end_conversation=true
+    conv = ActiveConversationView(conversation_id="c1", partner_agent_id="p-talk", partner_name="李沐", turn=2, max_turns=4)
+    in_conv = ctx.model_copy(update={"active_conversation": conv})
+    assert "对方正等你回复" in build_decision_request(in_conv).prompt
+    bye = parse_llm_decision(json.dumps(dict(
+        action="TALK", target="p-talk", message="那回见啦！", end_conversation=True)), in_conv).proposal
+    assert bye.end_conversation is True
+
+
+def test_relationships_prompt_priority_nearby_annotation_and_validation():
+    from app.domain.decisions import NearbyAgentView
+    peers = (
+        NearbyAgentView(agent_id="agent-wy", name="王悦", status="waiting",
+                        activity_description="画速写", distance_tiles=1.5),
+        NearbyAgentView(agent_id="agent-gz", name="顾泽", status="idle", distance_tiles=2.0),
+        NearbyAgentView(agent_id="agent-zh", name="赵航", status="idle", distance_tiles=3.0),
+    )
+    # Supports resolved '姓名(agent_id)', bare agent_id, legacy Chinese name, and external key
+    rels = {
+        "王悦(agent-wy)": "301 室友兼摄影搭档",
+        "agent-gz": "校刊副主编",
+        "赵航": "同楼同学",
+        "校外导师": "摄影指导",
+    }
+    ctx = lecture(sim_time_ms=190000, nearby_agents=peers, relationships=rels)
+    prompt = build_decision_request(ctx).prompt
+    assert "关系 王悦(agent-wy) 301 室友兼摄影搭档，顾泽(agent-gz) 校刊副主编，赵航 同楼同学，校外导师 摄影指导" in prompt
+    assert "邻近 王悦(agent-wy) 停留中（可搭话） 关系:301 室友兼摄影搭档 画速写" in prompt
+    assert "邻近 顾泽(agent-gz) 空闲（可搭话） 关系:校刊副主编" in prompt
+    assert "邻近 赵航(agent-zh) 空闲（可搭话） 关系:同楼同学" in prompt
+
+    # Validation enforces max 20 relationships and non-blank descriptions
+    cfg = default_v3_config("tsinghua17_hybrid")
+    cfg["agents"][0]["relationships"] = {"peer-1": "   "}
+    with pytest.raises(ConfigurationError):
+        validate_config(cfg)
+    cfg["agents"][0]["relationships"] = {f"peer-{i}": "同学" for i in range(21)}
+    with pytest.raises(ConfigurationError):
+        validate_config(cfg)
+    cfg["agents"][0]["relationships"] = {f"peer-{i}": "同学" for i in range(20)}
+    assert len(validate_config(cfg)["agents"][0]["relationships"]) == 20
+
+
+def test_aloud_talk_is_objective_bed_sleep_guarded_and_dates_explicit():
+    from app.cognition.output_diagnostics import describe_output
+    from app.domain.decisions import NearbyAgentView
+    from app.ports.model_gateway import InvalidModelOutput
+
+    manifest = load_map_manifest("tsinghua-grid-v1")
+    desk = manifest.spot("dorm-301-desk")
+    desk_slot = desk.effective_slots()[0]
+    bed = manifest.spot("dorm-301-beds")
+    bed_slot = bed.effective_slots()[0]
+    peer = NearbyAgentView(agent_id="p-idle", name="王悦", status="idle", distance_tiles=1.5)
+
+    away_ctx = campus(
+        initial_location_id="dorm-301-beds",
+        location_id="dorm-301-desk",
+        location_name=desk.name,
+        tile=(desk_slot.x, desk_slot.y),
+        sim_time_ms=1440_000,  # 2026-09-08T06:00
+        nearby_agents=(peer,),
+    )
+    dec = build_decision_request(away_ctx)
+    plan = build_plan_request(away_ctx)
+
+    # Objective aloud field description with zero scenario-specific birthday hints
+    assert "aloud=true" in dec.system_prompt and "同区域清醒角色皆可听见" in dec.system_prompt
+    for forbidden in ("生日", "派对", "庆生", "惊喜", "寿星"):
+        assert forbidden not in dec.system_prompt and forbidden not in plan.system_prompt
+    assert "（今天9月8日）" in dec.prompt
+    assert "答应有时间地点的邀约顺手 add 进日程" in dec.system_prompt
+    assert "明天/明晚" in dec.system_prompt
+
+    # Bed guidance matches washroom pattern across planning / away / at-bed states
+    assert "dorm-301-beds)，入睡日程填此床位" in plan.prompt
+    assert "dorm-301-beds)，入睡须先 MOVE 到此床位" in dec.prompt
+    at_bed_ctx = campus(
+        initial_location_id="dorm-301-beds",
+        location_id="dorm-301-beds",
+        location_name=bed.name,
+        tile=(bed_slot.x, bed_slot.y),
+    )
+    assert "已到床位，入睡用 WAIT + activity_kind=sleep" in build_decision_request(at_bed_ctx).prompt
+
+    # TALK aloud boolean parsing (default False, explicit True preserved)
+    priv = parse_llm_decision(json.dumps(dict(action="TALK", target="p-idle", message="私下聊一句")), away_ctx).proposal
+    assert priv.aloud is False
+    pub = parse_llm_decision(json.dumps(dict(action="TALK", target="p-idle", message="大家听我说", aloud=True)), away_ctx).proposal
+    assert pub.aloud is True
+
+    # Non-bed long sleep (>60m) is rejected & classified, while short nap (<=60m) and own-bed long sleep pass
+    bad_raw = json.dumps(dict(action="WAIT", activity_kind="sleep", duration_minutes=420))
+    with pytest.raises(InvalidModelOutput, match="long sleep requires own bed") as exc_info:
+        parse_llm_decision(bad_raw, away_ctx)
+    info, sample = describe_output(away_ctx, "decide", exc_info.value, bad_raw, "invalid_model_output")
+    assert info["detail"] == "sleep_outside_bed" and sample["activity_kind"] == "sleep"
+
+    nap = parse_llm_decision(json.dumps(dict(action="WAIT", activity_kind="sleep", duration_minutes=45)), away_ctx).proposal
+    assert nap.activity_kind == "sleep"
+    bed_sleep = parse_llm_decision(bad_raw, at_bed_ctx).proposal
+    assert bed_sleep.activity_kind == "sleep"
+
+
+def test_emoji_sanitization_default_fallbacks_and_talk_badge_isolation():
+    from types import SimpleNamespace
+    from app.application.replay_service import _agent_view as replay_agent_view
+    from app.domain.decisions import NearbyAgentView
+    from app.domain.replay_projector import ReplayWorldState
+    from app.infrastructure.postgres.workbench import agent_view
+
+    peer = NearbyAgentView(agent_id="p-idle", name="王悦", status="idle", distance_tiles=1.5)
+    ctx = campus(nearby_agents=(peer,))
+    assert "emoji（仅1个表情如💬☕📖）" in build_decision_request(ctx).system_prompt
+
+    # 1. Pure dialogue text in emoji is stripped (TALK -> None so CampusWorld defaults to 💬; MOVE -> None)
+    talk_prose = parse_llm_decision(json.dumps(dict(
+        action="TALK", target="p-idle", message="9月8日七点见！", emoji="好的七点咖啡角见",
+    )), ctx).proposal
+    assert talk_prose.emoji is None
+
+    # 2. Mixed emoji + dialogue extracts only the single leading emoji cluster; multi-emoji trims to one
+    talk_mixed = parse_llm_decision(json.dumps(dict(
+        action="TALK", target="p-idle", message="生日快乐", emoji="🎉生日快乐🎂",
+    )), ctx).proposal
+    assert talk_mixed.emoji == "🎉"
+    zwj = parse_llm_decision(json.dumps(dict(
+        action="WAIT", activity_kind="work", duration_minutes=20, emoji="🧑‍💻",
+    )), ctx).proposal
+    assert zwj.emoji == "🧑‍💻"
+
+    # 3. WAIT under campus_clock falls back to an activity_kind default icon when emoji is prose or omitted
+    wait_prose = parse_llm_decision(json.dumps(dict(
+        action="WAIT", activity_kind="study", duration_minutes=20, emoji="正在认真复习高数",
+    )), ctx).proposal
+    assert wait_prose.emoji == "📖"
+    wait_empty = parse_llm_decision(json.dumps(dict(
+        action="WAIT", activity_kind="leisure", duration_minutes=20,
+    )), ctx).proposal
+    assert wait_empty.emoji == "☕"
+
+    # 4. Live agent_view & replay_service never leak TALK message text into activity_description
+    talk_row = SimpleNamespace(
+        agent_id="li-mu", location_id="dorm-302-beds", position={"x": 10, "y": 20, "arena_id": "a"},
+        action_id="act-1", action_type="TALK",
+        action_payload={"emoji": "💬", "description": "9月8日晚上七点咖啡角见", "arena_id": "a"},
+        action_started_at_ms=0, action_ends_at_ms=1500, plan_version=1, plan={}, state={}, activity_id=None,
+    )
+    view = agent_view(talk_row, {"agent_id": "li-mu", "name": "李沐"}, None, {}, 500, rule_enabled=True, campus=True)
+    assert view.emoji == "💬" and view.activity_description is None
+
+    replay_state = ReplayWorldState.from_config_snapshot("r1", default_v3_config("tsinghua17_hybrid"))
+    ag = replay_state.agents["li-mu"]
+    ag.action_id = "act-1"
+    ag.action_type = "TALK"
+    ag.action_payload = {"emoji": "💬", "description": "9月8日晚上七点咖啡角见", "arena_id": "a"}
+    rview = replay_agent_view(replay_state, ag, {"agent_id": "li-mu", "name": "李沐"}, {}, 500, rule_enabled=True)
+    assert rview.emoji == "💬" and rview.activity_description is None

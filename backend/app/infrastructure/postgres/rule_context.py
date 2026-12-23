@@ -126,7 +126,7 @@ def _partner_display_name(
 
 def _build_trigger_summary(
     trigger_type: str | None,
-    payload: dict | None,
+    payload: Mapping | None,
     profiles: dict[str, dict],
     locations_by_id: dict[str, LocationState],
     *,
@@ -135,7 +135,7 @@ def _build_trigger_summary(
 ) -> str | None:
     if not trigger_type:
         return None
-    data = payload if isinstance(payload, dict) else {}
+    data = payload if isinstance(payload, Mapping) else {}
     if trigger_type == "ActionStarted" and data.get("activity_transition"):
         transition = "正式开场" if data["activity_transition"] == "opening" else "恢复"
         return f"区域内活动 {data['activity_id']} 已{transition}，可自由选择参加或继续原行动"
@@ -157,6 +157,13 @@ def _build_trigger_summary(
         return "计划日程已到点，请结合后续日程与当前状态决定下一步行动"
     if trigger_type == "MessageDelivered":
         speaker = profiles.get(str(data.get("from_agent_id", "")), {}).get("name", data.get("from_agent_id", "同伴"))
+        if (
+            actor_id is not None
+            and actor_id not in (data.get("from_agent_id"), data.get("to_agent_id"))
+            and actor_id in (data.get("overheard_agent_ids") or ())
+        ):
+            target = profiles.get(str(data.get("to_agent_id", "")), {}).get("name", data.get("to_agent_id", "同伴"))
+            return f"在同区域听到{speaker}当众对{target}说：{data.get('message', '')}"
         return f"收到{speaker}发来的消息：{data.get('message', '')}"
     if trigger_type == "NoticePublished":
         return f"收到校园通知：{data.get('content', '')}"
@@ -328,7 +335,11 @@ class PostgresRuleContextReader:
                     if (trigger_record.run_id != run_id or trigger_record.seq > run.last_seq
                             or trigger_record.sim_time_ms > run.sim_time_ms
                             or (trigger_record.type == "MessageDelivered"
-                                and agent_id not in (data.get("from_agent_id"), data.get("to_agent_id")))
+                                and agent_id not in (
+                                    data.get("from_agent_id"),
+                                    data.get("to_agent_id"),
+                                    *(data.get("overheard_agent_ids") or ()),
+                                ))
                             or (trigger_record.type == "NoticePublished" and agent_id not in (
                                 data.get("perceived_agent_ids", data.get("recipient_agent_ids") or [agent_id]) or []))):
                         trigger_record = None
@@ -632,10 +643,24 @@ class PostgresRuleContextReader:
             )
             snapshot_interests = tuple(str(i) for i in profile.get("interests", ()))
             snapshot_goals = tuple(str(g) for g in profile.get("goals", ()))
+            by_name: dict[str, list[str]] = {}
+            for pid, prof in profiles.items():
+                pname = str(prof.get("name", "")).strip()
+                if pname:
+                    by_name.setdefault(pname, []).append(pid)
             raw_rels = profile.get("relationships") or {}
-            snapshot_relationships = {
-                str(k): str(v) for k, v in raw_rels.items() if isinstance(k, str) and isinstance(v, str)
-            }
+            snapshot_relationships: dict[str, str] = {}
+            for k, v in raw_rels.items():
+                if not (isinstance(k, str) and isinstance(v, str) and v.strip()):
+                    continue
+                if k in profiles:
+                    label = f"{profiles[k].get('name', k)}({k})"
+                elif len(by_name.get(k, ())) == 1:
+                    tid = by_name[k][0]
+                    label = f"{k}({tid})"
+                else:
+                    label = k
+                snapshot_relationships[label] = v.strip()
             snapshot_bio = str(profile.get("biography", ""))
             snapshot_name = str(profile.get("name", agent_id))
 
@@ -652,7 +677,7 @@ class PostgresRuleContextReader:
                              if cognition else trigger_summary),
             conversation_snippet=conv_snippet,
             nearby_agent_names=[a.name for a in nearby_agents],
-            nearby_notes=nearby_notes,
+            nearby_notes=() if clock else nearby_notes,
             goals=(*(n.text for n in cognition.notes[:2]), *snapshot_goals) if cognition else snapshot_goals,
             interests=snapshot_interests,
         )

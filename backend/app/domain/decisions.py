@@ -276,6 +276,7 @@ class ActionProposal(ContractModel):
     # --- v3 optional fields (defaults preserve full W2 compatibility) ---
     message: StrictStr | None = None
     end_conversation: StrictBool = False
+    aloud: StrictBool = False
     speech_outcome: StrictStr | None = None
     # Proposal-only provenance for rechecking admission. Never part of a running WAIT.
     deferred_join: Identifier | None = None

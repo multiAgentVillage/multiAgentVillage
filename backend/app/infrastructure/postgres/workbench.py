@@ -151,7 +151,8 @@ def agent_view(row: AgentState, profile: dict, location: LocationState | None,
             emoji = row.action_payload.get("emoji")
         elif row.action_id is not None and row.action_type in ("TALK", "WAIT", "JOIN_ACTIVITY"):
             emoji = row.action_payload.get("emoji")
-            activity_description = row.action_payload.get("description")
+            if row.action_type != "TALK":
+                activity_description = row.action_payload.get("description")
             if arena_id is None:
                 arena_id = row.action_payload.get("arena_id")
     tier = profile.get("tier", "core")

@@ -189,3 +189,14 @@ test('public speech uses an exact 10s window, with selection before public befor
   assert.equal(first(11000).agentId,'c');
   assert.equal(first(14000),undefined);
 });
+
+test('extractSpeechBubbles strips dialogue prose mistakenly stored in legacy emoji fields', () => {
+  const agents = [makeAgent('a1', '李沐', 100, 100), makeAgent('a2', '王悦', 120, 100)];
+  const events = [
+    makeMessageEvent(1, 'a1', 'a2', '晚上七点咖啡角见！', 5000, '晚上七点咖啡角见'),
+    makeMessageEvent(2, 'a2', 'a1', '好呀！', 5100, '☕好呀'),
+  ];
+  const bubbles = extractSpeechBubbles(events, agents, 5200);
+  assert.equal(bubbles.find((b) => b.agentId === 'a1')?.emoji, null);
+  assert.equal(bubbles.find((b) => b.agentId === 'a2')?.emoji, '☕');
+});

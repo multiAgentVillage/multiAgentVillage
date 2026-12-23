@@ -7,7 +7,10 @@ import {
   experimentInput,
   makeDraft,
   maxAgentsForConfig,
+  MAX_RELATIONSHIPS_PER_AGENT,
+  nextRelationshipRowKey,
   removeAgentFromDraft,
+  syncRelationshipToPeer,
 } from '../src/features/workbench/experiment-draft.ts';
 import type { CampusConfig, CampusConfigV3 } from '../src/api/experiments.ts';
 
@@ -76,13 +79,108 @@ test('v3 roster helpers enforce Tsinghua 18-agent cap, pick open beds and unused
   assert.ok(removed);
   assert.equal(removed.nextDraft.agents.length, 1);
   assert.equal(removed.nextDraft.agents[0].agent_id, 'a2');
-  assert.equal('a1' in (removed.nextDraft.agents[0].relationships ?? {}), false);
+  assert.deepEqual(removed.nextDraft.agents[0].relationships, []);
   assert.deepEqual(removed.reassignedActivities, ['学术茶话会']);
   assert.equal(removed.fallbackHostName, '乙');
   assert.equal((removed.nextDraft.config as CampusConfigV3).activities[0].host_agent_id, 'a2');
 
   // Cannot remove the last remaining agent
   assert.equal(removeAgentFromDraft(removed.nextDraft, 0), null);
+});
+
+test('v3 relationship editor helpers normalize legacy names, sync bidirectionally, clean up deletes, and enforce caps', () => {
+  const cfg = {
+    name: '清华园',
+    schema_version: 3,
+    map_id: 'tsinghua-grid-v1',
+    simulation_mode: 'hybrid',
+    locations: [{ location_id: 'dorm-301-beds', name: '301床位', position: { x: 0, y: 0 }, capacity: null }],
+    activities: [],
+    agents: [
+      {
+        agent_id: 'a1', name: '李沐', biography: 'b', interests: ['读'], goals: ['学'],
+        initial_location_id: 'dorm-301-beds', schedule: [], tier: 'core', sprite_key: 'student-1',
+        initial_memories: [], relationships: { '王悦': '301室友', '校外导师': '毕设指导' },
+      },
+      {
+        agent_id: 'a2', name: '王悦', biography: 'b', interests: ['画'], goals: ['写生'],
+        initial_location_id: 'dorm-301-beds', schedule: [], tier: 'core', sprite_key: 'student-2',
+        initial_memories: [], relationships: {},
+      },
+      {
+        agent_id: 'a3', name: '顾泽', biography: 'b', interests: ['写'], goals: ['约稿'],
+        initial_location_id: 'dorm-301-beds', schedule: [], tier: 'core', sprite_key: 'student-3',
+        initial_memories: [], relationships: { '李沐': '校报搭档' },
+      },
+    ],
+  } as unknown as CampusConfigV3;
+
+  // Legacy Chinese name '王悦' normalizes to agent_id 'a2'; external key '校外导师' is preserved.
+  const draft = makeDraft(cfg, '清华园');
+  assert.deepEqual(
+    draft.agents[0].relationships.map(({ target, description }) => ({ target, description })),
+    [{ target: 'a2', description: '301室友' }, { target: '校外导师', description: '毕设指导' }],
+  );
+
+  // One-click sync adds reverse entry on 王悦 targeting a1, then updates when synced again.
+  const synced1 = syncRelationshipToPeer(draft, 0, 'a2', '301室友');
+  assert.equal(synced1.status, 'added');
+  assert.equal(synced1.peerName, '王悦');
+  assert.deepEqual(
+    synced1.nextDraft.agents[1].relationships.map(({ target, description }) => ({ target, description })),
+    [{ target: 'a1', description: '301室友' }],
+  );
+  const synced2 = syncRelationshipToPeer(synced1.nextDraft, 0, 'a2', '301室友与采风搭档');
+  assert.equal(synced2.status, 'updated');
+  assert.equal(synced2.nextDraft.agents[1].relationships[0].description, '301室友与采风搭档');
+
+  // External / blank descriptions cannot sync.
+  assert.equal(syncRelationshipToPeer(synced2.nextDraft, 0, '校外导师', '毕设指导').status, 'invalid');
+  assert.equal(syncRelationshipToPeer(synced2.nextDraft, 0, 'a2', '   ').status, 'invalid');
+
+  // Serialization drops empty rows, trims descriptions, and respects 20-item cap.
+  const withBlank = {
+    ...synced2.nextDraft,
+    agents: synced2.nextDraft.agents.map((a, idx) => idx === 0
+      ? { ...a, relationships: [...a.relationships, { key: nextRelationshipRowKey(), target: 'a3', description: '   ' }] }
+      : a),
+  };
+  const payload = experimentInput(withBlank).config as CampusConfigV3;
+  assert.deepEqual(payload.agents[0].relationships, { a2: '301室友', '校外导师': '毕设指导' });
+  assert.deepEqual(payload.agents[1].relationships, { a1: '301室友与采风搭档' });
+
+  // Deleting 李沐 cleans up BOTH agent_id-keyed (on 王悦) and legacy-name-keyed (on 顾泽) references.
+  const withLegacyNameOnThird = {
+    ...synced2.nextDraft,
+    agents: synced2.nextDraft.agents.map((a, idx) => idx === 2
+      ? { ...a, relationships: [{ key: nextRelationshipRowKey(), target: '李沐', description: '校报搭档' }] }
+      : a),
+  };
+  const removed = removeAgentFromDraft(withLegacyNameOnThird, 0);
+  assert.ok(removed);
+  assert.deepEqual(removed.nextDraft.agents[0].relationships, []);
+  assert.deepEqual(removed.nextDraft.agents[1].relationships, []);
+
+  // Peer at 20-relationship limit refuses additional sync cleanly.
+  const fullPeerDraft = {
+    ...draft,
+    agents: draft.agents.map((a, idx) => idx === 1
+      ? {
+          ...a,
+          relationships: Array.from({ length: MAX_RELATIONSHIPS_PER_AGENT }, (_, i) => ({
+            key: nextRelationshipRowKey(), target: `other-${i}`, description: '同学',
+          })),
+        }
+      : a),
+  };
+  assert.equal(syncRelationshipToPeer(fullPeerDraft, 0, 'a2', '301室友').status, 'limit');
+
+  // W2 configs omit relationships on serialization.
+  const w2 = makeDraft({
+    schema_version: 2, name: 'W2', seed: 1, locations: [], routes: [], activities: [],
+    agents: [{ agent_id: 'a1', name: '甲', biography: 'b', interests: ['读'], goals: ['学'], initial_location_id: 'l1', schedule: [] }],
+  } as unknown as CampusConfig, 'W2');
+  assert.equal('relationships' in experimentInput(w2).config.agents[0], false);
 });
 
 

@@ -14,7 +14,7 @@ from sqlalchemy.orm import aliased
 from app.application.rule_jobs import JobClaim
 from app.cognition.observers import RuleDecisionObserver
 from app.cognition.perception import MEMORY_EVENTS
-from app.domain.campus_clock import sleeping
+from app.domain.campus_clock import clock_for, sleeping
 from app.domain.campus_world import apply_schedule_updates_to_items
 from app.domain.commands import CommandEnvelope, CommandKind, PROPOSAL_VALIDITY_MS
 from app.domain.decisions import ActionProposal, ActionType, DecisionContext, RuleScheduleItem
@@ -44,6 +44,7 @@ MAX_ATTEMPTS = 3
 DEFAULT_LEASE_SECONDS = 60
 LEASE = timedelta(seconds=DEFAULT_LEASE_SECONDS)
 DEFAULT_ACTION_TAIL_GUARD_MS = 2000
+OVERHEARD_WAKE_COOLDOWN_MINUTES = 5
 
 
 def task_key(prefix: str, *parts: str | int) -> str:
@@ -263,17 +264,37 @@ class PostgresRuleJobStore:
                 base.where(AgentState.agent_id.in_(valid)).order_by(AgentState.agent_id)
             )).all())
         if event.type is EventType.MESSAGE_DELIVERED:
-            if event.payload.get("end_conversation", False):
-                return []
+            target_ids: list[str] = []
             dialogue = run.config_snapshot.get("dialogue") or {}
             max_turns = int(dialogue.get("max_turns", 4))
             turn = int(event.payload.get("turn", 0))
-            if turn >= max_turns:
-                return []
             to_id = event.payload.get("to_agent_id")
-            if not isinstance(to_id, str) or not to_id:
+            if (
+                not event.payload.get("end_conversation", False)
+                and turn < max_turns
+                and isinstance(to_id, str)
+                and to_id
+            ):
+                target_ids.append(to_id)
+            if event.payload.get("aloud") is True and _is_hybrid_v3(run):
+                profiles = {
+                    item["agent_id"]: item
+                    for item in run.config_snapshot.get("agents", [])
+                    if isinstance(item, dict) and isinstance(item.get("agent_id"), str)
+                }
+                for aid in event.payload.get("overheard_agent_ids") or ():
+                    if (
+                        isinstance(aid, str)
+                        and aid
+                        and aid not in target_ids
+                        and profiles.get(aid, {}).get("tier", "core") != "background"
+                    ):
+                        target_ids.append(aid)
+            if not target_ids:
                 return []
-            return list((await session.scalars(base.where(AgentState.agent_id == to_id))).all())
+            return list((await session.scalars(
+                base.where(AgentState.agent_id.in_(target_ids)).order_by(AgentState.agent_id)
+            )).all())
         if event.type is EventType.AGENT_OBSERVED:
             if not _is_hybrid_v3(run):
                 return []
@@ -312,6 +333,37 @@ class PostgresRuleJobStore:
         # Ignore stale AgentObserved stimuli if the actor is already busy or conversing.
         if event.type is EventType.AGENT_OBSERVED:
             if actor.action_id is not None or _in_active_conversation(actor, run.sim_time_ms):
+                return False
+
+        is_overheard = (
+            event.type is EventType.MESSAGE_DELIVERED
+            and actor.agent_id != event.payload.get("to_agent_id")
+        )
+        if is_overheard:
+            if (
+                actor.action_type in ("MOVE", "TALK")
+                or actor.action_payload.get("activity_role") == "host"
+                or _in_active_conversation(actor, run.sim_time_ms)
+            ):
+                return False
+            if await session.scalar(select(exists().where(
+                DecisionJob.run_id == run.run_id,
+                DecisionJob.agent_id == actor.agent_id,
+                DecisionJob.status.in_(ACTIVE),
+            ))):
+                return False
+            clock = clock_for(run.config_snapshot)
+            cooldown_ms = clock.duration(OVERHEARD_WAKE_COOLDOWN_MINUTES) if clock else 5000
+            last_overheard_ms = await session.scalar(select(
+                cast(DecisionJob.input_context["overheard_sim_time_ms"].astext, BigInteger)
+            ).where(
+                DecisionJob.run_id == run.run_id,
+                DecisionJob.agent_id == actor.agent_id,
+                DecisionJob.run_epoch == run.run_epoch,
+                DecisionJob.status.in_(("pending", "running", "completed")),
+                DecisionJob.input_context["overheard"].astext == "true",
+            ).order_by(DecisionJob.created_at.desc()).limit(1))
+            if last_overheard_ms is not None and event.sim_time_ms - last_overheard_ms < cooldown_ms:
                 return False
 
         # Handle TALK ActionCompleted:
@@ -388,9 +440,12 @@ class PostgresRuleJobStore:
             "rejection_count": rejection_count,
             "rejection_schedule_id": rejection_schedule_id,
         }
+        if is_overheard:
+            context["overheard"] = True
+            context["overheard_sim_time_ms"] = event.sim_time_ms
         return await self._enqueue(
             session, run, actor, event, task_key("event", event.event_id, actor.agent_id), context,
-            merge=True,
+            merge=not is_overheard,
         )
 
     async def _enqueue(
@@ -610,6 +665,17 @@ class PostgresRuleJobStore:
                     self._cancel(job, now, "conversation_protected")
                     await self._promote_stimulus(session, run, job)
                     continue
+                if source_type == EventType.MESSAGE_DELIVERED.value and job.input_context.get("overheard"):
+                    if actor is None:
+                        actor = await session.get(AgentState, (run_id, job.agent_id))
+                    if actor is not None and (
+                        actor.action_type in ("MOVE", "TALK")
+                        or actor.action_payload.get("activity_role") == "host"
+                        or _in_active_conversation(actor, run.sim_time_ms)
+                    ):
+                        self._cancel(job, now, "stale_overheard")
+                        await self._promote_stimulus(session, run, job)
+                        continue
                 if source_type in (EventType.AGENT_OBSERVED.value, "ScheduleDue"):
                     if actor is None:
                         actor = await session.get(AgentState, (run_id, job.agent_id))

@@ -483,6 +483,29 @@ test('projectAtSeq distinguishes multiple events sharing the exact same sim_time
   assert.equal(atSeq3.seq, 3);
   assert.equal(atSeq3.visibleEvents.length, 3);
   assert.equal(atSeq3.run.agents[0].chatting_with, 'a2');
+  assert.equal(atSeq3.run.agents[0].emoji, '💬');
+  assert.equal(atSeq3.run.agents[0].activity_description, null);
+
+  // Historical TALK with prose stuffed into emoji degrades safely to '💬' and keeps activity_description null
+  const legacyProseStore = new ReplayTimelineStore(makeMeta(10000, 1));
+  legacyProseStore.appendEvents([
+    makeEvent(1, 'ActionStarted', 5000, {
+      agent_id: 'a1',
+      action_id: 'talk-prose',
+      type: 'TALK',
+      target_agent_id: 'a2',
+      conversation_id: 'conv-prose',
+      turn: 1,
+      end_conversation: false,
+      description: '晚上见！',
+      emoji: '好的晚上七点见',
+      started_at_ms: 5000,
+      ends_at_ms: 9000,
+    }),
+  ]);
+  const projectedProse = legacyProseStore.projectAtSeq(1, 5000).run.agents[0];
+  assert.equal(projectedProse.emoji, '💬');
+  assert.equal(projectedProse.activity_description, null);
 
   const atSeq4 = store.projectAtSeq(4, 5000);
   assert.equal(atSeq4.seq, 4);
