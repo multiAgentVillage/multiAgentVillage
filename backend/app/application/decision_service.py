@@ -444,7 +444,9 @@ class DecisionService:
                 await self.budget.settle(call, context.run_id, request_status=status,
                     latency_ms=int((time.monotonic() - start) * 1000),
                     input_tokens=response.input_tokens if response else None,
-                    output_tokens=response.output_tokens if response else None, error_code=error)
+                    output_tokens=response.output_tokens if response else None, error_code=error,
+                    model_name=response.model_name if response else None,
+                    model_version=response.model_version if response else None)
         if not response:
             return ()
         try:

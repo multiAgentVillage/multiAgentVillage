@@ -105,7 +105,8 @@ async def test_reflection_audit_commit_and_replay(campus):
                 data = dict(action="WAIT", activity_kind="study", duration_minutes=30,
                             personal=[dict(kind="goal", text="整理笔记")],
                             memory_importance_updates=[dict(memory_id=ref, importance=9)])
-            return ModelResponse(text=json.dumps(data), input_tokens=12, output_tokens=7)
+            return ModelResponse(text=json.dumps(data), input_tokens=12, output_tokens=7,
+                                 model_name="resolved-test-model", model_version="test-revision")
     service = DecisionService(LLMDecisionStrategy(Fake()), budget=PostgresBudgetCoordinator(sessions))
     await RuleJobWorker(jobs, reader, service).process_once()
     assert not (await reader.load(rid, aid)).cognition.notes
@@ -131,6 +132,7 @@ async def test_reflection_audit_commit_and_replay(campus):
         data = await report(session, rid, evidence=True)
     assert data["accounting"]["phases"] == {"compact": 1, "plan": 1, "decision": 1}
     assert data["accounting"]["known_input"] == 36
+    assert {(c["model"], c["version"]) for c in data["calls"]} == {("resolved-test-model", "test-revision")}
     assert data["memories"] and data["events"] and data["jobs"]
     assert "整理笔记" in json.dumps(data["revisions"], ensure_ascii=False)
     assert "input_context" not in json.dumps(data)
