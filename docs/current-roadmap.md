@@ -68,13 +68,13 @@
 
 ---
 
-## 5. v4 演进目标与分阶段实施顺序（Stage 5 → Stage 10）
+## 5. v4 演进目标与分阶段实施顺序（Stage 5 → Stage 10B）
 
 在已完成 Stage 0 → Stage 4（25 人并发稳定底座）的基础上，团队通过 [GitHub Roadmap #8](https://github.com/multiAgentVillage/multiAgentVillage/issues/8) 确立了下一代 **v4 演进方向**（将沙盒升级为具备**零 LLM 存档回放、清华园可爱像素地图、24 小时作息与群体知识传播、昼夜光影、动态世界物体、第一人称玩家扮演及强推理悬疑剧场**的互动校园世界）。
 
-按 **Stage 5 → 6 → 6.1 → 7 → 7.1 → 8 → 9 → 10** 推进。每个阶段开工前须先通过 `/grill-me` → `/plan` 冻结 [v4-contracts.md](v4-contracts.md) 对应章节，通过该阶段 DoD 后合并回 `main`。
+按 **Stage 5 → 6 → 6.1 → 7 → 7.1 → 10A → 8 → 9 → 10B** 推进。每个阶段开工前须先通过 `/grill-me` → `/plan` 冻结 [v4-contracts.md](v4-contracts.md) 对应章节，通过该阶段 DoD 后合并回 `main`。
 
-Issue [#4](https://github.com/multiAgentVillage/multiAgentVillage/issues/4) 分三个批次验收。Phase 1 已独立通过，Phase 2 按负责人决定以本批验证和最终核查收口，不再另设独立验收。Stage 7.1 通过后由负责人决定关闭 Issue #4 和进入 Stage 8。
+Issue [#4](https://github.com/multiAgentVillage/multiAgentVillage/issues/4) 分三个批次验收。Phase 1 已独立通过，Phase 2 按负责人决定以本批验证和最终核查收口，不再另设独立验收。负责人已批准将 Issue #7 的通用认知能力拆为 Stage 10A，在 Stage 7.1 后独立实施与验收。Stage 8、9 不构成前置条件。悬疑玩法留给 Stage 10B。
 
 | 阶段 | 状态 | 对应 Issue | 推荐协作/编排模式 | 核心交付物 | 量化过关门槛（DoD） |
 | --- | --- | --- | --- | --- | --- |
@@ -83,12 +83,13 @@ Issue [#4](https://github.com/multiAgentVillage/multiAgentVillage/issues/4) 分�
 | **Stage 6.1** | ✅ 已完成 | Stage 6 专项 | 已确认计划 | [家具落点、端点寻路与朝向](v4-contracts.md#36-stage-61-家具落点与通行已批准)，Hana v4 | [验收记录](#stage61) · 129 个使用位，66,822 条有向路径，零中途穿越，零不可达 |
 | **Stage 7 Phase 1** | 已独立验收通过（负责人确认） | #4 | 独立施工与验收 | [校园时间、日程、作息、睡眠与经历记忆](v4-contracts.md#stage7) | 17 人两日规则运行、混合决策、预算与降级、睡眠隔离、并发、零 LLM 精确日程回放；真实模型观察单列。 |
 | **Stage 7 Phase 2** | ✅ 验收通过，已同步原服务器 | #4 | 本批最终核查 | [公共活动真实性与群体知识传播 · 验收结论与实盘证据](stage7-phase2-acceptance.md#phase2-final) | 525 项后端和 55 项前端测试通过。三轮全日与专项合计 9 份归档，87 个回放位置一致，43 段公开发言对应 307 条来源记忆。 |
-| **Stage 7.1** | ✅ 本地与美术验收通过（BYOK 保持默认关闭） | [#4](https://github.com/multiAgentVillage/multiAgentVillage/issues/4) | 游戏工作台、Hana v5、昼夜与动作、个人密钥 | **2026-12-22 负责人确认验收通过**，详见[验收记录](stage71-acceptance.md)。覆盖游戏式主菜单与三组配置中心（含 v3 人物增删，清华园上限 18 人）、Hana v5 昼夜光照与 9 盏路灯、18 张床数据驱动躺卧对齐、全套 2px 阶梯像素气泡/微章/标签详情、回放日程零请求与记忆零闪烁刷新；前端 `typecheck + 62 tests + build`、后端离线 `439 passed, 20 skipped`、`verify_hana_motion.py`、`workbench_check.py` 与 `visual_matrix.py qa3` 全绿。个人密钥保持 `BYOK_ENABLED=false` 默认关闭，待隔离 PG/Redis 与完整 Worker 联调后再按需启用。 |
-| **Stage 8** | ⏳ 待开始 | [#5](https://github.com/multiAgentVillage/multiAgentVillage/issues/5) | Orchestrator + `/plan` | 增量迁移 `0006_world_objects`、`PlaceObject` 上帝模式实时投放/移除物体、角色 `PICK_UP` / `PLACE` 动作（硬编码禁销毁）、房间局部 `ObjectObserved` 感知写入记忆与前端物体图标渲染 | 用户运行中可向指定房间投放自定义物体、AI 进屋触发 `ObjectObserved` 并在对话/行动中引用、AI 可拾取藏匿但无法销毁、回放兼容物体轨迹、`alembic check` 通过 |
+| **Stage 7.1** | ✅ 本地与美术验收通过（BYOK 保持默认关闭） | [#4](https://github.com/multiAgentVillage/multiAgentVillage/issues/4) | 游戏工作台、Hana v5、昼夜与动作、个人密钥 | **2026-12-22 负责人确认验收通过**，详见[验收记录](stage71-acceptance.md)。 | 覆盖游戏式主菜单与三组配置中心（含 v3 人物增删，清华园上限 18 人）、Hana v5 昼夜光照与 9 盏路灯、18 张床数据驱动躺卧对齐、全套 2px 阶梯像素气泡/微章/标签详情、回放日程零请求与记忆零闪烁刷新；前端 `typecheck + 62 tests + build`、后端离线 `439 passed, 20 skipped`、`verify_hana_motion.py`、`workbench_check.py` 与 `visual_matrix.py qa3` 全绿。个人密钥保持 `BYOK_ENABLED=false` 默认关闭，待隔离 PG/Redis 与完整 Worker 联调后再按需启用。 |
+| **Stage 10A** | [本地实现与专项记录](stage10a-acceptance.md)，待完整验收 | [#7](https://github.com/multiAgentVillage/multiAgentVillage/issues/7) | [分期计划与验收](v4-contracts.md#stage10a-plan) | [多轮认知上下文、长期记忆整合与自主反思推理](v4-contracts.md#stage10a)。`0006_cognitive_memory`、已提交经历与规则连续性、条件反思每人每校园日最多 4 次、明确约定主动提醒、可选多日预算分配 | 13 项场景分层验收。零越权、零虚假执行、零重复、零超额、回放零模型调用。先同条件基线和小规模模型对照，再做 17 人完整仿真，公开效果、成本与局限。 |
+| **Stage 8** | ⏳ 待开始 | [#5](https://github.com/multiAgentVillage/multiAgentVillage/issues/5) | Orchestrator + `/plan` | 增量迁移 `0007_world_objects`、`PlaceObject` 上帝模式实时投放/移除物体、角色 `PICK_UP` / `PLACE` 动作（硬编码禁销毁）、房间局部 `ObjectObserved` 感知写入记忆与前端物体图标渲染 | 用户运行中可向指定房间投放自定义物体、AI 进屋触发 `ObjectObserved` 并在对话/行动中引用、AI 可拾取藏匿但无法销毁、回放兼容物体轨迹、`alembic check` 通过 |
 | **Stage 9** | ⏳ 待开始 | [#6](https://github.com/multiAgentVillage/multiAgentVillage/issues/6) | Orchestrator + `/plan` + `/browser` 验收 | 复用 `AgentState` 扩展 `tier="player"` + `source="human"`、`MOVE` 任意可通行格 `target_tile` A\* 寻路、`RuleJobWorker` 跳过玩家不抢控、含玩家对话租约放宽（60–90s）、前端第一人称点地行走/实时聊天回复栏/身边拿放物体 | 玩家在清华园自由走动、被 AI 主动发现搭话并实现多轮真实打字交流、身边拿放物体可被进入房间的 AI 感知、整局互动可由 Stage 5 零 LLM 回放且零 XSS/锁冲突 |
-| **Stage 10** | ⏳ 待开始 | [#7](https://github.com/multiAgentVillage/multiAgentVillage/issues/7) | `/plan` + `/boost` + 实盘调优 | 核心角色认知升级为有界多轮 `messages[]` 对话线程 + 反思式定时 `/compact` 压缩（含规则回退同步补写）、私密目标/记忆隔离、权威物证校验 `ACCUSE` 定罪动作、`tsinghua_mystery` 悬疑破案与栽赃剧本预设 | 多轮 DeepSeek 实盘稳定跑通「初始犯错藏匿 → 对话排查时间线 → 进屋触发 `ObjectObserved` → 凭权威物证定罪」及「用户投放伪证栽赃 / 亲身探案」闭环，无幻觉物证定罪，并沉淀可零 LLM 离线回放的示范存档 |
+| **Stage 10B** | ⏳ 待开始 | [#7](https://github.com/multiAgentVillage/multiAgentVillage/issues/7) | `/plan` + `/boost` + 实盘调优 | 复用 10A 已验收的通用认知，新增剧本私密目标/记忆隔离、权威物证校验 `ACCUSE` 定罪动作、`tsinghua_mystery` 悬疑破案与栽赃剧本预设 | 多轮 DeepSeek 实盘稳定跑通「初始犯错藏匿 → 对话排查时间线 → 进屋触发 `ObjectObserved` → 凭权威物证定罪」及「用户投放伪证栽赃 / 亲身探案」闭环，无幻觉物证定罪，并沉淀可零 LLM 离线回放的示范存档 |
 
-> **阶段安全里程碑与后续预留**：Stage 5–7.1（存档回放、清华园昼夜作息与群体活动）、Stage 8–9（世界物体 + 第一人称玩家扮演）、Stage 10（多轮反思推理与破案剧场）构成三个可独立演示的安全里程碑。地点动态关闭（`CloseLocation`）与活动改期（`ChangeActivityTime`）仍保留为按需扩展契约，兼容当前空间与动作底座。
+> **阶段安全里程碑与后续预留**：Stage 5–7.1（存档回放、清华园昼夜作息与群体活动）、Stage 10A（通用认知）、Stage 8–9（世界物体 + 第一人称玩家扮演）、Stage 10B（悬疑剧场）构成四个可独立演示的安全里程碑。地点动态关闭（`CloseLocation`）与活动改期（`ChangeActivityTime`）仍保留为按需扩展契约，兼容当前空间与动作底座。
 
 <a id="stage61"></a>
 

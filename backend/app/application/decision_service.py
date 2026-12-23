@@ -9,13 +9,14 @@ import time
 from typing import Literal, Protocol
 
 from app.cognition import host_speech
+from app.cognition.continuity import COMPACT, compact_request, parse_compact
 from app.cognition.llm_strategy import LLMDecisionStrategy
 from app.cognition.output_diagnostics import describe_output
 from app.cognition.prompts import PROMPT_VERSION
 from app.domain.campus_world import apply_schedule_updates_to_items
 from app.domain.contract_types import ContractModel
 from app.domain.decisions import (
-    ActionProposal, DecisionContext, MemoryImportanceUpdate, RuleScheduleItem, ScheduleUpdate,
+    ActionProposal, DecisionContext, MemoryImportanceUpdate, PersonalNote, RuleScheduleItem, ScheduleUpdate,
 )
 from app.domain.strategies import DecisionStrategy, RuleDecisionStrategy
 from app.ports.model_gateway import InvalidModelOutput, ModelTimeout, ModelUnavailable
@@ -27,6 +28,8 @@ active_claim: ContextVar[tuple[str, int] | None] = ContextVar("active_claim", de
 def _routine_version(context: DecisionContext) -> str:
     if not context.campus_clock:
         return ""
+    if context.cognition:
+        return "-routine-4-cognitive-1"
     return "-routine-4" if any(a.activity_type for a in context.known_activities) else "-routine-1"
 
 
@@ -44,6 +47,7 @@ def _needs_batch_plan(context: DecisionContext) -> bool:
         return (
             context.model_allowed and context.simulation_mode == "hybrid" and context.agent_tier == "core"
             and not (context.active_conversation or context.current_action or context.ongoing_action)
+            and not (context.cognition and context.cognition.conserve and context.daily_plan_done)
             and context.planning_attempts < 4 and context.planning_ready_at <= now
             and (not context.daily_plan_done or not any(
                 clock.now(item.at_sim_time_ms).date() == clock.now(now).date()
@@ -408,6 +412,47 @@ class DecisionService:
                               activity_kind="other", summary="短暂等待",
                               until_sim_time_ms=min(until, item.at_sim_time_ms) if item else until)
 
+    async def _reflect(self, strategy, context, job_id):
+        if not context.cognition or not job_id or not self.budget:
+            return ()
+        batch = compact_request(context)
+        if not batch:
+            return ()
+        request, shown, prior = batch
+        async with self._llm_slot():
+            call = await self._reserve_budget(context.run_id, job_id, attempt=1, prompt_version=COMPACT,
+                                              min_remaining=3, context=context)
+            if not call:
+                return ()
+            response = error = None
+            status = "failed"
+            start = time.monotonic()
+            try:
+                response = (await strategy.gateway.generate_reserved(request, call) if context.personal_preset
+                            else await strategy.gateway.generate(request))
+                status = "succeeded"
+            except asyncio.CancelledError:
+                status, error = "cancelled", "cancelled"
+                raise
+            except (ModelUnavailable, InvalidModelOutput) as exc:
+                if isinstance(exc, ModelTimeout):
+                    status = "timed_out"
+                error = exc.error_code
+            except Exception:
+                error = "reflection_unavailable"
+            finally:
+                await self.budget.settle(call, context.run_id, request_status=status,
+                    latency_ms=int((time.monotonic() - start) * 1000),
+                    input_tokens=response.input_tokens if response else None,
+                    output_tokens=response.output_tokens if response else None, error_code=error)
+        if not response:
+            return ()
+        try:
+            return parse_compact(response.text, shown, prior)
+        except InvalidModelOutput as exc:
+            await self._record_invalid(call, context, "reflection", exc, response.text)
+            return ()
+
     async def _decide_with_llm(
         self,
         strategy: LLMDecisionStrategy,
@@ -416,6 +461,16 @@ class DecisionService:
         job_id: str | None,
     ) -> ActionProposal:
         speech = context.speech_task
+        reflections = ()
+        if not speech and context.cognition:
+            if context.max_input_tokens_per_call < 1800:
+                return await self.rule.decide(context)
+            reflections = await self._reflect(strategy, context, job_id)
+            if reflections:
+                notes = {n.item_id: n for n in context.cognition.notes}
+                notes.update((n.item_id, n) for n in reflections if n.kind != "compact")
+                context = context.model_copy(update={"cognition": context.cognition.model_copy(
+                    update={"notes": tuple(notes.values())})})
         plan_updates: tuple[ScheduleUpdate, ...] = ()
         if context.campus_clock and context.planning_ready_at > context.sim_time_ms:
             logger.info("campus_plan_cooldown agent=%s ready_ms=%d", context.agent_id, context.planning_ready_at)
@@ -425,6 +480,9 @@ class DecisionService:
         decision_context = _merge_plan_into_context(context, plan_updates) if plan_updates else context
 
         def _attach_plan(proposal: ActionProposal) -> ActionProposal:
+            if reflections:
+                proposal = proposal.model_copy(update={
+                    "personal_notes": (*reflections, *proposal.personal_notes)})
             if not plan_updates:
                 return proposal
             return proposal.model_copy(update={"schedule_updates": (*plan_updates, *proposal.schedule_updates)})
@@ -566,6 +624,11 @@ class DecisionService:
             await self._record_invalid(last_call_id, decision_context, "decision", err, response.text)
             return _attach_plan(await self._transient(decision_context))
 
+        if outcome.importance_updates and context.cognition:
+            ratings = tuple(PersonalNote(item_id="rating-" + r.memory_id, kind="rating",
+                            text=str(r.importance), refs=(r.memory_id,)) for r in outcome.importance_updates)
+            return _attach_plan(outcome.proposal.model_copy(update={
+                "personal_notes": (*outcome.proposal.personal_notes, *ratings)}))
         if outcome.importance_updates and self.importance_writer is not None:
             try:
                 await self.importance_writer.update_importances(

@@ -39,6 +39,8 @@ class EmbeddingUnavailable(Exception):
 
 
 class ModelRequest(ContractModel):
+    # Ordered pairs enforce alternating user/assistant roles. No caller-provided system roles.
+    history: tuple[tuple[StrictStr, StrictStr], ...] = Field(default=(), max_length=4)
     prompt: StrictStr
     max_output_tokens: PositiveInt
     system_prompt: StrictStr | None = None

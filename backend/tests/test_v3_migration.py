@@ -75,9 +75,10 @@ def test_alembic_revision_chain_and_0004_parity_with_orm():
     cfg.set_main_option("script_location", str(backend_dir / "alembic"))
 
     script = ScriptDirectory.from_config(cfg)
-    assert script.get_heads() == ["0005_memory_embeddings"]
+    assert script.get_heads() == ["0006_cognitive_memory"]
     revisions = [rev.revision for rev in script.walk_revisions("base", "heads")]
     assert revisions == [
+        "0006_cognitive_memory",
         "0005_memory_embeddings",
         "0004_v3_interaction",
         "0003_w2_runtime",
@@ -101,6 +102,7 @@ def test_alembic_revision_chain_and_0004_parity_with_orm():
     cfg.output_buffer = up_buf
     command.upgrade(cfg, "0003_w2_runtime:head", sql=True)
     up_sql = up_buf.getvalue()
+    assert "CREATE TABLE cognitive_entries" in up_sql
     assert "ActionCompleted" in up_sql
     assert "ix_decision_jobs_run_status" in up_sql
     assert "ix_memories_agent_importance" in up_sql
@@ -111,6 +113,7 @@ def test_alembic_revision_chain_and_0004_parity_with_orm():
     cfg.output_buffer = down_buf
     command.downgrade(cfg, "head:0003_w2_runtime", sql=True)
     down_sql = down_buf.getvalue()
+    assert "DROP TABLE cognitive_entries" in down_sql
     assert "DROP COLUMN embedding_model" in down_sql
     assert "DROP COLUMN embedding" in down_sql
     assert "DROP INDEX ix_decision_jobs_run_status" in down_sql

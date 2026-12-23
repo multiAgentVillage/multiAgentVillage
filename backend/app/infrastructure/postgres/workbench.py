@@ -13,16 +13,17 @@ from app.domain.campus_clock import clock_for, routine_view
 from app.application.decision_service import DecisionStatus, RuleStatus
 from app.application.workbench import (
     AgentDetail, AgentScheduleView, AgentView, DecisionMetricsView, DecisionSummaries, committed_status,
-    EventPage, LocationNoteView, LocationView, MemoryView, ModelCallMetricsView,
+    EventPage, LocationNoteView, LocationView, ModelCallMetricsView,
     RunBudgetView, RunList, RunMetricsView, RunSummary, RunView, StreamGroupMetricsView,
 )
 from app.domain.campus_world import normalize_schedule_item
 from app.domain.commands import CommandReceipt
 from app.domain.movement import action_position
+from app.infrastructure.postgres.personal_views import memory_views
 from app.infrastructure.postgres.decision_reads import invalid_output_filter, rejected_count
 from app.domain.run_states import RunStatus
 from app.infrastructure.postgres.models import (
-    Activity, AgentState, CommandRecord, DecisionJob, EventRecord, LocationState, Memory,
+    Activity, AgentState, CommandRecord, DecisionJob, EventRecord, LocationState,
     ModelCall, OutboxRecord, Run,
 )
 from app.infrastructure.postgres.repositories import RunNotFound, event_from_record, receipt_from_record
@@ -349,19 +350,11 @@ class PostgresWorkbenchQueries:
             rule_enabled = config.get("schema_version") in (2, 3)
             actor = agent_view(state, profile, location, location_configs, run.sim_time_ms,
                                rule_enabled=rule_enabled, campus=bool(config.get("campus_clock")))
-            memories = (await session.scalars(select(Memory).where(
-                Memory.run_id == run_id, Memory.agent_id == agent_id,
-            ).join(EventRecord, EventRecord.event_id == Memory.source_event_id).order_by(
-                EventRecord.seq.desc(), Memory.memory_id,
-            ).limit(100))).all()
+            memories = await memory_views(session, run_id, agent_id, run.last_seq)
             schedule_views = _pending_schedule_views(state, profile, location_configs) if rule_enabled else ()
             view = AgentDetail(
                 **actor.model_dump(),
-                memories=tuple(MemoryView(
-                    memory_id=row.memory_id, source_event_id=row.source_event_id,
-                    content=row.content, sim_time_ms=row.sim_time_ms,
-                    importance=row.importance,
-                ) for row in memories),
+                memories=memories,
                 schedule=schedule_views,
             )
         if rule_enabled and self.decisions is not None:

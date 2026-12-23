@@ -25,7 +25,7 @@
 
 ## 3. 协作与验收门禁
 
-- **阶段顺序**：严格遵循 `docs/current-roadmap.md` 定义的 `Stage 0 → Stage 1 (4A+2) → Stage 2 (4B) → Stage 3 (1+5A+3) → Stage 3.5 (动态日程规划 + 平等唤醒) → Stage 4 (5B) → Stage 5 (存档与零 LLM 回放) → Stage 6 (清华园地图/角色与前端治理) → Stage 7 (24h 时间/昼夜与作息) → Stage 8 (世界物体) → Stage 9 (玩家化身) → Stage 10 (多轮反思上下文与悬疑剧场)`，每阶段通过对应 DoD 再进入下一阶段；进入每个 v4 阶段施工前，须先通过 `/grill-me` → `/plan` 冻结 `docs/v4-contracts.md` 对应章节。
+- **阶段顺序**：严格遵循 `docs/current-roadmap.md` 定义的 `Stage 0 → Stage 1 (4A+2) → Stage 2 (4B) → Stage 3 (1+5A+3) → Stage 3.5 (动态日程规划 + 平等唤醒) → Stage 4 (5B) → Stage 5 (存档与零 LLM 回放) → Stage 6 (清华园地图/角色与前端治理) → Stage 6.1 (家具与通行) → Stage 7 (24h 时间/昼夜与作息) → Stage 7.1 (清华园工作台与个人模型会话) → Stage 10A (多轮认知、长期记忆与自主反思) → Stage 8 (世界物体) → Stage 9 (玩家化身) → Stage 10B (悬疑剧场)`，每阶段通过对应 DoD 再进入下一阶段；进入每个 v4 阶段施工前，须先通过 `/grill-me` → `/plan` 冻结 `docs/v4-contracts.md` 对应章节。
 - **多 Agent 并行约定**：使用 `/teamwork`（Swarm）或 `run_workflow` 并行修改代码时，每个 Worker 必须明确文件归属边界，不得擅自修改未授权的共享契约文件。
 - **必跑验证命令**：
   - 后端：`.\.venv\Scripts\python.exe -m pytest backend/tests -q`（如启用真实 PG/Redis 测试须指向库名含 `test` 的独立测试库，明确区分通过与跳过项）。

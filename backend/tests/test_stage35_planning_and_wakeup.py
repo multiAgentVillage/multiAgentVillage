@@ -628,11 +628,13 @@ def test_stage35_rule_fallback_with_stage1_plan_updates_join_activity_replace_an
 
 
 def test_stage35_invariants_zero_migrations_zero_new_enums_and_domain_purity():
-    # 1. Alembic head remains 0005_memory_embeddings (zero new migrations)
+    # Preserve the historical chain through 0005, followed by Stage 10A.
     backend_dir = Path(__file__).resolve().parents[1]
     cfg = Config(str(backend_dir / "alembic.ini"))
     cfg.set_main_option("script_location", str(backend_dir / "alembic"))
-    assert ScriptDirectory.from_config(cfg).get_heads() == ["0005_memory_embeddings"]
+    script = ScriptDirectory.from_config(cfg)
+    assert script.get_heads() == ["0006_cognitive_memory"]
+    assert script.get_revision("0006_cognitive_memory").down_revision == "0005_memory_embeddings"
 
     # 2. EventType & CommandKind enums remain identical to frozen DB CHECK constraints
     assert set(EVENT_TYPES) == {e.value for e in EventType}

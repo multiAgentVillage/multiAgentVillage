@@ -304,6 +304,7 @@ export interface AgentScheduleItem {
 }
 
 export interface Memory {
+  category?: string | null;
   memory_id: string;
   source_event_id: string;
   content: string;

@@ -20,6 +20,7 @@ from app.domain.commands import CommandEnvelope, CommandKind, PROPOSAL_VALIDITY_
 from app.domain.decisions import ActionProposal, ActionType, DecisionContext, RuleScheduleItem
 from app.domain.events import DomainEvent, EventType
 from app.infrastructure.postgres.budget import PostgresBudgetCoordinator
+from app.infrastructure.postgres.cognitive import Entry, latest
 from app.infrastructure.postgres.models import (
     AgentState, CommandRecord, ConsumerReceipt, DecisionJob, EventRecord, Run,
 )
@@ -447,6 +448,41 @@ class PostgresRuleJobStore:
                 active.needs_reevaluation = True
             return False
 
+    async def _wake_reminders(self) -> int:
+        # Use the latest immutable revision. The partial due index excludes consumed reminders.
+        async with self.sessions() as session:
+            ids = (await session.scalars(select(Entry.run_id).join(Run, Run.run_id == Entry.run_id)
+                .where(Run.status == "RUNNING", Entry.due_ms <= Run.sim_time_ms, latest())
+                .distinct().order_by(Entry.run_id))).all()
+        count = 0
+        for rid in ids:
+            async with self.sessions.begin() as session:
+                run = await _share_run(session, rid)
+                if not run or run.status != "RUNNING":
+                    continue
+                rows = (await session.scalars(select(Entry).where(
+                    Entry.run_id == rid, Entry.due_ms <= run.sim_time_ms, latest())
+                    .order_by(Entry.due_ms, Entry.seq))).all()
+                handled = set()
+                for note in rows:
+                    aid = note.agent_id
+                    if aid in handled:
+                        continue
+                    handled.add(aid)
+                    actor = await session.get(AgentState, (rid, aid))
+                    if (not actor or sleeping(actor) or actor.action_type == "TALK"
+                            or _in_active_conversation(actor, run.sim_time_ms)
+                            or _action_ending_soon(actor, run, self.action_tail_guard_ms)
+                            or await session.scalar(select(_pending_proposal(rid, aid)))
+                            or await session.scalar(select(_partner_speaking_to(rid, aid)))):
+                        continue
+                    source = await session.get(EventRecord, note.event_id)
+                    count += await self._enqueue(session, run, actor, event_from_record(source),
+                        task_key("reminder", rid, run.run_epoch, aid, note.item_id, note.seq),
+                        {"source_event_type": "Reminder", "source_event_seq": run.last_seq,
+                         "wake_reasons": ["Reminder"]}, merge=False)
+        return count
+
     async def wake_due(self) -> int:
         due = cast(AgentState.plan["next_evaluation_at_sim_time_ms"].astext, BigInteger)
         wakeable_action = or_(AgentState.action_type.is_(None), AgentState.action_type != "TALK")
@@ -458,7 +494,7 @@ class PostgresRuleJobStore:
                 due <= Run.sim_time_ms,
                 wakeable_action,
             ).distinct().order_by(Run.run_id))).all()
-        created = 0
+        created = await self._wake_reminders()
         for run_id in run_ids:
             async with self.sessions.begin() as session:
                 run = await _share_run(session, run_id)
@@ -789,6 +825,8 @@ class PostgresRuleJobStore:
                     item = effective_context.next_schedule(excluding=item.schedule_id)
                 due = item.at_sim_time_ms if item is not None else None
             job.result = _result(proposal_data, receipt.command_id, due)
+            if context.cognition and proposal.personal_notes:
+                job.result["personal_notes"] = [n.model_dump(mode="json") for n in proposal.personal_notes]
             job.status = "completed"
             job.completed_at = now
             job.error_code = None

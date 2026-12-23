@@ -154,6 +154,7 @@ class MemoryRetriever:
         trigger_event_id: str | None = None,
         model_allowed: bool = False,
         campus_day_ms: int | None = None,
+        long_ids: tuple[str, ...] | None = None,
     ) -> tuple[MemoryRefView, ...]:
         if not candidates:
             return ()
@@ -260,13 +261,38 @@ class MemoryRetriever:
             recent = [m for m in ordered if "experience" in m.topics][:4]
             trigger = [m for m in ordered if m.source_event_id == trigger_event_id]
             unique = {}
-            for m in (*recent, *trigger, *(item for _, item in scored)):
+            protected = []
+            if long_ids is not None:
+                by_id = {m.memory_id: m for m in ordered}
+                anchors = [by_id[mid] for mid in long_ids if mid in by_id]
+                older = [m for _, m in scored if m.importance >= 6
+                         and sim_time_ms - m.sim_time_ms >= campus_day_ms // 2]
+                # Keep a route back to interrupted work and primary sources even
+                # when a burst of nearly identical chats dominates recency.
+                signals = [m for _, m in scored if "public_speech" in m.topics
+                           or ("experience" in m.topics and "中断" in m.content)]
+                for item in (*anchors, *signals, *older):
+                    if item not in protected and item not in recent and item not in trigger:
+                        protected.append(item)
+                        if len(protected) == 3:
+                            break
+            diverse = []
+            if long_ids is not None:
+                patterns = set()
+                for _, m in scored:
+                    pattern = re.sub(r"\d+", "#", m.content)
+                    if pattern not in patterns:
+                        diverse.append(m)
+                        patterns.add(pattern)
+            for m in (*recent, *trigger, *protected, *diverse, *(item for _, item in scored)):
                 unique.setdefault(m.memory_id, m)
             selected = list(unique.values())[:12]
 
         return tuple(
             MemoryRefView(
                 memory_id=item.memory_id,
+                topics=item.topics if long_ids is not None else (),
+                seq=item.seq if long_ids is not None else 0,
                 source_event_id=item.source_event_id,
                 sim_time_ms=item.sim_time_ms,
                 content=item.content,

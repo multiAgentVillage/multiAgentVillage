@@ -11,7 +11,8 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from app.application.workbench import EventPage, MemoryView
 from app.domain.events import DomainEvent
 from app.domain.memento import WorldMemento
-from app.infrastructure.postgres.models import EventRecord, Memory, Run
+from app.infrastructure.postgres.models import EventRecord, Run
+from app.infrastructure.postgres.personal_views import memory_views
 from app.infrastructure.postgres.repositories import RunNotFound, event_from_record
 from app.infrastructure.postgres.snapshots import PostgresSnapshotStore
 
@@ -153,26 +154,4 @@ class PostgresReplayStore:
         limit: int = 100,
     ) -> tuple[MemoryView, ...]:
         async with self.sessions() as session:
-            rows = (
-                await session.scalars(
-                    select(Memory)
-                    .join(EventRecord, EventRecord.event_id == Memory.source_event_id)
-                    .where(
-                        Memory.run_id == run_id,
-                        Memory.agent_id == agent_id,
-                        EventRecord.seq <= at_seq,
-                    )
-                    .order_by(EventRecord.seq.desc(), Memory.memory_id)
-                    .limit(limit)
-                )
-            ).all()
-            return tuple(
-                MemoryView(
-                    memory_id=row.memory_id,
-                    source_event_id=row.source_event_id,
-                    content=row.content,
-                    sim_time_ms=row.sim_time_ms,
-                    importance=row.importance,
-                )
-                for row in rows
-            )
+            return await memory_views(session, run_id, agent_id, at_seq, limit)

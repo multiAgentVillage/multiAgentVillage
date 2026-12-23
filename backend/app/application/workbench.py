@@ -203,6 +203,7 @@ class AgentScheduleView(ContractModel):
 
 
 class MemoryView(ContractModel):
+    category: str | None = None
     memory_id: Identifier
     source_event_id: Identifier
     content: str

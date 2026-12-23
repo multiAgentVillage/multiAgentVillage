@@ -120,7 +120,7 @@ async def reject_constraint(conn: AsyncConnection, name: str, statement, values:
     assert actual == name, f"expected {name}, got {actual}"
 
 
-async def test_all_fourteen_tables_roundtrip_json_time_defaults_and_unknown_usage(connection):
+async def test_all_tables_roundtrip_json_time_defaults_and_unknown_usage(connection):
     await seed_world(connection)
     await connection.execute(insert(CommandRecord), command_values(
         "it-command", "it-request", status="applied", result_event_id=EVENT_A,
@@ -144,6 +144,11 @@ async def test_all_fourteen_tables_roundtrip_json_time_defaults_and_unknown_usag
     await connection.execute(insert(Snapshot), dict(
         snapshot_id="it-snapshot", run_id=RUN_A, seq=1, sim_time_ms=0,
         world_state={"agents": {AGENT: {"location_id": ROOM}}}, canonical_hash="a" * 64,
+    ))
+    from app.infrastructure.postgres.models import CognitiveEntry
+    await connection.execute(insert(CognitiveEntry), dict(
+        run_id=RUN_A, agent_id=AGENT, item_id="goal", seq=1, event_id=EVENT_A,
+        sim_time_ms=0, kind="goal", data={"text": "参与活动"},
     ))
     for table in Base.metadata.sorted_tables:
         assert await connection.scalar(select(func.count()).select_from(table)) > 0, table.name

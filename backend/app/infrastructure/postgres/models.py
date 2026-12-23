@@ -377,6 +377,29 @@ class Memory(Base):
     )
 
 
+class CognitiveEntry(Base):
+    """Immutable personal projection with the sequence of publication."""
+    __tablename__ = "cognitive_entries"
+    __table_args__ = (
+        ForeignKeyConstraint(["run_id", "agent_id"], ["agent_states.run_id", "agent_states.agent_id"],
+                             name="fk_cognition_actor"),
+        ForeignKeyConstraint(["run_id", "event_id"], ["events.run_id", "events.event_id"],
+                             name="fk_cognition_event"),
+        CheckConstraint("seq > 0 AND sim_time_ms >= 0", name="ck_cognition_time"),
+        Index("ix_cognition_history", "run_id", "agent_id", "kind", "seq"),
+        Index("ix_cognition_due", "run_id", "due_ms", postgresql_where=text("due_ms IS NOT NULL")),
+    )
+    run_id: Mapped[str] = mapped_column(String(128), primary_key=True)
+    agent_id: Mapped[str] = mapped_column(String(128), primary_key=True)
+    item_id: Mapped[str] = mapped_column(String(180), primary_key=True)
+    seq: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    event_id: Mapped[str] = mapped_column(String(128))
+    sim_time_ms: Mapped[int] = mapped_column(BigInteger)
+    kind: Mapped[str] = mapped_column(String(24))
+    due_ms: Mapped[int | None] = mapped_column(BigInteger)
+    data: Mapped[dict[str, Any]] = mapped_column(JSONB)
+
+
 class DecisionJob(Timestamps, Base):
     __tablename__ = "decision_jobs"
     __table_args__ = (

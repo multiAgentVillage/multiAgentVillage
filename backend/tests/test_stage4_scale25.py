@@ -424,11 +424,13 @@ async def test_town25_preset_completeness_settings_and_http_endpoint(monkeypatch
 
 
 async def test_metrics_http_endpoint_contract_and_zero_migrations_domain_purity():
-    # 1. Zero migrations: Alembic head remains 0005_memory_embeddings
+    # Preserve the historical chain through 0005, followed by Stage 10A.
     backend_dir = Path(__file__).resolve().parents[1]
     cfg = Config(str(backend_dir / "alembic.ini"))
     cfg.set_main_option("script_location", str(backend_dir / "alembic"))
-    assert ScriptDirectory.from_config(cfg).get_heads() == ["0005_memory_embeddings"]
+    script = ScriptDirectory.from_config(cfg)
+    assert script.get_heads() == ["0006_cognitive_memory"]
+    assert script.get_revision("0006_cognitive_memory").down_revision == "0005_memory_embeddings"
 
     # 2. Domain layer AST purity audit
     forbidden = ("fastapi", "sqlalchemy", "redis", "asyncpg", "openai", "anthropic", "app.infrastructure")

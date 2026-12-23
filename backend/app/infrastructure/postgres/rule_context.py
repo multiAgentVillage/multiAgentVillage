@@ -17,7 +17,8 @@ from app.domain.maps import MapNotFoundError, load_map_manifest
 from app.infrastructure.postgres.models import (
     Activity, AgentState, EventRecord, LocationState, Memory, Run,
 )
-from app.infrastructure.postgres.budget import campus_history
+from app.infrastructure.postgres.budget import campus_history, quota
+from app.infrastructure.postgres.cognitive import load_personal, long_term
 from app.infrastructure.postgres.observations import ensure_experiences
 from app.infrastructure.postgres.repositories import RunNotFound
 from app.domain import activities as public
@@ -138,6 +139,8 @@ def _build_trigger_summary(
     if trigger_type == "ActionStarted" and data.get("activity_transition"):
         transition = "正式开场" if data["activity_transition"] == "opening" else "恢复"
         return f"区域内活动 {data['activity_id']} 已{transition}，可自由选择参加或继续原行动"
+    if trigger_type == "Reminder":
+        return "已有约定临近，请根据自己的情况决定是否继续、改期或沟通。"
     if trigger_type == "ScheduleDue":
         if next_schedule is not None:
             loc_name = (
@@ -298,7 +301,7 @@ class PostgresRuleContextReader:
             last_step = actor.plan.get("last_routine_step")
             missed_until = actor.plan.get("missed_until_ms")
             request_history = await campus_history(session, run, actor, clock) if clock else {}
-            if clock:
+            if clock and not config.get("cognition"):
                 await ensure_experiences(session, run, agent_id)
             profiles = {profile["agent_id"]: profile for profile in config.get("agents", [])}
             profile = profiles.get(agent_id)
@@ -320,8 +323,15 @@ class PostgresRuleContextReader:
             trigger_record: EventRecord | None = None
             if trigger_event_id is not None:
                 trigger_record = await session.get(EventRecord, trigger_event_id)
-                if trigger_record is not None and trigger_record.run_id != run_id:
-                    trigger_record = None
+                if trigger_record is not None:
+                    data = trigger_record.payload
+                    if (trigger_record.run_id != run_id or trigger_record.seq > run.last_seq
+                            or trigger_record.sim_time_ms > run.sim_time_ms
+                            or (trigger_record.type == "MessageDelivered"
+                                and agent_id not in (data.get("from_agent_id"), data.get("to_agent_id")))
+                            or (trigger_record.type == "NoticePublished" and agent_id not in (
+                                data.get("perceived_agent_ids", data.get("recipient_agent_ids") or [agent_id]) or []))):
+                        trigger_record = None
             resolved_trigger_type = trigger_event_type or (trigger_record.type if trigger_record else None)
             trigger_payload = trigger_record.payload if trigger_record is not None else None
 
@@ -342,6 +352,9 @@ class PostgresRuleContextReader:
                 .limit(MAX_CANDIDATE_MEMORIES)
             )).all()
 
+            cognition = None
+            if config.get("cognition") and profile.get("tier", "core") == "core":
+                cognition = await load_personal(session, run, agent_id)
             candidates: list[CandidateMemory] = []
             for mem, seq in mem_rows:
                 raw_vec = mem.embedding if isinstance(mem.embedding, list) else None
@@ -415,6 +428,13 @@ class PostgresRuleContextReader:
             nearby_candidates.sort(key=lambda item: (item[0], item[1].agent_id))
             nearby_agents = tuple(view for _, view in nearby_candidates[:attention_bandwidth])
 
+            if cognition:
+                old = await long_term(session, run, agent_id, cognition, nearby_agents, mem_rows)
+                for mem, seq in old:
+                    candidates.append(CandidateMemory(mem.memory_id, mem.source_event_id, mem.sim_time_ms, seq,
+                        mem.content, mem.importance, tuple(mem.topics), tuple(mem.embedding or ()) or None,
+                        mem.embedding_model))
+
             # Nearby public location notes in the same arena
             notes_raw: list[tuple[int, str]] = []
             if actor_arena is not None:
@@ -444,6 +464,9 @@ class PostgresRuleContextReader:
                             EventRecord.type == "MessageDelivered",
                             EventRecord.seq <= run.last_seq,
                             EventRecord.payload["conversation_id"].astext == conv_id,
+                            EventRecord.payload["from_agent_id"].astext.in_((agent_id, partner_id)),
+                            EventRecord.payload["to_agent_id"].astext.in_((agent_id, partner_id)),
+                            EventRecord.sim_time_ms <= run.sim_time_ms,
                         ).order_by(EventRecord.seq.desc()).limit(MAX_CONVERSATION_HISTORY_TURNS)
                     )).all()
                     history = tuple(
@@ -549,10 +572,16 @@ class PostgresRuleContextReader:
                 trigger_payload=trigger_payload,
                 all_agent_ids=tuple(agents_by_id),
             )
-            if clock and (sleeping(actor) or run.model_requests_used >= run.max_model_requests):
+            ceiling, conserve = quota(run)
+            if cognition and conserve:
+                cognition = cognition.model_copy(update={"conserve": True})
+                if resolved_trigger_type == "AgentObserved" and not active_conversation and not any(
+                        n.due_ms is not None and n.due_ms <= run.sim_time_ms for n in cognition.notes):
+                    model_allowed = False
+            if clock and (sleeping(actor) or run.model_requests_used >= ceiling):
                 model_allowed = False
             actor_loc_name = locations_by_id[actor.location_id].name if actor.location_id in locations_by_id else None
-            budget_exhausted = run.model_requests_used >= run.max_model_requests
+            budget_exhausted = run.model_requests_used >= ceiling
             extra_reasons = tuple(f"host:{a.activity_id}" for a in known
                                   if a.host_agent_id == agent_id and a.starts_at_ms <= run.sim_time_ms < a.ends_at_ms
                                   and a.activity_id not in actor.plan.get("host_reminders", ()))
@@ -619,11 +648,12 @@ class PostgresRuleContextReader:
         query_text = build_query_text(
             location_name=actor_loc_name,
             arena_name=arena_name,
-            trigger_summary=trigger_summary,
+            trigger_summary=(f"{clock.format(snapshot_sim_time_ms)} {trigger_summary or ''}"
+                             if cognition else trigger_summary),
             conversation_snippet=conv_snippet,
             nearby_agent_names=[a.name for a in nearby_agents],
             nearby_notes=nearby_notes,
-            goals=snapshot_goals,
+            goals=(*(n.text for n in cognition.notes[:2]), *snapshot_goals) if cognition else snapshot_goals,
             interests=snapshot_interests,
         )
         retriever = self.retriever_for(bool(personal))
@@ -633,12 +663,14 @@ class PostgresRuleContextReader:
             sim_time_ms=snapshot_sim_time_ms,
             query_text=query_text,
             candidates=candidates,
+            **({"long_ids": tuple(mid for n in cognition.notes for mid in n.refs)} if cognition else {}),
             **({"campus_day_ms": clock.duration(1440)} if clock else {}),
             trigger_event_id=trigger_event_id,
             model_allowed=model_allowed,
         )
 
         return DecisionContext(
+            cognition=cognition,
             personal_preset=personal["preset"] if personal else None,
             wake_reasons=extra_reasons, budget_exhausted=budget_exhausted,
             **request_history, campus_clock=clock, map_id=config.get("map_id"), seed=config.get("seed", 0),

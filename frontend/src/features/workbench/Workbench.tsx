@@ -982,8 +982,8 @@ export function Workbench({runId,home,switchMode:setWorkbenchMode}: {runId:strin
             >
               <Typography.Paragraph type="secondary" className="section-intro">
                 {isReplay
-                  ? '仅展示截至当前回放事件序号已形成的记忆（零 LLM、无未来剧透）。'
-                  : '选择角色，查看其从通知与交流中获得的信息。'}
+                  ? '只展示此刻已形成的记忆。旧存档未记录重评历史，重要度可能是最终值。'
+                  : '查看角色的亲历、听到的说法和个人判断。个人判断可能随新经历改变。'}
               </Typography.Paragraph>
               {agentDetailError && <Alert type="warning" showIcon title="记忆暂时无法刷新，将自动重试。" description={agentDetailError.message} />}
               {agentDetailPending && selected ? <Spin description="正在读取记忆…" />
@@ -991,7 +991,7 @@ export function Workbench({runId,home,switchMode:setWorkbenchMode}: {runId:strin
                   : !displayedAgentDetail?.memories.length ? <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={isReplay ? '截至该时刻暂无观察记忆。' : '暂时没有观察记忆。通知生效后请稍候。'} />
                   : <ul className="memory-list" data-testid="memory-list">
                     {displayedAgentDetail.memories.map((memory) => <li key={memory.memory_id} data-source-event-id={memory.source_event_id}>
-                      <p>{memory.content}</p>
+                      <p>{memory.category && <Tag color="cyan">{memory.category}</Tag>}{memory.content}</p>
                       <span>
                         {run?.campus_clock ? campusTime(run.campus_clock, memory.sim_time_ms).replace('T', ' ') : simTime(memory.sim_time_ms)}
                         {typeof memory.importance === 'number' && memory.importance > 0 ? ` · 重要度 ${memory.importance}/10` : ''}

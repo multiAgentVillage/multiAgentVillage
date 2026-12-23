@@ -27,6 +27,7 @@ from app.domain.errors import CommandDecodeError
 from app.domain.events import DomainEvent, EventDraft
 from app.domain.memento import WorldMemento
 from app.domain.run_states import RunStatus
+from app.infrastructure.postgres.cognitive import project
 from app.domain.world import ActivityRuntime, AgentRuntime, ExecutionContext, LocationRuntime, World
 from app.infrastructure.postgres.models import (
     Activity, AgentState, CommandRecord, DecisionJob, EventRecord, LocationState, OutboxRecord, Run,
@@ -410,7 +411,8 @@ class PostgresCommandRepository:
                 context = job.input_context.get("context")
                 if actor and run and isinstance(context, dict):
                     timing = rejection_timing(context, actor, run.sim_time_ms)
-                    job.result = {**job.result, "rejection_timing": timing}
+                    job.result = {**{k: v for k, v in job.result.items() if k != "personal_notes"},
+                                  "rejection_timing": timing}
         await self.session.flush()
 
 
@@ -438,6 +440,8 @@ class PostgresEventStore:
             events.append(event)
         world.last_seq = record.last_seq
         await self.session.flush()
+        if record.config_snapshot.get("cognition"):
+            await project(self.session, record, events)
         return tuple(events)
 
     async def between(self, run_id: str, from_seq: int, to_seq: int) -> tuple[DomainEvent, ...]:

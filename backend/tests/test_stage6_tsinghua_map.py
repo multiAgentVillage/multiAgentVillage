@@ -81,6 +81,7 @@ def _make_world(preset: str, run_id: str = "run-stage6", *, legacy=False) -> tup
     config = default_v3_config(preset=preset)
     if legacy:
         config.pop("campus_clock")
+        config.pop("cognition", None)
         for activity in config["activities"]:
             for key in ("activity_type", "host_agent_id", "participant_location_ids", "description"):
                 activity.pop(key, None)
@@ -668,11 +669,12 @@ def test_stage6_architecture_redlines():
             assert all(name.split(".")[0] not in forbidden for name in imported), path.name
             assert all(not name.startswith("app.infrastructure") for name in imported), path.name
 
-    # Zero new DB migrations (head stays 0005_memory_embeddings)
+    # Preserve the historical chain through 0005, followed by Stage 10A.
     migrations_dir = Path(__file__).resolve().parents[1] / "alembic" / "versions"
     migration_files = sorted(p.name for p in migrations_dir.glob("*.py") if not p.name.startswith("__"))
-    assert len(migration_files) == 5
-    assert migration_files[-1].startswith("0005_")
+    assert len(migration_files) == 6
+    assert migration_files[-2].startswith("0005_")
+    assert migration_files[-1] == "0006_cognitive_memory.py"
 
     # Zero new EventType / CommandKind enums
     assert tuple(e.value for e in EventType) == EVENT_TYPES

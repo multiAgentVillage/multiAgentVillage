@@ -10,6 +10,7 @@ from app.infrastructure.postgres.models import (
     AgentState,
     CommandRecord,
     ConsumerReceipt,
+    CognitiveEntry,
     DecisionJob,
     EventRecord,
     LocationState,
@@ -24,7 +25,7 @@ from app.ports.repositories import RunArchiveStore
 
 
 class PostgresRunArchiveStore:
-    """Cascade-delete a non-RUNNING run and its 11 child tables under runs row lock."""
+    """Cascade-delete a non-RUNNING run and dependent rows under runs row lock."""
 
     def __init__(self, sessions: async_sessionmaker[AsyncSession]) -> None:
         self.sessions = sessions
@@ -39,8 +40,9 @@ class PostgresRunArchiveStore:
             if run.status == RunStatus.RUNNING.value:
                 raise RunRunningDeleteForbidden("运行中的仿真禁止删除，请先暂停或停止后再删除")
 
-            # Exact FK dependency order across all 11 child tables; never touches experiments/agent_profiles.
+            # Exact FK dependency order across all child tables; never touches experiments/agent_profiles.
             for model in (
+                CognitiveEntry,
                 ModelCall,
                 DecisionJob,
                 Memory,

@@ -52,6 +52,9 @@ async def campus(request):
     exp = "exp-" + run_id
     factor = getattr(request, "param", None)
     cfg = default_v3_config("tsinghua17" if isinstance(factor, int) else "tsinghua17_hybrid")
+    # Keep this regression suite on the original Stage 7 snapshot.
+    if factor not in ("cognitive", "cognitive_pair", "cognitive_budget", "cognitive_public", "cognitive60", "cognitive120", "probe_new"):
+        cfg.pop("cognition", None)
     if isinstance(factor, int):
         for act in cfg["activities"]:
             for field in ("starts_at_ms", "ends_at_ms"):
@@ -66,7 +69,28 @@ async def campus(request):
             dict(cfg["activities"][0], activity_id=aid, host_agent_id=host, starts_at_ms=1000, ends_at_ms=91000)
             for aid, host in (("first", "shen-zhixing"), ("second", "lu-mingyuan"))
         ]
-    elif factor == "public":
+    elif factor in ("probe_old", "probe_new"):
+        cfg["agents"] = [dict(a, initial_location_id="auditorium-stage" if a["agent_id"] == "shen-zhixing"
+                              else "auditorium-hearth", relationships={}, initial_memories=[])
+                         for a in cfg["agents"] if a["agent_id"] in ("li-mu", "chen-yu", "shen-zhixing")]
+        cfg["activities"] = [dict(cfg["activities"][0], starts_at_ms=1000, ends_at_ms=61000)]
+        cfg["budget"].update(max_model_requests=8, max_output_tokens_per_call=768)
+        if os.getenv("STAGE10A_BLIND") == "1":
+            names = {"li-mu": "孟舟", "chen-yu": "方禾", "shen-zhixing": "黎远"}
+            for a in cfg["agents"]:
+                a["name"] = names[a["agent_id"]]
+    elif factor in ("cognitive_pair", "cognitive_budget"):
+        if factor == "cognitive_budget":
+            cfg["cognition"]["budget_days"] = 2
+        cfg["agents"] = [dict(a, initial_location_id="old-lib-desks", relationships={}, initial_memories=[])
+                         for a in cfg["agents"] if a["agent_id"] in ("li-mu", "chen-yu")]
+        cfg["activities"] = []
+    elif factor in ("cognitive60", "cognitive120"):
+        multiplier = int(factor.removeprefix("cognitive"))
+        cfg["campus_clock"]["time_multiplier"] = multiplier
+        cfg["cognition"]["budget_days"] = 3
+        cfg["activities"] = []
+    elif factor in ("public", "cognitive_public"):
         locations = dict(zip(
             ("shen-zhixing", "chen-yu", "li-mu", "gu-ze", "lin-xia", "wang-yue", "zhao-hang"),
             ("auditorium-stage", "auditorium-hearth", "auditorium-seats", "auditorium-hearth",
@@ -75,13 +99,13 @@ async def campus(request):
         cfg["agents"] = [dict(a, initial_location_id=locations[a["agent_id"]], relationships={})
                          for a in cfg["agents"] if a["agent_id"] in locations]
         cfg["activities"] = [dict(cfg["activities"][0], starts_at_ms=1000, ends_at_ms=91000)]
-    elif factor is None:
+    elif factor in (None, "cognitive"):
         cfg["agents"] = cfg["agents"][:1]
         cfg["activities"] = [a for a in cfg["activities"]
                              if a.get("host_agent_id") in (None, cfg["agents"][0]["agent_id"])]
     await build_experiment_service(sessions).create(exp, exp, cfg)
     await build_run_creation_service(sessions).create(run_id, exp)
-    processor = CommandProcessor(lambda: PostgresUnitOfWork(sessions), RuntimeCommandCodec(), snapshot_interval=5 if factor == "public" else 100)
+    processor = CommandProcessor(lambda: PostgresUnitOfWork(sessions), RuntimeCommandCodec(), snapshot_interval=5 if factor in ("public", "cognitive_public") else 100)
     inbox = PostgresCommandInbox(sessions)
 
     async def send(kind, payload=None):
@@ -684,7 +708,7 @@ async def test_public_early_join_is_success_then_one_fresh_host_decision(campus)
     assert (await replay.view_at(rid, seq=opened.seq)).state.activities == (await queries.state(rid)).activities
 
 
-@pytest.mark.parametrize("campus", ["public"], indirect=True)
+@pytest.mark.parametrize("campus", ["public", "cognitive_public"], indirect=True)
 async def test_public_speech_delivery_and_replay(campus):
     import json
     from app.cognition.prompts import build_decision_request

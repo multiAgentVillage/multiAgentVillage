@@ -395,7 +395,10 @@ export function ExperimentEditor({ onRunCreated, onDirty }: { onDirty: {current:
                 ]}
                 onChange={(simulation_mode: 'rule' | 'hybrid') => {
                   if (draft.config.schema_version !== 3) return;
-                  setDraft({ ...draft, config: { ...draft.config, simulation_mode } });
+                  const cognition = simulation_mode === 'hybrid' && draft.config.campus_clock
+                    ? draft.config.cognition ?? { version: 1 as const, budget_days: 1 }
+                    : undefined;
+                  setDraft({ ...draft, config: { ...draft.config, simulation_mode, cognition } });
                   setDirty(true);
                 }}
               />
@@ -423,6 +426,17 @@ export function ExperimentEditor({ onRunCreated, onDirty }: { onDirty: {current:
                 }}
               />
             </Form.Item>
+            {hybrid && draft.config.cognition && <Form.Item label="预算覆盖校园日数" htmlFor="cognitive-days"
+              help={fieldError('cognition', 'budget_days') || '从开局起每 24 校园小时分配额度，余量结转。不会自动结束运行。'}>
+              <Input id="cognitive-days" type="number" min={1} max={100000} disabled={locked}
+                value={draft.config.cognition.budget_days}
+                onChange={event => {
+                  if (draft.config.schema_version !== 3 || !draft.config.cognition) return;
+                  const days = Math.min(100000, Math.max(1, Math.floor(Number(event.target.value) || 1)));
+                  setDraft({ ...draft, config: { ...draft.config, cognition: { version: 1, budget_days: days } } });
+                  setDirty(true);
+                }} />
+            </Form.Item>}
             {hybrid && <Form.Item label="每次输出（Token）" htmlFor="v3-output"
               help={fieldError('budget','max_output_tokens_per_call')}>
               <Input id="v3-output" type="number" min={1} disabled={locked}

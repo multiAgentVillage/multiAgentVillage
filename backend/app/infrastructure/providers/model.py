@@ -64,6 +64,9 @@ class OpenAICompatibleProviderAdapter:
         messages: list[dict[str, str]] = []
         if request.system_prompt:
             messages.append({"role": "system", "content": request.system_prompt})
+        for stimulus, decision in request.history:
+            messages.extend(({"role": "user", "content": stimulus},
+                             {"role": "assistant", "content": decision}))
         messages.append({"role": "user", "content": request.prompt})
         body: dict[str, object] = {
             "model": self.model,

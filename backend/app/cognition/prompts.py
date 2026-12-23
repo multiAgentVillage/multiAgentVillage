@@ -1,6 +1,7 @@
 """Unified compact JSON prompt builder, Stage 1 planner prompt, and tolerant-metadata parsers."""
 from typing import get_args
 from app.cognition.campus_prompts import campus_prompts
+from app.cognition.continuity import history, personal_changes
 from app.domain.activities import HOST_WAIT_MINUTES
 from app.domain.decisions import ActivityKind
 from dataclasses import dataclass
@@ -192,6 +193,7 @@ def build_plan_prompts(context: DecisionContext) -> tuple[str, str]:
 def build_plan_request(context: DecisionContext) -> ModelRequest:
     system_prompt, user_prompt = build_plan_prompts(context)
     return ModelRequest(
+        history=history(context),
         system_prompt=system_prompt,
         prompt=user_prompt,
         max_output_tokens=min(context.max_output_tokens_per_call, 2048 if context.campus_clock else PLAN_MAX_OUTPUT_TOKENS),
@@ -319,6 +321,7 @@ def build_decision_prompts(context: DecisionContext) -> tuple[str, str]:
 def build_decision_request(context: DecisionContext) -> ModelRequest:
     system_prompt, user_prompt = build_decision_prompts(context)
     return ModelRequest(
+        history=history(context),
         system_prompt=system_prompt,
         prompt=user_prompt,
         max_output_tokens=min(768, context.max_output_tokens_per_call) if context.campus_clock else context.max_output_tokens_per_call,
@@ -614,7 +617,12 @@ def parse_llm_decision(raw_text: str, context: DecisionContext) -> ParsedLLMDeci
             raise InvalidModelOutput("cannot TALK while moving")
         if target is None or target == context.agent_id or target not in talkable_ids:
             raise InvalidModelOutput(f"invalid or non-nearby TALK target: {target!r}")
-        message = _clean_text(data.get("message"), context.dialogue_max_message_chars)
+        raw_message = data.get("message")
+        if context.cognition and isinstance(raw_message, str):
+            # Some providers append the protocol flag to the line. Only the JSON
+            # boolean may change the conversation lease.
+            raw_message = re.sub(r"\s*end_conversation\s*=\s*(?:true|false)\s*$", "", raw_message)
+        message = _clean_text(raw_message, context.dialogue_max_message_chars)
         if message is None:
             raise InvalidModelOutput("TALK requires non-empty message")
         raw_end = data.get("end_conversation")
@@ -627,7 +635,7 @@ def parse_llm_decision(raw_text: str, context: DecisionContext) -> ParsedLLMDeci
                 end_conversation = True
         else:
             raw_conv = data.get("conversation_id")
-            if isinstance(raw_conv, str) and raw_conv.strip() and len(raw_conv.strip()) <= 128:
+            if not context.cognition and isinstance(raw_conv, str) and raw_conv.strip() and len(raw_conv.strip()) <= 128:
                 conversation_id = raw_conv.strip()
 
     elif action == ActionType.WAIT:
@@ -726,6 +734,11 @@ def parse_llm_decision(raw_text: str, context: DecisionContext) -> ParsedLLMDeci
 
     # Tolerant metadata normalization
     allowed_memory_ids = {mem.memory_id for mem in context.retrieved_memories}
+    if context.cognition:
+        shown = set()
+        campus_prompts(context, planning=False, shown=shown)
+        allowed_memory_ids = {m.memory_id for i, m in enumerate(context.retrieved_memories)
+                              if ("相关记忆", i) in shown}
     raw_refs = data.get("memory_refs")
     memory_refs: list[str] = []
     if isinstance(raw_refs, list):
@@ -774,4 +787,7 @@ def parse_llm_decision(raw_text: str, context: DecisionContext) -> ParsedLLMDeci
         data.get("memory_importance_updates"),
         allowed_memory_ids,
     )
+    if context.cognition:
+        changes = personal_changes(context, proposal, data.get("personal"), allowed_memory_ids)
+        proposal = proposal.model_copy(update={"personal_notes": changes})
     return ParsedLLMDecision(proposal=proposal, importance_updates=importance_updates)

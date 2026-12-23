@@ -82,6 +82,8 @@ class ActiveConversationView(ContractModel):
 
 
 class MemoryRefView(ContractModel):
+    topics: tuple[str, ...] = ()
+    seq: int = 0
     memory_id: Identifier
     source_event_id: Identifier | None = None
     sim_time_ms: NonNegativeInt
@@ -138,7 +140,30 @@ class CurrentMoveAction(ContractModel):
         return self
 
 
+class PersonalNote(ContractModel):
+    item_id: str
+    kind: str
+    text: str
+    refs: tuple[str, ...] = ()
+    due_ms: int | None = None
+    at_ms: int | None = None
+    status: str = "active"
+    peer: str | None = None
+    place: str | None = None
+    seq: int = 0
+
+
+class PersonalContext(ContractModel):
+    interruption: MemoryRefView | None = None
+    turns: tuple[tuple[str, str], ...] = ()
+    notes: tuple[PersonalNote, ...] = ()
+    evidence: tuple[MemoryRefView, ...] = ()
+    feedback: tuple[str, ...] = ()
+    conserve: bool = False
+
+
 class DecisionContext(ContractModel):
+    cognition: PersonalContext | None = None
     run_id: Identifier
     agent_id: Identifier
     run_epoch: NonNegativeInt
@@ -240,6 +265,8 @@ class DecisionContext(ContractModel):
 
 
 class ActionProposal(ContractModel):
+    # Carried to the job store only. Never serialize private annotations into the world command.
+    personal_notes: tuple[PersonalNote, ...] = Field(default=(), exclude=True)
     agent_id: Identifier
     action: ActionType
     target: Identifier | None

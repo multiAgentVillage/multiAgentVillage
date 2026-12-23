@@ -26,7 +26,7 @@ def test_complete_baseline_has_named_constraints_and_no_fk_cycles():
     assert set(Base.metadata.tables) == {
         "experiments", "agent_profiles", "runs", "agent_states", "location_states",
         "activities", "commands", "events", "outbox", "consumer_receipts", "memories",
-        "decision_jobs", "model_calls", "snapshots",
+        "decision_jobs", "model_calls", "snapshots", "cognitive_entries",
     }
     with warnings.catch_warnings():
         warnings.simplefilter("error")

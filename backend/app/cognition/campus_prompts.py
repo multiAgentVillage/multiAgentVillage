@@ -1,5 +1,6 @@
 """Calendar-aware prompts for opted-in v3 runs only."""
 from app.domain.decisions import DecisionContext, KnownActivityView
+from app.cognition.continuity import GUIDE, UPDATES, estimate, history, note_line
 from app.domain.maps import MapSpot, load_map_manifest
 from app.domain.routine import wash_locations
 from app.domain.travel import distance, sector_distances
@@ -58,7 +59,7 @@ def _services(ctx, manifest, dt, available, *, planning):
     return result
 
 
-def _fit(sections, budget, dialogue_refs):
+def _fit(sections, budget, dialogue_refs, measure=len, shown=None):
     """Allocate whole rows by priority, then render in reading order."""
     selected = {}
     rows = [(priority, section, idx, text)
@@ -72,11 +73,13 @@ def _fit(sections, budget, dialogue_refs):
         ref = dialogue_refs.get((title, idx))
         if ref and ref[0] in visible_turns:
             text = ref[1]
-        cost = len(text) + 1
+        cost = measure(text) + 1
         if section not in selected:
-            cost += len(titles[section]) + 3
+            cost += measure(titles[section]) + 4
         if cost <= budget:
             selected.setdefault(section, []).append((idx, text))
+            if shown is not None:
+                shown.add((title, idx))
             if title == "当前对话":
                 visible_turns.add(idx)
             budget -= cost
@@ -107,7 +110,7 @@ def _local_activity_hint(ctx: DecisionContext, activity: KnownActivityView,
     return ""
 
 
-def campus_prompts(ctx: DecisionContext, *, planning: bool) -> tuple[str, str]:
+def campus_prompts(ctx: DecisionContext, *, planning: bool, shown=None) -> tuple[str, str]:
     c = ctx.campus_clock
     assert c is not None
     public = any(a.activity_type for a in ctx.known_activities)
@@ -124,6 +127,8 @@ def campus_prompts(ctx: DecisionContext, *, planning: bool) -> tuple[str, str]:
             join_rule=_PUBLIC + "\n" if public else "JOIN_ACTIVITY 参加同区域活动，target 为活动 ID。",
         )
     system = _COMMON + "\n" + instructions
+    if ctx.cognition:
+        system += "\n" + GUIDE + ("" if planning else "\n" + UPDATES)
     now = ctx.sim_time_ms
     dt = c.now(now)
     manifest = load_map_manifest(ctx.map_id) if ctx.map_id else None
@@ -139,6 +144,8 @@ def campus_prompts(ctx: DecisionContext, *, planning: bool) -> tuple[str, str]:
         "当前位置": [(0, f"{location} {ctx.location_id or ''}")],
         "当前状态": [],
         "当前对话": [],
+        "被交谈打断的原任务": [],
+        "目标与判断": [],
         "我的日程": [],
         "校园生活服务": [],
         "校园活动": [],
@@ -147,6 +154,16 @@ def campus_prompts(ctx: DecisionContext, *, planning: bool) -> tuple[str, str]:
         "可前往地点": [],
         "相关记忆": [],
     }
+    if cxt := ctx.cognition:
+        if prior := cxt.interruption:
+            sections["被交谈打断的原任务"].append((1,
+                f"{c.format(prior.sim_time_ms)} 私聊打断了「{prior.content}」。这是当时正在做的事。"
+                "后续是否恢复或做完，须另看实际记录。"))
+        for n in cxt.notes:
+            sections["目标与判断"].append((
+                0 if n.due_ms is not None and n.due_ms <= now else 1 if n.kind in ("promise", "goal") else 3,
+                note_line(n, ctx)))
+        sections["当前状态"].extend((1, text) for text in cxt.feedback)
     if ctx.relationships:
         sections["我的身份"].append((5, "关系 " + "，".join(f"{k} {v}" for k, v in ctx.relationships.items())))
     act = ctx.ongoing_action or ctx.current_action
@@ -253,6 +270,15 @@ def campus_prompts(ctx: DecisionContext, *, planning: bool) -> tuple[str, str]:
         if number := turn_numbers.get(mem.source_event_id):
             dialogue_refs["相关记忆", idx] = (number, f"{meta} 见当前对话第{number}句")
         line = f"{meta} {mem.content}"
-        sections["相关记忆"].append((3 if idx < 4 or mem.is_new else 5, line))
+        interrupted = ctx.cognition and "experience" in mem.topics and "中断（" in mem.content
+        if interrupted:
+            line = "中断记录（当时未完成） " + line
+            if ctx.cognition.interruption and ctx.cognition.interruption.memory_id == mem.memory_id:
+                line = f"{meta} 见被交谈打断的原任务"
+        sections["相关记忆"].append((1 if interrupted else 3 if idx < 4 or mem.is_new else 5, line))
+    if ctx.cognition:
+        budget = ctx.max_input_tokens_per_call - estimate(system) - 32
+        budget -= sum(estimate(q + a) + 12 for q, a in history(ctx))
+        return system, _fit(sections, max(0, budget), dialogue_refs, estimate, shown)
     budget = max(0, int(ctx.max_input_tokens_per_call * 1.7) - len(system))
     return system, _fit(sections, budget, dialogue_refs)

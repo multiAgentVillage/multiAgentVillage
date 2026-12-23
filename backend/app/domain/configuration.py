@@ -120,7 +120,13 @@ class PersonalAccess(ContractModel):
     preset: Literal["deepseek", "openai", "qwen"]
 
 
+class CognitionConfig(ContractModel):
+    version: Literal[1] = 1
+    budget_days: Annotated[int, Field(strict=True, ge=1, le=100000)] = 1
+
+
 class CampusV3Config(ContractModel):
+    cognition: CognitionConfig | None = None
     model_access: PersonalAccess | None = None
     campus_clock: CampusClock | None = None
     meal_hours: MealHours | None = None
@@ -202,6 +208,10 @@ def _validate_v2(config: dict) -> dict:
 def _validate_v3(config: dict) -> dict:
     try:
         result = CampusV3Config.model_validate(config).model_dump(mode="json")
+        if result["cognition"] is None:
+            result.pop("cognition")
+        elif not result["campus_clock"] or result["simulation_mode"] != "hybrid":
+            raise ConfigurationError("多轮认知需要校园时钟与混合模式", ("cognition",))
         if result["model_access"] is None:
             result.pop("model_access")
         elif result["simulation_mode"] != "hybrid":
@@ -869,6 +879,7 @@ def _build_tsinghua17_config(
     return validate_config({
         "schema_version": 3,
         "campus_clock": clock.model_dump(),
+        **({"cognition": {"version": 1, "budget_days": 1}} if is_hybrid else {}),
         "meal_hours": TSINGHUA_MEALS_V1.model_dump(mode="json"),
         "name": "清华园 17 人全核心（混合模型）" if is_hybrid else "清华园 17 人全核心（纯规则）",
         "seed": 7,
