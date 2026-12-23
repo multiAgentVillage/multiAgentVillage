@@ -126,6 +126,32 @@ async def test_reflection_audit_commit_and_replay(campus):
     assert not any(m.category == "个人推断" for m in old)
     assert any(m.category == "个人推断" for m in new)
 
+    from app.stage10a_report import report
+    async with sessions() as session:
+        data = await report(session, rid, evidence=True)
+    assert data["accounting"]["phases"] == {"compact": 1, "plan": 1, "decision": 1}
+    assert data["accounting"]["known_input"] == 36
+    assert data["memories"] and data["events"] and data["jobs"]
+    assert "整理笔记" in json.dumps(data["revisions"], ensure_ascii=False)
+    assert "input_context" not in json.dumps(data)
+
+
+@pytest.mark.parametrize("campus", ["cognitive"], indirect=True)
+async def test_template_install_is_idempotent(campus):
+    from app.stage10a_pair import install, IDS, Experiment, AgentProfile
+    from sqlalchemy import delete
+    sessions = campus[0]
+    async with sessions() as session:
+        if await session.scalar(select(Experiment).where(Experiment.experiment_id.in_(IDS))):
+            pytest.skip("Existing templates in test database")
+    assert await install(sessions) == dict.fromkeys(IDS, "created")
+    try:
+        assert await install(sessions) == dict.fromkeys(IDS, "unchanged")
+    finally:
+        async with sessions.begin() as session:
+            for table in (AgentProfile, Experiment):
+                await session.execute(delete(table).where(table.experiment_id.in_(IDS)))
+
 
 @pytest.mark.parametrize("campus", ["cognitive60", "cognitive120"], indirect=True)
 async def test_two_days_restart_and_bounded_request_history(campus):
