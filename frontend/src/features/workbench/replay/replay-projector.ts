@@ -711,11 +711,17 @@ export class ReplayTimelineStore {
   readonly projector: ReplayProjectorRegistry;
   readonly keyframeStride: number;
   private events: DomainEvent[] = [];
+  private dialogueEvents: DomainEvent[] = [];
   private keyframes: ReplayKeyframe[] = [];
   private tailState: MutableReplayState;
   private cachedSeq = -1;
+  private cachedEventCount = -1;
   private cachedState: MutableReplayState | null = null;
+  private cachedVisibleCount = -1;
   private cachedVisibleEvents: DomainEvent[] = [];
+  private cachedDialogueSeq = -1;
+  private cachedDialogueLimit = -1;
+  private cachedDialogueEvents: DomainEvent[] = [];
 
   constructor(
     meta: ReplayMeta,
@@ -761,6 +767,9 @@ export class ReplayTimelineStore {
       if (event.seq <= this.loadedMaxSeq) continue;
       if (this.meta.total_seq > 0 && event.seq > this.meta.total_seq) continue;
       this.events.push(event);
+      if (event.type === 'MessageDelivered' || Boolean(event.payload.public_speech)) {
+        this.dialogueEvents.push(event);
+      }
       this.projector.apply(this.tailState, event);
       added += 1;
       if (this.events.length % this.keyframeStride === 0) {
@@ -773,8 +782,13 @@ export class ReplayTimelineStore {
     }
     if (added > 0) {
       this.cachedSeq = -1;
+      this.cachedEventCount = -1;
       this.cachedState = null;
+      this.cachedVisibleCount = -1;
       this.cachedVisibleEvents = [];
+      this.cachedDialogueSeq = -1;
+      this.cachedDialogueLimit = -1;
+      this.cachedDialogueEvents = [];
     }
     return added;
   }
@@ -815,9 +829,47 @@ export class ReplayTimelineStore {
     return lo;
   }
 
+  cursorAtTime(simTimeMs: number): { timeMs: number; seq: number; eventCount: number } {
+    const safeTime = Number.isFinite(simTimeMs) ? simTimeMs : 0;
+    const clampedTime = Math.max(0, Math.min(safeTime, this.meta.duration_ms));
+    const count = this.countEventsAtOrBefore(clampedTime);
+    const seq = count > 0 ? this.events[count - 1].seq : 0;
+    return { timeMs: clampedTime, seq, eventCount: count };
+  }
+
+  private visibleEventsAtCount(eventCount: number): DomainEvent[] {
+    if (this.cachedVisibleCount === eventCount) {
+      return this.cachedVisibleEvents;
+    }
+    this.cachedVisibleCount = eventCount;
+    this.cachedVisibleEvents = this.events.slice(0, eventCount);
+    return this.cachedVisibleEvents;
+  }
+
+  recentDialogueEventsAt(maxSeq: number, maxCount = 80): DomainEvent[] {
+    if (this.cachedDialogueSeq === maxSeq && this.cachedDialogueLimit === maxCount) {
+      return this.cachedDialogueEvents;
+    }
+    let lo = 0;
+    let hi = this.dialogueEvents.length;
+    while (lo < hi) {
+      const mid = (lo + hi) >>> 1;
+      if (this.dialogueEvents[mid].seq <= maxSeq) {
+        lo = mid + 1;
+      } else {
+        hi = mid;
+      }
+    }
+    const start = Math.max(0, lo - Math.max(0, maxCount));
+    this.cachedDialogueSeq = maxSeq;
+    this.cachedDialogueLimit = maxCount;
+    this.cachedDialogueEvents = this.dialogueEvents.slice(start, lo);
+    return this.cachedDialogueEvents;
+  }
+
   private stateAtEventCount(eventCount: number): MutableReplayState {
     const seq = eventCount > 0 ? this.events[eventCount - 1].seq : 0;
-    if (this.cachedState && this.cachedSeq === seq) {
+    if (this.cachedState && this.cachedEventCount === eventCount && this.cachedSeq === seq) {
       return this.cachedState;
     }
 
@@ -833,40 +885,91 @@ export class ReplayTimelineStore {
       }
     }
     const base = this.keyframes[lo];
+
+    // Incremental forward advance when cachedState is closer than the nearest keyframe.
+    if (
+      this.cachedState
+      && this.cachedEventCount >= 0
+      && this.cachedEventCount < eventCount
+      && (eventCount - this.cachedEventCount) < (eventCount - base.eventIndex)
+    ) {
+      for (let i = this.cachedEventCount; i < eventCount; i += 1) {
+        this.projector.apply(this.cachedState, this.events[i]);
+      }
+      this.cachedEventCount = eventCount;
+      this.cachedSeq = seq;
+      return this.cachedState;
+    }
+
     const working = cloneMutableReplayState(base.state);
     for (let i = base.eventIndex; i < eventCount; i += 1) {
       this.projector.apply(working, this.events[i]);
     }
     this.cachedSeq = seq;
+    this.cachedEventCount = eventCount;
     this.cachedState = working;
-    this.cachedVisibleEvents = this.events.slice(0, eventCount);
     return working;
   }
 
   projectAtTime(simTimeMs: number): ReplayProjectedFrame {
-    const clampedTime = Math.max(0, Math.min(simTimeMs, this.meta.duration_ms));
-    const count = this.countEventsAtOrBefore(clampedTime);
+    const { timeMs: clampedTime, seq, eventCount: count } = this.cursorAtTime(simTimeMs);
     const projected = this.stateAtEventCount(count);
-    const seq = count > 0 ? this.events[count - 1].seq : 0;
     return {
       run: materializeRunState(this.meta.initial_state, projected, clampedTime),
-      visibleEvents: this.cachedVisibleEvents,
+      visibleEvents: this.visibleEventsAtCount(count),
+      timeMs: clampedTime,
+      seq,
+    };
+  }
+
+  projectCanvasFrameAtTime(simTimeMs: number, maxDialogueEvents = 80): ReplayProjectedFrame {
+    const { timeMs: clampedTime, seq, eventCount: count } = this.cursorAtTime(simTimeMs);
+    const projected = this.stateAtEventCount(count);
+    return {
+      run: materializeRunState(this.meta.initial_state, projected, clampedTime),
+      visibleEvents: this.recentDialogueEventsAt(seq, maxDialogueEvents),
       timeMs: clampedTime,
       seq,
     };
   }
 
   projectAtSeq(targetSeq: number, simTimeMs?: number): ReplayProjectedFrame {
-    const count = Math.min(this.countEventsAtOrBeforeSeq(Math.max(0, targetSeq)),
-      simTimeMs === undefined ? Infinity : this.countEventsAtOrBefore(Math.max(0, Math.min(simTimeMs, this.meta.duration_ms))));
+    const safeTime = simTimeMs !== undefined && Number.isFinite(simTimeMs)
+      ? Math.max(0, Math.min(simTimeMs, this.meta.duration_ms))
+      : undefined;
+    const count = Math.min(
+      this.countEventsAtOrBeforeSeq(Math.max(0, targetSeq)),
+      safeTime === undefined ? Infinity : this.countEventsAtOrBefore(safeTime),
+    );
     const projected = this.stateAtEventCount(count);
     const seq = count > 0 ? this.events[count - 1].seq : 0;
-    const effectiveTime = simTimeMs !== undefined
-      ? Math.max(0, Math.min(simTimeMs, this.meta.duration_ms))
+    const effectiveTime = safeTime !== undefined
+      ? safeTime
       : Math.max(0, Math.min(projected.simTimeMs, this.meta.duration_ms));
     return {
       run: materializeRunState(this.meta.initial_state, projected, effectiveTime),
-      visibleEvents: this.cachedVisibleEvents,
+      visibleEvents: this.visibleEventsAtCount(count),
+      timeMs: effectiveTime,
+      seq,
+    };
+  }
+
+  projectCanvasFrameAtSeq(targetSeq: number, simTimeMs?: number, maxDialogueEvents = 80): ReplayProjectedFrame {
+    const safeTime = simTimeMs !== undefined && Number.isFinite(simTimeMs)
+      ? Math.max(0, Math.min(simTimeMs, this.meta.duration_ms))
+      : undefined;
+    const count = Math.min(
+      this.countEventsAtOrBeforeSeq(Math.max(0, targetSeq)),
+      safeTime === undefined ? Infinity : this.countEventsAtOrBefore(safeTime),
+    );
+    const projected = this.stateAtEventCount(count);
+    const seq = count > 0 ? this.events[count - 1].seq : 0;
+    const effectiveTime = safeTime !== undefined
+      ? safeTime
+      : Math.max(0, Math.min(projected.simTimeMs, this.meta.duration_ms));
+    return {
+      run: materializeRunState(this.meta.initial_state, projected, effectiveTime),
+      visibleEvents: this.recentDialogueEventsAt(seq, maxDialogueEvents),
       timeMs: effectiveTime,
       seq,
     };

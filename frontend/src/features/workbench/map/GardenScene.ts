@@ -3,6 +3,7 @@ import type {RunState} from '../../../api/simulation';
 import type {ExternalMapSkinConfig} from './asset-registry';
 import type {ResolvedAgentPose} from './types';
 import {campusMinute, sunlight, roomPower, frameAt,phase} from './garden-time.ts';
+import { LIGHTING_REFRESH_MIN_INTERVAL_MS, shouldRefreshLighting } from '../replay/scrub-control.ts';
 
 /** World-space quarter-resolution light map. Only refresh the texture when the lighting changes. */
 export class GardenScene {
@@ -15,6 +16,7 @@ export class GardenScene {
   private readonly maskAtlas?: HTMLImageElement;
   private readonly reduced=window.matchMedia('(prefers-reduced-motion: reduce)');
   private signature='';
+  private lastLightRefreshNowMs=Number.NEGATIVE_INFINITY;
   private power=0;
   private slow=0;
   private lastFrame=-1;
@@ -107,9 +109,15 @@ export class GardenScene {
     rect(shade,3,-2,1,1);
   }
 
-  draw(run:RunState,poses:ResolvedAgentPose[],ms:number,delta:number){
+  private isWebGLContextLost(): boolean {
+    const renderer = this.scene.sys?.game?.renderer as { gl?: WebGLRenderingContext | null } | undefined;
+    return Boolean(renderer?.gl?.isContextLost?.());
+  }
+
+  draw(run:RunState,poses:ResolvedAgentPose[],ms:number,delta:number,nowMs:number=performance.now()){
+    if(!this.scene.cameras?.main || !this.cfg.lighting || this.isWebGLContextLost())return;
     const cam=this.scene.cameras.main;
-    const lighting=this.cfg.lighting!;
+    const lighting=this.cfg.lighting;
     const reduced=this.reduced.matches;
     this.slow=Math.min(180,Math.max(0,this.slow+(delta>35?2:-1)));
     const sparse=this.slow>30;
@@ -127,68 +135,81 @@ export class GardenScene {
     const lightMinute=Math.floor(minute*(cached?1:4))/(cached?1:4);
     const key=[lightMinute,...run.agents.map(a=>[a.arena_id,a.is_sleeping,a.activity_id,a.is_sleeping?'':Math.floor((a.position?.x??0)/32),Math.floor((a.position?.y??0)/32)].join(':')),
       ...(run.activities??[]).map(a=>a.status)].join('|');
-    if(key!==this.signature){
-      this.signature=key;
-      const sun=sunlight(lightMinute);
-      this.power=sun.power;
-      const ctx=this.layer.context;
-      ctx.setTransform(.25,0,0,.25,0,0);
-      const {width,height}=this.layer.canvas;
-      ctx.clearRect(0,0,width*4,height*4);
-      ctx.fillStyle='rgba('+sun.tint+','+sun.alpha+')';
-      ctx.fillRect(0,0,width*4,height*4);
-      const glow=(x:number,y:number,r:number,intensity:number)=>{
-        const g=ctx.createRadialGradient(x,y,1,x,y,r);
-        g.addColorStop(0,'rgba(255,222,133,'+intensity+')');
-        g.addColorStop(.37,'rgba(255,192,87,'+intensity*.6+')');
-        g.addColorStop(1,'rgba(255,177,66,0)');
-        ctx.fillStyle=g;ctx.fillRect(x-r,y-r,r*2,r*2);
-      };
-      for(const [id,mask] of Object.entries(lighting.masks??{})){
-        if(!this.maskAtlas) break;
-        const people=run.agents.filter(a=>a.arena_id===id);
-        const active=(run.activities??[]).some(a=>a.status==='active'&&run.locations.some(l=>l.location_id===a.location_id&&l.arena_id===id));
-        const level=roomPower(id,people,active,minute);
-        if(!level)continue;
-        const [left,top,sy,w,h]=mask;
-        const scatter=()=>ctx.drawImage(this.maskAtlas!,0,sy,w,h,left,top,w*4,h*4);
-        ctx.save();
-        ctx.globalCompositeOperation='destination-out';
-        ctx.globalAlpha=.81*level;
-        scatter();
-        ctx.globalCompositeOperation='source-over';
-        ctx.globalAlpha=level*(.016+.11*sun.power);
-        scatter();
-        ctx.restore();
-        if(sun.power>.01){
-          for(const [x,y,r] of this.lamps.get(id)??[])glow(x,y,r*1.6,level*.29*sun.power);
-          if(level===.32)for(const agent of people){
-            if(agent.is_sleeping)continue;
-            const pos=agent.position??poses.find(p=>p.agentId===agent.agent_id);
-            if(pos)glow(pos.x,pos.y-14,73,sun.power*.18);
+    if(shouldRefreshLighting({
+      signature: key,
+      previousSignature: this.signature,
+      nowMs,
+      lastRefreshNowMs: this.lastLightRefreshNowMs,
+      minIntervalMs: LIGHTING_REFRESH_MIN_INTERVAL_MS,
+    })){
+      const ctx=this.layer?.context;
+      if(ctx){
+        this.signature=key;
+        this.lastLightRefreshNowMs=nowMs;
+        const sun=sunlight(lightMinute);
+        this.power=sun.power;
+        ctx.setTransform(.25,0,0,.25,0,0);
+        const {width,height}=this.layer.canvas;
+        ctx.clearRect(0,0,width*4,height*4);
+        ctx.fillStyle='rgba('+sun.tint+','+sun.alpha+')';
+        ctx.fillRect(0,0,width*4,height*4);
+        const glow=(x:number,y:number,r:number,intensity:number)=>{
+          const g=ctx.createRadialGradient(x,y,1,x,y,r);
+          g.addColorStop(0,'rgba(255,222,133,'+intensity+')');
+          g.addColorStop(.37,'rgba(255,192,87,'+intensity*.6+')');
+          g.addColorStop(1,'rgba(255,177,66,0)');
+          ctx.fillStyle=g;ctx.fillRect(x-r,y-r,r*2,r*2);
+        };
+        for(const [id,mask] of Object.entries(lighting.masks??{})){
+          if(!this.maskAtlas) break;
+          const people=run.agents.filter(a=>a.arena_id===id);
+          const active=(run.activities??[]).some(a=>a.status==='active'&&run.locations.some(l=>l.location_id===a.location_id&&l.arena_id===id));
+          const level=roomPower(id,people,active,minute);
+          if(!level)continue;
+          const [left,top,sy,w,h]=mask;
+          const scatter=()=>ctx.drawImage(this.maskAtlas!,0,sy,w,h,left,top,w*4,h*4);
+          ctx.save();
+          ctx.globalCompositeOperation='destination-out';
+          ctx.globalAlpha=.81*level;
+          scatter();
+          ctx.globalCompositeOperation='source-over';
+          ctx.globalAlpha=level*(.016+.11*sun.power);
+          scatter();
+          ctx.restore();
+          if(sun.power>.01){
+            for(const [x,y,r] of this.lamps.get(id)??[])glow(x,y,r*1.6,level*.29*sun.power);
+            if(level===.32)for(const agent of people){
+              if(agent.is_sleeping)continue;
+              const pos=agent.position??poses.find(p=>p.agentId===agent.agent_id);
+              if(pos)glow(pos.x,pos.y-14,73,sun.power*.18);
+            }
           }
         }
+        if(sun.power>.01)for(const [x,y] of lighting.posts??[]){
+          ctx.save();
+          ctx.translate(x,y);
+          ctx.scale(1,.56);
+          glow(0,0,100,.26*sun.power);
+          ctx.restore();
+          glow(x,y-51,49,.37*sun.power);
+          glow(x,y-51,14,.87*sun.power);
+        }
+        try {
+          if(!this.isWebGLContextLost())this.layer.refresh();
+        } catch {
+          // Ignore transient WebGL upload errors while context is recovering.
+        }
+        this.shadows.clear();
+        this.shadows.fillStyle(0x372c26,.16*(1-sun.power));
+        for(const [x,y] of lighting.trees){
+          this.shadows.fillEllipse(x*32+16-26*sun.shadow,y*32+25,42+32*Math.abs(sun.shadow),14);
+        }
+        for(const lm of this.cfg.landmarks??[]){
+          const cx=(lm.tile_x+lm.width_tiles/2)*32, base=(lm.tile_y+lm.height_tiles-.4)*32;
+          this.shadows.fillEllipse(cx-18*sun.shadow,base,lm.width_tiles*24,15+Math.abs(sun.shadow)*12);
+        }
+        if(this.scene.game?.canvas)this.scene.game.canvas.dataset.sky=sun.stage;
       }
-      if(sun.power>.01)for(const [x,y] of lighting.posts??[]){
-        ctx.save();
-        ctx.translate(x,y);
-        ctx.scale(1,.56);
-        glow(0,0,100,.26*sun.power);
-        ctx.restore();
-        glow(x,y-51,49,.37*sun.power);
-        glow(x,y-51,14,.87*sun.power);
-      }
-      this.layer.refresh();
-      this.shadows.clear();
-      this.shadows.fillStyle(0x372c26,.16*(1-sun.power));
-      for(const [x,y] of lighting.trees){
-        this.shadows.fillEllipse(x*32+16-26*sun.shadow,y*32+25,42+32*Math.abs(sun.shadow),14);
-      }
-      for(const lm of this.cfg.landmarks??[]){
-        const cx=(lm.tile_x+lm.width_tiles/2)*32, base=(lm.tile_y+lm.height_tiles-.4)*32;
-        this.shadows.fillEllipse(cx-18*sun.shadow,base,lm.width_tiles*24,15+Math.abs(sun.shadow)*12);
-      }
-      this.scene.game.canvas.dataset.sky=sun.stage;
     }
     if(this.lastTime===ms)return;
     this.lastTime=ms;

@@ -4,6 +4,7 @@ import { listRuns, type RunSummary } from './api/simulation';
 import { ExperimentEditor } from './features/workbench/ExperimentEditor';
 import { RunArchiveDrawer } from './features/workbench/RunArchiveDrawer';
 import { readSession, writeSession } from './features/workbench/session';
+import { useAccessMode } from './features/workbench/useAccessMode';
 import { Workbench } from './features/workbench/Workbench';
 import { MenuVista } from './features/workbench/MenuVista';
 import { useUiStore, type WorkbenchMode } from './stores/ui-store';
@@ -19,6 +20,7 @@ function route() {
 export default function App() {
   const [view,setView]=useState(route);
   const [archive,setArchive]=useState<'archive'|'history'>();
+  const { readOnly } = useAccessMode();
   const dirty=useRef(false);
   const restoring=useRef(false);
   const client=useQueryClient();
@@ -68,7 +70,7 @@ export default function App() {
     : <div className="loading-campus">正在进入校园…</div>;
   if(view.page==='setup'||view.page==='manage') return <main className="setup-room">
     <header><button className="wood" onClick={home}>‹ 主菜单</button>
-    <h1>{view.page==='setup'?'新建实验':'实验管理'}</h1>
+    <h1>{view.page==='setup'?'新建实验':'实验管理'}{readOnly && <span className="readonly-pill" data-testid="readonly-setup-badge">只读浏览</span>}</h1>
     <button className="wood" onClick={()=>setArchive('archive')}>运行存档</button></header>
     <ExperimentEditor onRunCreated={created} onDirty={dirty}/>
     <RunArchiveDrawer open={!!archive} onClose={()=>setArchive(undefined)} onOpenRun={choose}
@@ -80,9 +82,10 @@ export default function App() {
     <MenuVista/>
     <section className="menu-board">
       <h1>校园涌现</h1>
+      {readOnly && <p className="readonly-pill" data-testid="readonly-mode-badge">只读演示入口 · 可浏览配置与历史回放</p>}
       <nav>{['新建实验','继续实验','历史回放','实验管理'].map((label,i)=>
         <button className="wood" key={label} disabled={i===1&&!current}
-          onClick={()=>[()=>navigate('setup'),()=>choose(current.run_id),()=>setArchive('history'),()=>navigate('manage')][i]()}>
+          onClick={()=>[()=>navigate('setup'),()=>choose(current.run_id,readOnly&&current.last_seq>0?'replay':'live'),()=>setArchive('history'),()=>navigate('manage')][i]()}>
           {label}</button>)}</nav>
       {runs.isError?<button onClick={()=>void runs.refetch()}>运行列表读取失败 · 重试</button>:
         current&&<small>最近实验　{current.name}</small>}

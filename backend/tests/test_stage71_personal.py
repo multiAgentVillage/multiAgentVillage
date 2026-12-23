@@ -172,6 +172,98 @@ async def exercise():
         assert (await b.get("/model-session")).status_code == 403
 
 
+def test_byok_trusted_private_proxy_and_readonly_gateway_isolation():
+    from pydantic import ValidationError
+    from starlette.requests import Request
+    from starlette.responses import Response
+
+    # Public or wildcard CIDRs must be rejected at configuration time.
+    for bad in ("0.0.0.0/0", "::/0", "8.8.8.8/32", "1.1.1.1", "not-a-cidr"):
+        with pytest.raises(ValidationError):
+            Settings(
+                _env_file=None,
+                byok_enabled=True,
+                byok_service_token=TOKEN,
+                byok_trusted_proxy_ips=bad,
+            )
+
+    def make_req(
+        client_host: str,
+        *,
+        method: str = "PUT",
+        host_header: str = "127.0.0.1:55173",
+        origin_header: str = "http://127.0.0.1:55173",
+        gateway_header: str | None = None,
+    ) -> Request:
+        headers = [
+            (b"host", host_header.encode()),
+            (b"origin", origin_header.encode()),
+            (b"x-campus-action", b"model"),
+            (b"sec-fetch-site", b"same-origin"),
+        ]
+        if gateway_header is not None:
+            headers.append((b"x-campus-gateway", gateway_header.encode()))
+        scope = {
+            "type": "http",
+            "asgi": {"version": "3.0"},
+            "http_version": "1.1",
+            "method": method,
+            "scheme": "http",
+            "path": "/model-session",
+            "raw_path": b"/model-session",
+            "query_string": b"",
+            "headers": headers,
+            "client": (client_host, 54321),
+            "server": ("api", 8000),
+        }
+        return Request(scope)
+
+    # Without trusted proxy config, Docker bridge peer IP is strictly rejected.
+    strict_settings = Settings(
+        _env_file=None,
+        byok_enabled=True,
+        byok_origin="http://127.0.0.1:55173",
+        byok_service_token=TOKEN,
+    )
+    strict_vault = Vault(strict_settings)
+    with pytest.raises(Exception) as exc:
+        strict_vault.owner(make_req("172.18.0.6"), Response())
+    assert getattr(exc.value, "status_code", None) == 403
+
+    # With exact Docker bridge subnet trusted, matching Host/Origin passes.
+    proxy_settings = Settings(
+        _env_file=None,
+        byok_enabled=True,
+        byok_origin="http://127.0.0.1:55173",
+        byok_trusted_proxy_ips="172.18.0.0/16",
+        byok_service_token=TOKEN,
+    )
+    proxy_vault = Vault(proxy_settings)
+    resp = Response()
+    owner = proxy_vault.owner(make_req("172.18.0.6"), resp)
+    assert len(owner) == 64
+    assert "campus_personal=" in resp.headers.get("set-cookie", "")
+
+    # Untrusted subnet peer is still rejected.
+    with pytest.raises(Exception) as exc:
+        proxy_vault.owner(make_req("172.19.0.6"), Response())
+    assert getattr(exc.value, "status_code", None) == 403
+
+    # Mismatched Host header through proxy (e.g. public IP host) is rejected.
+    with pytest.raises(Exception) as exc:
+        proxy_vault.owner(
+            make_req("172.18.0.6", host_header="203.0.113.10:8080"), Response()
+        )
+    assert getattr(exc.value, "status_code", None) == 403
+
+    # Requests tagged by the public read-only gateway are always rejected even if Host matches.
+    with pytest.raises(Exception) as exc:
+        proxy_vault.owner(
+            make_req("172.18.0.6", method="GET", gateway_header="readonly"), Response()
+        )
+    assert getattr(exc.value, "status_code", None) == 403
+
+
 @pytest.mark.asyncio
 async def test_routing_planning_decision_speech_and_budget():
     from copy import copy

@@ -4,8 +4,18 @@ import type { ActivityConfig } from '../../api/experiments.ts';
 // UTC arithmetic represents naive campus dates without browser timezone or DST shifts.
 const epoch = (value: string) => Date.parse(value + ':00Z');
 
+function safeCampusDate(clock: CampusClock, ms: number): Date {
+  const base = epoch(clock.start_at);
+  const safeBase = Number.isFinite(base) ? base : 0;
+  const safeMs = Number.isFinite(ms) ? ms : 0;
+  const mult = Number.isFinite(clock.time_multiplier) ? clock.time_multiplier : 1;
+  const target = safeBase + Math.floor(safeMs * mult);
+  const date = new Date(Number.isFinite(target) ? target : safeBase);
+  return Number.isNaN(date.getTime()) ? new Date(0) : date;
+}
+
 export function campusTime(clock: CampusClock, ms: number) {
-  return new Date(epoch(clock.start_at) + Math.floor(ms * clock.time_multiplier)).toISOString().slice(0, 16);
+  return safeCampusDate(clock, ms).toISOString().slice(0, 16);
 }
 
 export function simulationTime(clock: CampusClock, stamp: string) {
@@ -13,7 +23,7 @@ export function simulationTime(clock: CampusClock, stamp: string) {
 }
 
 export function campusStamp(clock: CampusClock, ms: number) {
-  const d = new Date(epoch(clock.start_at) + Math.floor(ms * clock.time_multiplier));
+  const d = safeCampusDate(clock, ms);
   const iso = d.toISOString();
   return `${iso.slice(0, 10)} 星期${'日一二三四五六'[d.getUTCDay()]} ${iso.slice(11, 19)}`;
 }

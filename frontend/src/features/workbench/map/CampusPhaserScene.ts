@@ -851,6 +851,9 @@ export function createCampusPhaserScene(
     }
 
     private syncFrame(nowMs: number): void {
+      if (!this.initialized || !this.game?.canvas || !this.cameras?.main) return;
+      const renderer = this.game.renderer as { gl?: WebGLRenderingContext | null } | undefined;
+      if (renderer?.gl?.isContextLost?.()) return;
       const step = bridge.motionEngine.step(
         nowMs,
         bridge.previewEmojiOverrides,
@@ -888,7 +891,7 @@ export function createCampusPhaserScene(
       const counts = bridge.mapInfo ? sharedPositions(step.poses) : new Map<string, number>();
       this.syncAmbientAnimations(step.displayTimeMs);
       this.syncSprites(step.poses,activeRun,step.displayTimeMs,counts);
-      this.garden?.draw(activeRun,step.poses,step.displayTimeMs,nowMs-this.frameTime);
+      this.garden?.draw(activeRun,step.poses,step.displayTimeMs,nowMs-this.frameTime,nowMs);
       const elapsed = nowMs - this.frameTime;
       this.frameTime = nowMs;
 

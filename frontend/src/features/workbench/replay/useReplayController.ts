@@ -19,6 +19,7 @@ import {
   REPLAY_FULL_CLIENT_EVENT_LIMIT,
   ReplayTimelineStore,
 } from './replay-projector';
+import { AGENT_DETAIL_DEBOUNCE_MS, clampReplayTimeMs } from './scrub-control';
 
 export type ReplaySpeed = 0.5 | 1 | 2 | 4 | 8;
 export const REPLAY_SPEEDS: readonly ReplaySpeed[] = [0.5, 1, 2, 4, 8];
@@ -44,16 +45,18 @@ export interface ReplayControllerState {
   loadError: string | null;
   remoteOnlyMode: boolean;
   isSeekingRemote: boolean;
+  isScrubbing: boolean;
   replayDrive: ReplayDrive | undefined;
   selectedAgentDetail: AgentDetail | undefined;
   selectedAgentSchedule: AgentScheduleItem[] | undefined;
   selectedAgentLoading: boolean;
   selectedAgentUnavailable: boolean;
+  canPreviewLocally: (timeMs: number) => boolean;
   play: () => void;
   pause: () => void;
   togglePlay: () => void;
   setSpeed: (speed: ReplaySpeed) => void;
-  seekToTime: (timeMs: number) => void;
+  seekToTime: (timeMs: number, options?: { scrubbing?: boolean }) => void;
   seekToEvent: (event: DomainEvent) => void;
   stepBy: (deltaMs: number) => void;
   restart: () => void;
@@ -80,12 +83,14 @@ export function useReplayController(
   const fullyLoadedRef = useRef(false);
   const remoteSampleRef = useRef<ReplayFrameSample | null>(null);
   const remoteAbortRef = useRef<AbortController | null>(null);
+  const remoteRequestSeqRef = useRef(0);
   const currentTimeRef = useRef(0);
   const currentSeqRef = useRef(0);
   const pinnedSeqRef = useRef<number | null>(null);
   const pinnedTimeRef = useRef(0);
 
   const [isPlaying, setIsPlaying] = useState(false);
+  const [isScrubbing, setIsScrubbing] = useState(false);
   const [speed, setSpeedState] = useState<ReplaySpeed>(1);
   const [currentTimeMs, setCurrentTimeMs] = useState(0);
   const [currentSeq, setCurrentSeq] = useState(0);
@@ -110,11 +115,13 @@ export function useReplayController(
 
   // Reset store and playback state whenever runId, enabled, or fresh meta arrives.
   useEffect(() => {
+    remoteRequestSeqRef.current += 1;
     remoteAbortRef.current?.abort();
     remoteAbortRef.current = null;
     remoteSampleRef.current = null;
     setRemoteSample(null);
     setIsSeekingRemote(false);
+    setIsScrubbing(false);
     setIsPlaying(false);
     setCurrentTimeMs(0);
     setCurrentSeq(0);
@@ -196,22 +203,19 @@ export function useReplayController(
 
   const fetchRemoteStateAt = useCallback((desiredTimeMs: number, desiredSeq?: number) => {
     if (!meta) return;
+    const reqId = ++remoteRequestSeqRef.current;
     remoteAbortRef.current?.abort();
     const controller = new AbortController();
     remoteAbortRef.current = controller;
+    const clamped = clampReplayTimeMs(desiredTimeMs, meta.duration_ms);
     setIsSeekingRemote(true);
     setLoadError(null);
     setIsPlaying(false);
-    remoteSampleRef.current=null;
-    setRemoteSample(null);
-    currentSeqRef.current=0;
-    setCurrentSeq(0);
-    currentTimeRef.current=0;
-    setCurrentTimeMs(0);
-    setTargetTimeMs(0);
-    setSeekVersion(v=>v+1);
+    // Keep the requested target timestamp anchored instead of resetting to 0 while seeking.
+    currentTimeRef.current = clamped;
+    setCurrentTimeMs(clamped);
+    setTargetTimeMs(clamped);
 
-    const clamped = Math.max(0, Math.min(desiredTimeMs, meta.duration_ms));
     const params = desiredSeq !== undefined
       ? { seq: Math.min(desiredSeq, meta.total_seq), sim_time_ms: clamped }
       : { sim_time_ms: clamped };
@@ -219,7 +223,7 @@ export function useReplayController(
     void (async () => {
       try {
         const res = await getReplayState(runId, params, controller.signal);
-        if (controller.signal.aborted) return;
+        if (controller.signal.aborted || reqId !== remoteRequestSeqRef.current) return;
         const windowStart = Math.max(0, res.seq - REMOTE_BUBBLE_LOOKBACK_EVENTS);
         let events: DomainEvent[] = [];
         if (res.seq > 0) {
@@ -230,7 +234,7 @@ export function useReplayController(
             res.seq,
             controller.signal,
           );
-          if (controller.signal.aborted) return;
+          if (controller.signal.aborted || reqId !== remoteRequestSeqRef.current) return;
           events = evPage.items.filter(event=>event.seq<=res.seq && event.sim_time_ms<=res.sim_time_ms);
         }
         const sample: ReplayFrameSample = {
@@ -255,10 +259,10 @@ export function useReplayController(
         setAgentQueryTimeMs(res.sim_time_ms);
         setSeekVersion((v) => v + 1);
       } catch (err: unknown) {
-        if (controller.signal.aborted) return;
+        if (controller.signal.aborted || reqId !== remoteRequestSeqRef.current) return;
         setLoadError(err instanceof Error ? err.message : '回放跳点加载失败');
       } finally {
-        if (!controller.signal.aborted) {
+        if (!controller.signal.aborted && reqId === remoteRequestSeqRef.current) {
           setIsSeekingRemote(false);
         }
       }
@@ -271,46 +275,61 @@ export function useReplayController(
     setPinnedSeq(null);
   }, []);
 
-  const seekToTime = useCallback((timeMs: number) => {
+  const canPreviewLocally = useCallback((timeMs: number): boolean => {
+    if (!meta) return false;
+    const store = storeRef.current;
+    if (!store) return false;
+    const clamped = clampReplayTimeMs(timeMs, meta.duration_ms);
+    return store.hasCoverageForTime(clamped, fullyLoadedRef.current);
+  }, [meta]);
+
+  const seekToTime = useCallback((timeMs: number, options?: { scrubbing?: boolean }) => {
     if (!meta) return;
+    const scrubbing = Boolean(options?.scrubbing);
     clearPinnedSeq();
-    const clamped = Math.max(0, Math.min(Math.floor(timeMs), meta.duration_ms));
+    const clamped = clampReplayTimeMs(timeMs, meta.duration_ms);
     const store = storeRef.current;
 
     if (store && store.hasCoverageForTime(clamped, fullyLoadedRef.current)) {
+      remoteRequestSeqRef.current += 1;
       remoteAbortRef.current?.abort();
       remoteSampleRef.current = null;
       setRemoteSample(null);
       setIsSeekingRemote(false);
-      const projected = store.projectAtTime(clamped);
-      currentTimeRef.current = projected.timeMs;
-      currentSeqRef.current = projected.seq;
-      setCurrentTimeMs(projected.timeMs);
-      setCurrentSeq(projected.seq);
-      setTargetTimeMs(projected.timeMs);
-      setAgentQuerySeq(projected.seq);
-      setAgentQueryTimeMs(projected.timeMs);
+      setIsScrubbing(scrubbing);
+      const cursor = store.cursorAtTime(clamped);
+      currentTimeRef.current = cursor.timeMs;
+      currentSeqRef.current = cursor.seq;
+      setCurrentTimeMs(cursor.timeMs);
+      setCurrentSeq(cursor.seq);
+      setTargetTimeMs(cursor.timeMs);
       setSeekVersion((v) => v + 1);
       return;
     }
 
-    // Out of local loaded coverage (either still streaming or >20,000 events) -> authoritative backend seek.
+    // Out of local loaded coverage (either still streaming or >20,000 events).
     setIsPlaying(false);
+    setIsScrubbing(scrubbing);
+    currentTimeRef.current = clamped;
     setCurrentTimeMs(clamped);
     setTargetTimeMs(clamped);
-    fetchRemoteStateAt(clamped);
+    if (!scrubbing) {
+      fetchRemoteStateAt(clamped);
+    }
   }, [clearPinnedSeq, fetchRemoteStateAt, meta]);
 
   const seekToEvent = useCallback((event: DomainEvent) => {
     if (!meta) return;
     setIsPlaying(false);
+    setIsScrubbing(false);
     const store = storeRef.current;
     if (store && !store.exceedsClientBudget && event.seq <= store.loadedMaxSeq) {
+      remoteRequestSeqRef.current += 1;
       remoteAbortRef.current?.abort();
       remoteSampleRef.current = null;
       setRemoteSample(null);
       setIsSeekingRemote(false);
-      const projected = store.projectAtSeq(event.seq, event.sim_time_ms);
+      const projected = store.projectCanvasFrameAtSeq(event.seq, event.sim_time_ms);
       pinnedSeqRef.current = projected.seq;
       pinnedTimeRef.current = projected.timeMs;
       setPinnedSeq(projected.seq);
@@ -319,8 +338,6 @@ export function useReplayController(
       setCurrentTimeMs(projected.timeMs);
       setCurrentSeq(projected.seq);
       setTargetTimeMs(projected.timeMs);
-      setAgentQuerySeq(projected.seq);
-      setAgentQueryTimeMs(projected.timeMs);
       setSeekVersion((v) => v + 1);
       return;
     }
@@ -407,9 +424,13 @@ export function useReplayController(
     const store = storeRef.current;
     if (remoteSample && (remoteOnlyMode || !store?.hasCoverageForTime(currentTimeMs, fullyLoaded))) return remoteSample;
     if (store && store.hasCoverageForTime(currentTimeMs, fullyLoaded)) {
-      const frame = pinnedSeq !== null
-        ? store.projectAtSeq(pinnedSeq, currentTimeMs)
-        : store.projectAtTime(currentTimeMs);
+      const frame = isScrubbing
+        ? (pinnedSeq !== null
+            ? store.projectCanvasFrameAtSeq(pinnedSeq, currentTimeMs)
+            : store.projectCanvasFrameAtTime(currentTimeMs))
+        : (pinnedSeq !== null
+            ? store.projectAtSeq(pinnedSeq, currentTimeMs)
+            : store.projectAtTime(currentTimeMs));
       return {
         run: frame.run,
         events: frame.visibleEvents,
@@ -425,7 +446,7 @@ export function useReplayController(
     };
     // Re-evaluate as pages arrive too (loadedEventsCount).
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [currentSeq, currentTimeMs, enabled, fullyLoaded, loadedEventsCount, meta, pinnedSeq, remoteSample]);
+  }, [currentSeq, currentTimeMs, enabled, fullyLoaded, isScrubbing, loadedEventsCount, meta, pinnedSeq, remoteOnlyMode, remoteSample]);
 
   const projectedSchedule = effectiveAgentId
     ? currentSample?.run?.replay_schedules?.[effectiveAgentId]
@@ -435,17 +456,21 @@ export function useReplayController(
     && meta
     && effectiveAgentId
     && !isSeekingRemote
+    && !isScrubbing
     && !agentEndpointMissing
     && (agentDetailMode === 'memory'
       || (agentDetailMode === 'schedule' && projectedSchedule === undefined)),
   );
 
-  // Sync historical agent detail immediately while paused or switching agents.
+  // Debounce historical agent detail queries while paused so rapid seeks only send one final request.
   useEffect(() => {
-    if (!shouldFetchAgentDetail || isPlaying) return;
-    setAgentQuerySeq(currentSeq);
-    setAgentQueryTimeMs(currentTimeMs);
-  }, [currentSeq, currentTimeMs, isPlaying, shouldFetchAgentDetail]);
+    if (!shouldFetchAgentDetail || isPlaying || isScrubbing) return;
+    const timer = window.setTimeout(() => {
+      setAgentQuerySeq(currentSeq);
+      setAgentQueryTimeMs(currentTimeMs);
+    }, AGENT_DETAIL_DEBOUNCE_MS);
+    return () => window.clearTimeout(timer);
+  }, [currentSeq, currentTimeMs, isPlaying, isScrubbing, shouldFetchAgentDetail]);
 
   // Throttle historical agent-detail queries while playing so memories update smoothly
   // without flickering or flooding the backend.
@@ -514,8 +539,8 @@ export function useReplayController(
     if (store && store.hasCoverageForTime(timeMs, fullyLoadedRef.current)) {
       const pinned = pinnedSeqRef.current;
       const frame = pinned !== null && Math.floor(timeMs) === Math.floor(pinnedTimeRef.current)
-        ? store.projectAtSeq(pinned, timeMs)
-        : store.projectAtTime(timeMs);
+        ? store.projectCanvasFrameAtSeq(pinned, timeMs)
+        : store.projectCanvasFrameAtTime(timeMs);
       return {
         run: frame.run,
         events: frame.visibleEvents,
@@ -528,7 +553,7 @@ export function useReplayController(
     return {
       run: meta.initial_state,
       events: [],
-      timeMs: 0,
+      timeMs: clampReplayTimeMs(timeMs, meta.duration_ms),
       seq: 0,
     };
   }, [meta, remoteOnlyMode]);
@@ -536,7 +561,7 @@ export function useReplayController(
   const replayDrive = useMemo<ReplayDrive | undefined>(() => {
     if (!enabled || !meta) return undefined;
     return {
-      playing: isPlaying && !remoteOnlyMode && !isSeekingRemote,
+      playing: isPlaying && !remoteOnlyMode && !isSeekingRemote && !isScrubbing,
       speed,
       durationMs: meta.duration_ms,
       targetTimeMs,
@@ -548,6 +573,7 @@ export function useReplayController(
     enabled,
     handleEngineTick,
     isPlaying,
+    isScrubbing,
     isSeekingRemote,
     meta,
     projectAt,
@@ -560,10 +586,10 @@ export function useReplayController(
   const allLoadedEvents = useMemo<DomainEvent[]>(() => {
     if (!enabled || !meta) return [];
     const store = storeRef.current;
-    if (!store || store.loadedCount === 0) return currentSample?.events ?? [];
-    return store.allEvents();
+    if (store && store.loadedCount > 0) return store.allEvents();
+    return remoteSample?.events ?? [];
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [currentSample?.events, enabled, loadedEventsCount, meta]);
+  }, [enabled, loadedEventsCount, meta, remoteSample]);
 
   // Retain previous detail only when its cursor is <= current cursor (never leak future memories on backward seek).
   const safeRetainedDetail = !isSeekingRemote
@@ -604,11 +630,13 @@ export function useReplayController(
     loadError,
     remoteOnlyMode,
     isSeekingRemote,
+    isScrubbing,
     replayDrive,
     selectedAgentDetail,
     selectedAgentSchedule,
     selectedAgentLoading,
     selectedAgentUnavailable: agentEndpointMissing,
+    canPreviewLocally,
     play,
     pause,
     togglePlay,

@@ -15,6 +15,7 @@ import { MapOverlayLayer } from './map/MapOverlayLayer';
 import type { MapOverlayHandle } from './map/MapOverlayLayer';
 import { MapToolbar } from './map/MapToolbar';
 import { PhaserCampusStage } from './map/PhaserCampusStage';
+import { AppErrorBoundary } from '../../components/AppErrorBoundary';
 import type { CameraCommand, CameraCommandKind, ProjectedOverlayFrame, ReplayDrive } from './map/types';
 
 const emptyEvents: DomainEvent[] = [];
@@ -262,31 +263,33 @@ export function CampusMap({ run, events = emptyEvents, connected, selected, onSe
             data-frozen={String(frozen)}
             data-zoom={(zoomPercent / 100).toFixed(2)}
           >
-            <PhaserCampusStage
-              run={run}
-              mapInfo={info ?? null}
-              connected={connected}
-              selectedAgentId={selected}
-              events={events}
-              previewEvents={previewBundle?.events ?? emptyEvents}
-              previewEmojiOverrides={previewBundle?.emojiOverrides ?? emptyStringMap}
-              previewActivityOverrides={previewBundle?.activityOverrides ?? emptyStringMap}
-              followSelectedAgent={followSelectedAgent}
-              showLabels={showLabels}
-              showAllNameplates={showAllNameplates}
-              cameraCommand={cameraCommand}
-              replayDrive={replayDrive}
-              onSelectAgent={id=>{
-                const now=performance.now();
-                if(lastClick.current.id===id&&now-lastClick.current.time<400)follow(id);
-                else onSelect(id);
-                lastClick.current={id,time:now};
-              }}
-              onUserPanBreakFollow={handleUserPanBreakFollow}
-              onFrameProjected={handleFrameProjected}
-              onOverlayContentChange={setOverlayContent}
-              onZoomChange={handleZoomChange}
-            />
+            <AppErrorBoundary scope="stage">
+              <PhaserCampusStage
+                run={run}
+                mapInfo={info ?? null}
+                connected={connected}
+                selectedAgentId={selected}
+                events={events}
+                previewEvents={previewBundle?.events ?? emptyEvents}
+                previewEmojiOverrides={previewBundle?.emojiOverrides ?? emptyStringMap}
+                previewActivityOverrides={previewBundle?.activityOverrides ?? emptyStringMap}
+                followSelectedAgent={followSelectedAgent}
+                showLabels={showLabels}
+                showAllNameplates={showAllNameplates}
+                cameraCommand={cameraCommand}
+                replayDrive={replayDrive}
+                onSelectAgent={id=>{
+                  const now=performance.now();
+                  if(lastClick.current.id===id&&now-lastClick.current.time<400)follow(id);
+                  else onSelect(id);
+                  lastClick.current={id,time:now};
+                }}
+                onUserPanBreakFollow={handleUserPanBreakFollow}
+                onFrameProjected={handleFrameProjected}
+                onOverlayContentChange={setOverlayContent}
+                onZoomChange={handleZoomChange}
+              />
+            </AppErrorBoundary>
             <MapOverlayLayer
               ref={overlayRef}
               content={overlayContent}

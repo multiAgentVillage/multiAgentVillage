@@ -41,6 +41,7 @@ x-model-environment: &model-environment
   BYOK_ENABLED: ${BYOK_ENABLED:-false}
   BYOK_SERVICE_TOKEN: ${BYOK_SERVICE_TOKEN:-}
   BYOK_ORIGIN: ${BYOK_ORIGIN:-http://127.0.0.1:5173}
+  BYOK_TRUSTED_PROXY_IPS: ${BYOK_TRUSTED_PROXY_IPS:-}
   BYOK_INTERNAL_URL: http://api:8000
 
 x-backend: &backend

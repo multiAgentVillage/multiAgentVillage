@@ -1,7 +1,9 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Alert, Button, Select, Space, Switch } from 'antd';
 import { useRef, useState } from 'react';
+import { READ_ONLY_REASON } from '../../api/access-mode';
 import {jsonRequest} from '../../api/simulation';
+import { useAccessMode } from './useAccessMode';
 
 export type Intent={preset:string;version:string};
 type Access={personal?:boolean;configured:boolean;required?:string;error?:string}&Intent;
@@ -21,6 +23,7 @@ export function usePersonal(enabled=true){
 export function ModelSettings({model,personal,toggle,runId,required,onPending}:{
   onPending?:(v:boolean)=>void;model:ReturnType<typeof usePersonal>;personal:boolean;toggle?:(v:boolean)=>void;runId?:string;required?:string;
 }){
+  const { readOnly } = useAccessMode();
   const {presets,session}=model;
   const [choice,pick]=useState<string>();
   const preset=required??choice??session?.preset??'deepseek';
@@ -29,7 +32,7 @@ export function ModelSettings({model,personal,toggle,runId,required,onPending}:{
   const [busy,lock]=useState(false);
   const [error,setError]=useState('');
   async function submit(clear=false){
-    if(busy)return;
+    if(busy || readOnly)return;
     if (!window.isSecureContext) {
       if(key.current) key.current.value='';
       setError('个人密钥仅限 HTTPS 或本机环境。');
@@ -54,6 +57,7 @@ export function ModelSettings({model,personal,toggle,runId,required,onPending}:{
     }catch{setError('配置失败，请核对当前会话、供应商及密钥。')}
     finally{lock(false)}
   }
+  if(readOnly)return <p data-testid="personal-model-readonly">{READ_ONLY_REASON} 个人模型配置已禁用。</p>;
   if(model.failed)return <Alert type="error" title="无法读取凭据状态，暂不可创建混合运行"/>;
   if(model.pending)return <p>正在读取模型配置…</p>;
   if(!presets?.enabled||!window.isSecureContext)return <p>个人密钥未开放或连接不安全。

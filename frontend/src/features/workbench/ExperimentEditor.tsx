@@ -1,9 +1,10 @@
 import { ModelSettings, usePersonal } from './PersonalModel';
 import { ActivityEditor } from './ActivityEditor';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { Alert, Button, Dropdown, Form, Input, Select, Space, Tabs, Typography } from 'antd';
+import { Alert, Button, Dropdown, Form, Input, Select, Space, Tabs, Tooltip, Typography } from 'antd';
 import type { MenuProps } from 'antd';
 import { useEffect, useRef, useState } from 'react';
+import { READ_ONLY_REASON } from '../../api/access-mode';
 import { ApiError } from '../../api/client';
 import type { FieldError } from '../../api/client';
 import {
@@ -36,6 +37,7 @@ import type { CampusClock, RunSummary } from '../../api/simulation';
 import { newRequestId } from './event-state';
 import { resolveMapSkinConfig, spritePortraitStyle, resolveSpriteSheetSpec, AVAILABLE_SPRITE_OPTIONS } from './map/asset-registry';
 import { readSession, writeSession } from './session';
+import { useAccessMode } from './useAccessMode';
 
 const createExperimentKey = 'campus-w2-create-experiment';
 const createRunKey = 'campus-w2-create-run';
@@ -49,6 +51,7 @@ function uncertain(error: unknown) {
 }
 
 export function ExperimentEditor({ onRunCreated, onDirty }: { onDirty: {current:boolean}; onRunCreated: (run: RunSummary) => void }) {
+  const { readOnly } = useAccessMode();
   const client = useQueryClient();
   const experiments = useQuery({ queryKey: ['experiments'], queryFn: ({ signal }) => listExperiments(signal) });
   const [createAttempt, setCreateAttempt] = useState(() => readSession<ExperimentCreation>(createExperimentKey));
@@ -126,7 +129,7 @@ export function ExperimentEditor({ onRunCreated, onDirty }: { onDirty: {current:
   async function openTemplate(
     kind: 'tsinghua17_hybrid' | 'tsinghua17' | 'v3-town25' | 'v3-hybrid' | 'v3' | 'w2' = 'tsinghua17_hybrid',
   ) {
-    if ((dirty && !confirm('放弃当前修改并打开其他配置？')) || !begin('read')) return;
+    if ((!readOnly && dirty && !confirm('放弃当前修改并打开其他配置？')) || !begin('read')) return;
     try {
       const template = kind === 'tsinghua17_hybrid'
         ? await getV3Template('tsinghua17_hybrid')
@@ -144,12 +147,12 @@ export function ExperimentEditor({ onRunCreated, onDirty }: { onDirty: {current:
       setShowTemplates(false);
       setSelectedId(undefined);
       setAgentIndex(0);
-      setDirty(true);
+      setDirty(!readOnly);
     } catch (error) { showError(error); } finally { end(); }
   }
 
   async function openExperiment(id: string) {
-    if ((dirty && !confirm('放弃当前修改并打开其他配置？')) || !begin('read')) return;
+    if ((!readOnly && dirty && !confirm('放弃当前修改并打开其他配置？')) || !begin('read')) return;
     try { populate(await getExperiment(id)); } catch (error) { showError(error); } finally { end(); }
   }
 
@@ -159,7 +162,7 @@ export function ExperimentEditor({ onRunCreated, onDirty }: { onDirty: {current:
   }
 
   async function save() {
-    if (!draft || !begin('save')) return;
+    if (readOnly || !draft || !begin('save')) return;
     try {
       let experiment: Experiment;
       if (draft.experimentId) {
@@ -186,6 +189,7 @@ export function ExperimentEditor({ onRunCreated, onDirty }: { onDirty: {current:
   }
 
   async function launch() {
+    if (readOnly) return;
     if(!runAttempt&&hybrid&&(model.pending||model.failed||(personal&&(pendingKey||!model.presets?.enabled||!model.session?.configured)))){
       changeTab('实验设置');setMessage({type:'warning',text:'请确认模型服务及个人密钥配置。'});return;
     }
@@ -210,13 +214,14 @@ export function ExperimentEditor({ onRunCreated, onDirty }: { onDirty: {current:
   }
 
   function updateAgent(patch: Partial<AgentDraft>) {
+    if (readOnly) return;
     setDraft((current) => current && { ...current, agents: current.agents.map((agent, index) =>
       index === agentIndex ? { ...agent, ...patch } : agent) });
     setDirty(true);
   }
 
   function addRelationship() {
-    if (!draft) return;
+    if (readOnly || !draft) return;
     const current = draft.agents[agentIndex];
     if (!current || current.relationships.length >= MAX_RELATIONSHIPS_PER_AGENT) return;
     const used = new Set(current.relationships.map((row) => row.target));
@@ -231,7 +236,7 @@ export function ExperimentEditor({ onRunCreated, onDirty }: { onDirty: {current:
   }
 
   function syncRelationship(targetKey: string, description: string) {
-    if (!draft) return;
+    if (readOnly || !draft) return;
     const result = syncRelationshipToPeer(draft, agentIndex, targetKey, description);
     if (result.status === 'added' || result.status === 'updated') {
       setDraft(result.nextDraft);
@@ -250,7 +255,7 @@ export function ExperimentEditor({ onRunCreated, onDirty }: { onDirty: {current:
 
   const maxAgents = draft ? maxAgentsForConfig(draft.config) : null;
   function addAgent() {
-    if (!draft || maxAgents === null || draft.agents.length >= maxAgents) return;
+    if (readOnly || !draft || maxAgents === null || draft.agents.length >= maxAgents) return;
     const created = createNewAgentDraft(draft, AVAILABLE_SPRITE_OPTIONS.map((item) => item.value));
     const nextIndex = draft.agents.length;
     setDraft({ ...draft, agents: [...draft.agents, created] });
@@ -260,7 +265,7 @@ export function ExperimentEditor({ onRunCreated, onDirty }: { onDirty: {current:
   }
 
   function removeCurrentAgent() {
-    if (!draft || maxAgents === null || draft.agents.length <= 1) return;
+    if (readOnly || !draft || maxAgents === null || draft.agents.length <= 1) return;
     const current = draft.agents[agentIndex];
     if (!current) return;
     const hosted = draft.config.schema_version === 3
@@ -287,7 +292,7 @@ export function ExperimentEditor({ onRunCreated, onDirty }: { onDirty: {current:
 
   const clock = draft?.config.schema_version === 3 ? draft.config.campus_clock : null;
   function changeClock(next: CampusClock) {
-    if (!clock || !draft || draft.config.schema_version !== 3 || next.start_at.length !== 16
+    if (readOnly || !clock || !draft || draft.config.schema_version !== 3 || next.start_at.length !== 16
       || !Number.isInteger(next.time_multiplier) || next.time_multiplier < 1 || next.time_multiplier > 120) return;
     const activities = draft.config.activities.map(item => retimeActivity(item, clock, next, !draft.experimentId));
     const agents = draft.agents.map(a => ({ ...a, schedule: a.schedule.map(s => ({
@@ -300,8 +305,9 @@ export function ExperimentEditor({ onRunCreated, onDirty }: { onDirty: {current:
     setDraft({ ...draft, agents, config: { ...draft.config, campus_clock: next, activities } });
     setDirty(true);
   }
-  const locked = Boolean(busy || createAttempt || runAttempt);
-  const memory = draft && memoryControl(draft, locked);
+  const readLocked = Boolean(busy || createAttempt || runAttempt);
+  const writeLocked = readOnly || readLocked;
+  const memory = draft && memoryControl(draft, writeLocked);
   const agent = draft?.agents[agentIndex];
   const locationOptions = draft?.config.locations.map(({ location_id, name }) => ({ value: location_id, label: name }));
   const agentError = (...path: (string | number)[]) => fieldError('agents', agentIndex, ...path);
@@ -336,24 +342,34 @@ export function ExperimentEditor({ onRunCreated, onDirty }: { onDirty: {current:
         {draft && tab==='实验设置' && <button className="wood" aria-expanded={showTemplates}
           onClick={()=>setShowTemplates(!showTemplates)}>{showTemplates?'收起模板':'切换模板或打开实验'}</button>}
       </header>
+      {readOnly && (
+        <Alert
+          className="editor-feedback"
+          data-testid="readonly-editor-notice"
+          type="info"
+          showIcon
+          title="只读演示入口（可完整浏览实验参数）"
+          description="可自由切换清华园预设或打开已保存实验，展开查看所有角色简介、初始记忆、兴趣、目标、关系网、活动安排与模型预算；保存、修改与创建运行操作已禁用。"
+        />
+      )}
       <div hidden={tab!=='实验设置'|| (!!draft&&!showTemplates)}><div className="experiment-toolbar">
         <Button
           type="primary"
           data-testid="new-tsinghua17-hybrid-experiment"
           onClick={() => void openTemplate('tsinghua17_hybrid')}
-          disabled={locked}
+          disabled={readLocked}
         >
           清华园 · 17 人混合
         </Button>
         <Button
           data-testid="new-tsinghua17-experiment"
           onClick={() => void openTemplate('tsinghua17')}
-          disabled={locked}
+          disabled={readLocked}
         >
           清华园 · 17 人纯规则
         </Button>
         <Dropdown
-          disabled={locked}
+          disabled={readLocked}
           trigger={['click']}
           menu={{
             items: morePresetItems,
@@ -364,7 +380,7 @@ export function ExperimentEditor({ onRunCreated, onDirty }: { onDirty: {current:
             },
           }}
         >
-          <Button data-testid="more-presets-dropdown" disabled={locked}>
+          <Button data-testid="more-presets-dropdown" disabled={readLocked}>
             更多地图与预设 ▾
           </Button>
         </Dropdown>
@@ -375,7 +391,7 @@ export function ExperimentEditor({ onRunCreated, onDirty }: { onDirty: {current:
           value={selectedId}
           virtual={false}
           className="experiment-saved-select"
-          disabled={locked}
+          disabled={readLocked}
           loading={experiments.isPending}
           onChange={(id) => void openExperiment(id)}
           options={experiments.data?.items.map((experiment) => ({
@@ -390,30 +406,31 @@ export function ExperimentEditor({ onRunCreated, onDirty }: { onDirty: {current:
         description={fieldErrors.length > 0 && <ul className="field-error-list">
           {fieldErrors.map((error, index) => <li key={index}>{error.loc.slice(1).join(' / ')} · {error.msg}</li>)}
         </ul>} />}
-      {runAttempt && !busy && <Alert className="editor-feedback" type="warning" showIcon title="创建结果尚未确认"
+      {!readOnly && runAttempt && !busy && <Alert className="editor-feedback" type="warning" showIcon title="创建结果尚未确认"
         description="重试会复用本次运行标识。"
         action={<Button data-testid="retry-create-run" onClick={() => void launch()}>重试创建运行</Button>} />}
-      {createAttempt && !busy && <Alert className="editor-feedback" type="warning" showIcon title="保存结果尚未确认"
+      {!readOnly && createAttempt && !busy && <Alert className="editor-feedback" type="warning" showIcon title="保存结果尚未确认"
         description="重试会复用原实验标识和配置。" />}
       {draft && agent && <Form layout="vertical" className="experiment-editor" data-testid="experiment-editor"
         onFinish={() => void save()}>
         <Form.Item hidden={tab!=='实验设置'} label="实验名称"  htmlFor="experiment-name" help={fieldError('name')}
           validateStatus={fieldError('name') ? 'error' : undefined}>
-          <Input id="experiment-name" data-testid="experiment-name" value={draft.name} disabled={locked}
-            onChange={(event) => { const name = event.target.value; setDraft({ ...draft, name }); setDirty(true); }} />
+          <Input id="experiment-name" data-testid="experiment-name" value={draft.name} readOnly={readOnly} disabled={readLocked}
+            onChange={(event) => { if (readOnly) return; const name = event.target.value; setDraft({ ...draft, name }); setDirty(true); }} />
         </Form.Item>
         {draft.config.schema_version === 3 && (
           <div className="editor-fields">
             {clock && <><section className="clock-fields" hidden={tab!=='实验设置'}>
               <Form.Item label="校园起始时间">
-                <Input type="datetime-local" value={clock.start_at} disabled={locked}
+                <Input type="datetime-local" value={clock.start_at} disabled={writeLocked}
                   onChange={event => changeClock({ ...clock, start_at: event.target.value })} />
               </Form.Item>
               <Form.Item label="校园倍率（1–120）">
-                <Input type="number" min={1} max={120} disabled={locked} value={clock.time_multiplier}
+                <Input type="number" min={1} max={120} disabled={writeLocked} value={clock.time_multiplier}
                   onChange={event => changeClock({ ...clock, time_multiplier: Number(event.target.value) })} />
               </Form.Item>
-              </section><section hidden={tab!=='活动安排'}><ActivityEditor config={draft.config} agents={draft.agents} locked={locked} update={activities => {
+              </section><section hidden={tab!=='活动安排'}><ActivityEditor config={draft.config} agents={draft.agents} locked={readLocked} readOnly={readOnly} update={activities => {
+                if (readOnly) return;
                 setDraft({ ...draft, config: { ...draft.config, activities } });
                 setDirty(true);
               }} />
@@ -427,14 +444,15 @@ export function ExperimentEditor({ onRunCreated, onDirty }: { onDirty: {current:
                 id="v3-simulation-mode"
                 data-testid="v3-simulation-mode"
                 value={draft.config.simulation_mode}
-                disabled={locked}
+                disabled={writeLocked}
                 virtual={false}
                 options={[
                   { value: 'hybrid', label: '混合模型 · 对话与自主决策' },
                   { value: 'rule', label: '纯规则 · 零模型调用' },
                 ]}
                 onChange={(simulation_mode: 'rule' | 'hybrid') => {
-                  setDraft(changeDecisionSettings(draft, locked, { mode: simulation_mode }));
+                  if (writeLocked) return;
+                  setDraft(changeDecisionSettings(draft, writeLocked, { mode: simulation_mode }));
                   setDirty(true);
                 }}
               />
@@ -447,9 +465,9 @@ export function ExperimentEditor({ onRunCreated, onDirty }: { onDirty: {current:
                 min={0}
                 max={100000}
                 value={draft.config.budget.max_model_requests}
-                disabled={locked}
+                disabled={writeLocked}
                 onChange={(event) => {
-                  if (draft.config.schema_version !== 3) return;
+                  if (writeLocked || draft.config.schema_version !== 3) return;
                   const parsed = Math.max(0, Math.min(100000, Number(event.target.value) || 0));
                   setDraft({
                     ...draft,
@@ -468,25 +486,27 @@ export function ExperimentEditor({ onRunCreated, onDirty }: { onDirty: {current:
               <Select id="cognition-mode" data-testid="cognition-mode" virtual={false} {...memory}
                 options={[{ value: 'on', label: '开启 · 多轮认知' }, { value: 'off', label: '关闭 · 单轮对照' }]}
                 onChange={(value: 'on' | 'off') => {
-                  setDraft(changeDecisionSettings(draft, locked, { enabled: value === 'on' }));
+                  if (writeLocked) return;
+                  setDraft(changeDecisionSettings(draft, writeLocked, { enabled: value === 'on' }));
                   setDirty(true);
                 }} />
             </Form.Item>}
             {memory && draft.config.cognition && <Form.Item label="预算覆盖校园日数" htmlFor="cognitive-days"
               help={fieldError('cognition', 'budget_days') || '从开局起每 24 校园小时分配额度，余量结转。不会自动结束运行。'}>
-              <Input id="cognitive-days" type="number" min={1} max={100000} disabled={locked}
+              <Input id="cognitive-days" type="number" min={1} max={100000} disabled={writeLocked}
                 value={draft.config.cognition.budget_days}
                 onChange={event => {
-                  setDraft(changeDecisionSettings(draft, locked, { days: event.target.valueAsNumber }));
+                  if (writeLocked) return;
+                  setDraft(changeDecisionSettings(draft, writeLocked, { days: event.target.valueAsNumber }));
                   setDirty(true);
                 }} />
             </Form.Item>}
             {hybrid && <Form.Item label="每次输出（Token）" htmlFor="v3-output"
               help={fieldError('budget','max_output_tokens_per_call')}>
-              <Input id="v3-output" type="number" min={1} disabled={locked}
+              <Input id="v3-output" type="number" min={1} disabled={writeLocked}
                 value={draft.config.budget.max_output_tokens_per_call}
                 onChange={event=>{
-                  if(draft.config.schema_version!==3)return;
+                  if(writeLocked || draft.config.schema_version!==3)return;
                   const max_output_tokens_per_call=Math.max(1,Math.floor(Number(event.target.value)));
                   setDraft({...draft,config:{...draft.config,budget:{...draft.config.budget,max_output_tokens_per_call}}});
                   setDirty(true);
@@ -504,23 +524,27 @@ export function ExperimentEditor({ onRunCreated, onDirty }: { onDirty: {current:
               <small>核心 {draft.agents.filter((a) => a.tier !== 'background').length} · 背景 {draft.agents.filter((a) => a.tier === 'background').length}</small>
             </div>
             <Space size={8} wrap>
-              <Button
-                type="primary"
-                className="activity-add-btn"
-                data-testid="agent-add"
-                disabled={locked || draft.agents.length >= maxAgents}
-                onClick={addAgent}
-              >
-                ＋ 添加人物
-              </Button>
-              <Button
-                danger
-                data-testid="agent-remove"
-                disabled={locked || draft.agents.length <= 1}
-                onClick={removeCurrentAgent}
-              >
-                移除当前
-              </Button>
+              <Tooltip title={readOnly ? READ_ONLY_REASON : undefined}>
+                <Button
+                  type="primary"
+                  className="activity-add-btn"
+                  data-testid="agent-add"
+                  disabled={writeLocked || draft.agents.length >= maxAgents}
+                  onClick={addAgent}
+                >
+                  ＋ 添加人物
+                </Button>
+              </Tooltip>
+              <Tooltip title={readOnly ? READ_ONLY_REASON : undefined}>
+                <Button
+                  danger
+                  data-testid="agent-remove"
+                  disabled={writeLocked || draft.agents.length <= 1}
+                  onClick={removeCurrentAgent}
+                >
+                  移除当前
+                </Button>
+              </Tooltip>
             </Space>
           </div>
         )}
@@ -532,7 +556,7 @@ export function ExperimentEditor({ onRunCreated, onDirty }: { onDirty: {current:
               showSearch
               optionFilterProp="label"
               value={agentIndex}
-              disabled={locked}
+              disabled={readLocked}
               virtual={false}
               onChange={(index: number) => setAgentIndex(index)}
               options={draft.agents.map((item, index) => ({
@@ -556,16 +580,16 @@ export function ExperimentEditor({ onRunCreated, onDirty }: { onDirty: {current:
           {isV3 && (
             <Form.Item label="姓名" htmlFor="agent-name" help={agentError('name')}
               validateStatus={agentError('name') ? 'error' : undefined}>
-              <Input id="agent-name" data-testid="agent-name" value={agent.name} maxLength={200} disabled={locked}
+              <Input id="agent-name" data-testid="agent-name" value={agent.name} maxLength={200} readOnly={readOnly} disabled={readLocked}
                 onChange={(event) => updateAgent({ name: event.target.value })} />
             </Form.Item>
           )}
           <Form.Item label="简介" htmlFor="agent-biography" help={agentError('biography')}>
-            <Input.TextArea id="agent-biography" value={agent.biography} disabled={locked} autoSize={{ minRows: 2 }}
+            <Input.TextArea id="agent-biography" value={agent.biography} readOnly={readOnly} disabled={readLocked} autoSize={{ minRows: 2 }}
               onChange={(event) => updateAgent({ biography: event.target.value })} />
           </Form.Item>
           <Form.Item label="初始地点" htmlFor="agent-initial-location" help={agentError('initial_location_id')}>
-            <Select id="agent-initial-location" value={agent.initial_location_id} options={locationOptions} disabled={locked} virtual={false}
+            <Select id="agent-initial-location" value={agent.initial_location_id} options={locationOptions} disabled={writeLocked} virtual={false}
               onChange={(initial_location_id) => updateAgent({ initial_location_id })} />
           </Form.Item>
           {isV3 && (
@@ -575,7 +599,7 @@ export function ExperimentEditor({ onRunCreated, onDirty }: { onDirty: {current:
                   id="agent-sprite-key"
                   value={agent.sprite_key ?? 'default'}
                   options={AVAILABLE_SPRITE_OPTIONS}
-                  disabled={locked}
+                  disabled={writeLocked}
                   virtual={false}
                   onChange={(sprite_key) => updateAgent({ sprite_key })}
                 />
@@ -585,7 +609,7 @@ export function ExperimentEditor({ onRunCreated, onDirty }: { onDirty: {current:
                   id="agent-tier"
                   data-testid="agent-tier"
                   value={agent.tier ?? 'core'}
-                  disabled={locked}
+                  disabled={writeLocked}
                   virtual={false}
                   options={[
                     { value: 'core', label: '核心角色（core · 全程模型感知与自主行动）' },
@@ -599,7 +623,8 @@ export function ExperimentEditor({ onRunCreated, onDirty }: { onDirty: {current:
                   id="agent-initial-memories"
                   data-testid="agent-initial-memories"
                   value={agent.initial_memories}
-                  disabled={locked}
+                  readOnly={readOnly}
+                  disabled={readLocked}
                   autoSize={{ minRows: 2 }}
                   onChange={(event) => updateAgent({ initial_memories: event.target.value })}
                 />
@@ -607,11 +632,11 @@ export function ExperimentEditor({ onRunCreated, onDirty }: { onDirty: {current:
             </>
           )}
           <Form.Item label="兴趣（每行一项）" htmlFor="agent-interests" help={agentError('interests')}>
-            <Input.TextArea id="agent-interests" value={agent.interests} disabled={locked} autoSize={{ minRows: 2 }}
+            <Input.TextArea id="agent-interests" value={agent.interests} readOnly={readOnly} disabled={readLocked} autoSize={{ minRows: 2 }}
               onChange={(event) => updateAgent({ interests: event.target.value })} />
           </Form.Item>
           <Form.Item label="目标（每行一项）" htmlFor="agent-goals" help={agentError('goals')}>
-            <Input.TextArea id="agent-goals" value={agent.goals} disabled={locked} autoSize={{ minRows: 2 }}
+            <Input.TextArea id="agent-goals" value={agent.goals} readOnly={readOnly} disabled={readLocked} autoSize={{ minRows: 2 }}
               onChange={(event) => updateAgent({ goals: event.target.value })} />
           </Form.Item>
         </div>
@@ -632,15 +657,17 @@ export function ExperimentEditor({ onRunCreated, onDirty }: { onDirty: {current:
                       : '单向视角，可一键同步给对方'}
                   </small>
                 </div>
-                <Button
-                  type="primary"
-                  className="activity-add-btn"
-                  data-testid="relationship-add"
-                  disabled={locked || agent.relationships.length >= MAX_RELATIONSHIPS_PER_AGENT || !hasAvailablePeer}
-                  onClick={addRelationship}
-                >
-                  ＋ 添加关系
-                </Button>
+                <Tooltip title={readOnly ? READ_ONLY_REASON : undefined}>
+                  <Button
+                    type="primary"
+                    className="activity-add-btn"
+                    data-testid="relationship-add"
+                    disabled={writeLocked || agent.relationships.length >= MAX_RELATIONSHIPS_PER_AGENT || !hasAvailablePeer}
+                    onClick={addRelationship}
+                  >
+                    ＋ 添加关系
+                  </Button>
+                </Tooltip>
               </div>
               {relSectionError && <Alert className="editor-feedback" type="error" showIcon title={relSectionError} />}
               {!agent.relationships.length && (
@@ -672,7 +699,7 @@ export function ExperimentEditor({ onRunCreated, onDirty }: { onDirty: {current:
                         optionFilterProp="label"
                         value={row.target}
                         options={options}
-                        disabled={locked}
+                        disabled={writeLocked}
                         virtual={false}
                         onChange={(target: string) => updateAgent({
                           relationships: agent.relationships.map((item, i) => (i === index ? { ...item, target } : item)),
@@ -691,7 +718,8 @@ export function ExperimentEditor({ onRunCreated, onDirty }: { onDirty: {current:
                         value={row.description}
                         maxLength={MAX_RELATIONSHIP_TEXT_CHARS}
                         placeholder="如：301 室友、博士导师、摄影搭档"
-                        disabled={locked}
+                        readOnly={readOnly}
+                        disabled={readLocked}
                         onChange={(event) => updateAgent({
                           relationships: agent.relationships.map((item, i) =>
                             (i === index ? { ...item, description: event.target.value } : item)),
@@ -699,24 +727,28 @@ export function ExperimentEditor({ onRunCreated, onDirty }: { onDirty: {current:
                       />
                     </Form.Item>
                     <div className="relationship-actions">
-                      <Button
-                        data-testid={`relationship-sync-${index}`}
-                        disabled={locked || !isKnownPeer || !row.description.trim()}
-                        onClick={() => syncRelationship(row.target, row.description)}
-                      >
-                        同步给对方
-                      </Button>
-                      <Button
-                        danger
-                        aria-label={`删除关系 ${index + 1}`}
-                        data-testid={`relationship-remove-${index}`}
-                        disabled={locked}
-                        onClick={() => updateAgent({
-                          relationships: agent.relationships.filter((_, i) => i !== index),
-                        })}
-                      >
-                        删除
-                      </Button>
+                      <Tooltip title={readOnly ? READ_ONLY_REASON : undefined}>
+                        <Button
+                          data-testid={`relationship-sync-${index}`}
+                          disabled={writeLocked || !isKnownPeer || !row.description.trim()}
+                          onClick={() => syncRelationship(row.target, row.description)}
+                        >
+                          同步给对方
+                        </Button>
+                      </Tooltip>
+                      <Tooltip title={readOnly ? READ_ONLY_REASON : undefined}>
+                        <Button
+                          danger
+                          aria-label={`删除关系 ${index + 1}`}
+                          data-testid={`relationship-remove-${index}`}
+                          disabled={writeLocked}
+                          onClick={() => updateAgent({
+                            relationships: agent.relationships.filter((_, i) => i !== index),
+                          })}
+                        >
+                          删除
+                        </Button>
+                      </Tooltip>
                     </div>
                   </div>
                 );
@@ -731,7 +763,7 @@ export function ExperimentEditor({ onRunCreated, onDirty }: { onDirty: {current:
             <Form.Item label={clock ? '校园出发时间' : '出发时间（仿真毫秒）'} htmlFor={`schedule-time-${index}`}
               help={agentError('schedule', index, 'at_sim_time_ms')} validateStatus={agentError('schedule', index, 'at_sim_time_ms') ? 'error' : undefined}>
               <Input id={`schedule-time-${index}`} data-testid={`schedule-time-${index}`} type={clock ? 'datetime-local' : 'number'}
-                min={clock?.start_at} value={clock && item.at_sim_time_ms != null ? campusTime(clock, item.at_sim_time_ms) : item.at_sim_time_ms ?? ''} disabled={locked}
+                min={clock?.start_at} value={clock && item.at_sim_time_ms != null ? campusTime(clock, item.at_sim_time_ms) : item.at_sim_time_ms ?? ''} disabled={writeLocked}
                 onChange={(event) => {
                   const value = event.target.value;
                   updateAgent({ schedule: agent.schedule.map((row, i) => i === index ? { ...row, at_sim_time_ms: value === '' ? null : clock ? simulationTime(clock, value) : Number(value) } : row) });
@@ -739,30 +771,38 @@ export function ExperimentEditor({ onRunCreated, onDirty }: { onDirty: {current:
             </Form.Item>
             <Form.Item label="目的地" htmlFor={`schedule-target-${index}`}
               help={agentError('schedule', index, 'target_location_id')} validateStatus={agentError('schedule', index, 'target_location_id') ? 'error' : undefined}>
-              <Select id={`schedule-target-${index}`} value={item.target_location_id} options={locationOptions} disabled={locked} virtual={false}
+              <Select id={`schedule-target-${index}`} value={item.target_location_id} options={locationOptions} disabled={writeLocked} virtual={false}
                 onChange={(target_location_id) => updateAgent({ schedule: agent.schedule.map((row, i) => i === index ? { ...row, target_location_id } : row) })} />
             </Form.Item>
-            <Button className="schedule-remove" aria-label={`删除日程 ${index + 1}`} disabled={locked}
-              onClick={() => updateAgent({ schedule: agent.schedule.filter((_, i) => i !== index) })}>删除</Button>
+            <Tooltip title={readOnly ? READ_ONLY_REASON : undefined}>
+              <Button className="schedule-remove" aria-label={`删除日程 ${index + 1}`} disabled={writeLocked}
+                onClick={() => updateAgent({ schedule: agent.schedule.filter((_, i) => i !== index) })}>删除</Button>
+            </Tooltip>
           </div>
         ))}
         <Space wrap>
-          <Button data-testid="schedule-add" disabled={locked} onClick={() => updateAgent({ schedule: [
-            ...agent.schedule, { schedule_id: null, at_sim_time_ms: 0, target_location_id: agent.initial_location_id },
-          ] })}>添加日程</Button>
+          <Tooltip title={readOnly ? READ_ONLY_REASON : undefined}>
+            <Button data-testid="schedule-add" disabled={writeLocked} onClick={() => updateAgent({ schedule: [
+              ...agent.schedule, { schedule_id: null, at_sim_time_ms: 0, target_location_id: agent.initial_location_id },
+            ] })}>添加日程</Button>
+          </Tooltip>
         </Space></section>
         <details className="config-summary"><summary>创建摘要</summary><h2>{draft.name}</h2>
           <p>{draft.agents.length} 位人物　{draft.config.locations.length} 处地点　{draft.config.activities?.length??0} 项活动</p>
           {clock&&<p>{clock.start_at.replace('T',' ')}　校园时间 ×{clock.time_multiplier}</p>}
           <p>{draft.config.schema_version===3&&draft.config.simulation_mode==='hybrid'?'混合决策 · 请求上限 '+draft.config.budget.max_model_requests:'纯规则 · 零模型调用'}</p>
           {hybrid&&<p>模型来源　{personal?(model.session?.preset??'待重新配置')+' · 个人额度':'服务器配置'}</p>}
-        <p>进入校园后等待你开始仿真。</p></details>
-        <footer className="config-actions"><span>{dirty?'尚未保存':'已保存'}</span>
-          <Button data-testid="save-experiment" type="text" htmlType="submit" loading={busy === 'save'} disabled={Boolean(runAttempt || busy)}>
-            {createAttempt ? '重试保存原请求' : '保存实验'}
-          </Button>
-          <Button data-testid="create-run" loading={busy === 'run'} type="primary" disabled={locked}
-            onClick={() => void launch()}>创建并进入校园</Button>
+        <p>{readOnly ? '只读演示入口仅供参数查看。' : '进入校园后等待你开始仿真。'}</p></details>
+        <footer className="config-actions"><span>{readOnly ? '只读浏览 · 不可保存或运行' : (dirty?'尚未保存':'已保存')}</span>
+          <Tooltip title={readOnly ? READ_ONLY_REASON : undefined}>
+            <Button data-testid="save-experiment" type="text" htmlType="submit" loading={busy === 'save'} disabled={readOnly || Boolean(runAttempt || busy)}>
+              {createAttempt ? '重试保存原请求' : '保存实验'}
+            </Button>
+          </Tooltip>
+          <Tooltip title={readOnly ? READ_ONLY_REASON : undefined}>
+            <Button data-testid="create-run" loading={busy === 'run'} type="primary" disabled={writeLocked}
+              onClick={() => void launch()}>创建并进入校园</Button>
+          </Tooltip>
         </footer>
       </Form>}
     </article></div>

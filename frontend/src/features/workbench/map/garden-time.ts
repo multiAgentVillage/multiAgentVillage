@@ -11,16 +11,22 @@ const sky=[
 ];
 
 export function campusMinute(clock:CampusClock|undefined|null,ms:number){
-  return clock?((Date.parse(clock.start_at+':00Z')+Math.floor(ms*clock.time_multiplier))%86400000+86400000)%86400000/60000:720;
+  if(!clock || !Number.isFinite(ms))return 720;
+  const base=Date.parse(clock.start_at+':00Z');
+  if(!Number.isFinite(base))return 720;
+  return ((base+Math.floor(ms*clock.time_multiplier))%86400000+86400000)%86400000/60000;
 }
 export function sunlight(minute:number){
-  const t=((minute%1440)+1440)%1440;
+  const safeMinute=Number.isFinite(minute)?minute:720;
+  const t=((safeMinute%1440)+1440)%1440;
   const end=sky.findIndex(row=>row[0]>t);
-  const a=sky[end-1],b=sky[end];
+  const idx=end>0?end:sky.length-1;
+  const a=sky[idx-1],b=sky[idx];
   const fraction=(t-a[0])/(b[0]-a[0]);
   const blend=fraction*fraction*(3-2*fraction);
   const value=(i:number)=>a[i]+(b[i]-a[i])*blend;
-  const stage=['黎明','清晨','上午','正午','午后','黄昏','夜晚'][[390,540,690,840,1020,1140,1440].findIndex(bound=>t<bound)];
+  const stageIdx=[390,540,690,840,1020,1140,1440].findIndex(bound=>t<bound);
+  const stage=['黎明','清晨','上午','正午','午后','黄昏','夜晚'][stageIdx>=0?stageIdx:6];
   return {stage:t<300?'夜晚':stage, tint:[1,2,3].map(i=>Math.round(value(i))).join(','),
     alpha:value(4), power:value(5),shadow:Math.sin((t-720)*Math.PI/720)};
 }

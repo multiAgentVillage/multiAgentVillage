@@ -1,4 +1,4 @@
-import { Alert, Spin } from 'antd';
+import { Alert, Button, Spin } from 'antd';
 import { useEffect, useRef, useState } from 'react';
 import type { MapPublicView } from '../../../api/maps';
 import type { DomainEvent, RunState } from '../../../api/simulation';
@@ -60,6 +60,8 @@ export function PhaserCampusStage({
 
   const [ready, setReady] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [contextLost, setContextLost] = useState(false);
+  const [remountSeq, setRemountSeq] = useState(0);
 
   const bridgeRef = useRef<SceneBridge | null>(null);
   if (!bridgeRef.current) {
@@ -125,9 +127,24 @@ export function PhaserCampusStage({
     let disposed = false;
     let game: import('phaser').Game | null = null;
     let observer: ResizeObserver | null = null;
+    let canvasEl: HTMLCanvasElement | null = null;
+
+    const handleContextLost = (event: Event) => {
+      event.preventDefault();
+      if (!disposed) {
+        setContextLost(true);
+      }
+    };
+    const handleContextRestored = () => {
+      if (!disposed) {
+        setContextLost(false);
+        setRemountSeq((seq) => seq + 1);
+      }
+    };
 
     setReady(false);
     setError(null);
+    setContextLost(false);
 
     void import('phaser').then((mod) => {
       if (disposed || !host) return;
@@ -162,6 +179,10 @@ export function PhaserCampusStage({
         scene: [scene],
       });
 
+      canvasEl = game.canvas;
+      canvasEl?.addEventListener('webglcontextlost', handleContextLost, false);
+      canvasEl?.addEventListener('webglcontextrestored', handleContextRestored, false);
+
       observer = new ResizeObserver((entries) => {
         if (disposed || !game?.scale.canvas) return;
         const rect = entries[0]?.contentRect;
@@ -181,23 +202,50 @@ export function PhaserCampusStage({
     return () => {
       disposed = true;
       observer?.disconnect();
+      canvasEl?.removeEventListener('webglcontextlost', handleContextLost, false);
+      canvasEl?.removeEventListener('webglcontextrestored', handleContextRestored, false);
       if (game) {
         game.destroy(true);
         game = null;
       }
     };
-  }, [mapModeKey]);
+  }, [mapModeKey, remountSeq]);
 
   return (
     <div className="phaser-canvas-host" ref={containerRef}>
-      {!ready && !error && (
+      {!ready && !error && !contextLost && (
         <div className="phaser-loading-mask">
           <Spin description="正在加载校园像素引擎…" />
         </div>
       )}
+      {contextLost && !error && (
+        <div className="phaser-error-mask" data-testid="webgl-context-lost-mask">
+          <Alert
+            type="warning"
+            showIcon
+            title="地图图形上下文暂时中断"
+            description="浏览器 GPU 上下文已重置，点击下方按钮即可恢复地图画布，当前回放进度不会丢失。"
+            action={
+              <Button size="small" type="primary" onClick={() => setRemountSeq((seq) => seq + 1)}>
+                恢复地图画布
+              </Button>
+            }
+          />
+        </div>
+      )}
       {error && (
         <div className="phaser-error-mask">
-          <Alert type="error" showIcon title="地图渲染初始化失败" description={error} />
+          <Alert
+            type="error"
+            showIcon
+            title="地图渲染初始化失败"
+            description={error}
+            action={
+              <Button size="small" type="primary" onClick={() => setRemountSeq((seq) => seq + 1)}>
+                重新加载地图
+              </Button>
+            }
+          />
         </div>
       )}
     </div>

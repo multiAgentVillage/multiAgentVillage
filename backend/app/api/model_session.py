@@ -4,6 +4,7 @@ import asyncio
 from dataclasses import dataclass, field
 import hashlib
 import hmac
+import ipaddress
 import secrets
 from time import monotonic
 from urllib.parse import urlsplit
@@ -33,6 +34,31 @@ class Credential:
 
     def metadata(self, owner):
         return dict(owner=owner, preset=self.preset, version=self.version)
+
+
+def _trusted_loopback_peer(
+    client_host: str | None, trusted_proxy_ips: str
+) -> tuple[bool, bool]:
+    """Return (allowed, via_trusted_proxy) for loopback HTTP BYOK access."""
+    if client_host in {"127.0.0.1", "::1", "testclient"}:
+        return True, False
+    if not client_host or not trusted_proxy_ips.strip():
+        return False, False
+    try:
+        peer = ipaddress.ip_address(client_host)
+    except ValueError:
+        return False, False
+    for raw in trusted_proxy_ips.split(","):
+        entry = raw.strip()
+        if not entry:
+            continue
+        try:
+            net = ipaddress.ip_network(entry, strict=False)
+        except ValueError:
+            continue
+        if (net.is_private or net.is_loopback) and net.prefixlen > 0 and peer in net:
+            return True, True
+    return False, False
 
 
 class Vault:
@@ -103,18 +129,27 @@ class Vault:
     def owner(self, request, response=None):
         if not self.settings.byok_enabled:
             raise HTTPException(403, "个人模型未开放")
+        if request.headers.get("x-campus-gateway", "").strip().lower() == "readonly":
+            raise HTTPException(403, "只读入口禁止个人模型会话")
         origin = self.settings.byok_origin
         secure = origin.startswith("https://")
+        parsed_origin = urlsplit(origin)
         # Deployment origin is configured explicitly, never inferred from forwarded headers.
         if secure and request.url.scheme != "https":
             raise HTTPException(403, "个人模型需要 HTTPS")
-        if not secure and (
-            not origin.startswith("http://")
-            or urlsplit(origin).hostname not in {"localhost", "127.0.0.1", "::1"}
-            or request.client is None
-            or request.client.host not in {"127.0.0.1", "::1", "testclient"}
-        ):
-            raise HTTPException(403, "个人模型需要 HTTPS 或本机连接")
+        if not secure:
+            peer_ok, via_proxy = _trusted_loopback_peer(
+                request.client.host if request.client is not None else None,
+                self.settings.byok_trusted_proxy_ips,
+            )
+            if (
+                not origin.startswith("http://")
+                or parsed_origin.hostname not in {"localhost", "127.0.0.1", "::1"}
+                or not peer_ok
+            ):
+                raise HTTPException(403, "个人模型需要 HTTPS 或本机连接")
+            if via_proxy and request.headers.get("host") != parsed_origin.netloc:
+                raise HTTPException(403, "请求主机与本机安全入口不匹配")
         if request.method != "GET" and (
             request.headers.get("origin") != origin
             or request.headers.get("x-campus-action") != "model"

@@ -17,6 +17,7 @@ import { NoticeComposer } from './NoticeComposer';
 import { ReplayPlayerBar } from './replay/ReplayPlayerBar';
 import { useReplayController } from './replay/useReplayController';
 import { RunControls } from './RunControls';
+import { useAccessMode } from './useAccessMode';
 import { useEventFeed, useRunUpdates } from './useEventFeed';
 import type { ConnectionState } from './useEventFeed';
 
@@ -383,6 +384,7 @@ function RunMetricsCard({ metrics, loading }: { metrics?: RunMetrics; loading: b
 }
 
 export function Workbench({runId,home,switchMode:setWorkbenchMode}: {runId:string;home:()=>void;switchMode:(mode:WorkbenchMode)=>void}) {
+  const { readOnly } = useAccessMode();
   const workbenchMode = useUiStore((value) => value.workbenchMode);
 
   const isReplay = workbenchMode === 'replay';
@@ -666,6 +668,7 @@ export function Workbench({runId,home,switchMode:setWorkbenchMode}: {runId:strin
         <RunControls runId={runId} status={run.status} events={confirmationEvents} connected={active} home={home}/>}
       <strong ref={clockNode} data-testid="campus-clock">{run.campus_clock?campusStamp(run.campus_clock,displaySimTimeMs)+'　×'+run.campus_clock.time_multiplier:simTime(displaySimTimeMs)}</strong>
       <span>{isReplay?'只读回放':statusNames[run.status]}</span>
+      {readOnly && !isReplay && <span className="readonly-pill" data-testid="hud-readonly-badge">只读演示</span>}
       {!isReplay && <span className={'signal '+(active?'online':'')} role="status"
         title={connectionNames[connection]}>{active?'● 已连接':'○ 同步中断'}</span>}
       {!isReplay&&run.simulation_mode==='hybrid'&&run.budget&&<span>预算 {run.budget.used} / {run.budget.max}</span>}

@@ -13,10 +13,12 @@ import {
 } from 'antd';
 import type { ColumnsType } from 'antd/es/table';
 import { useMemo, useState } from 'react';
+import { buildReplayShareUrl, copyTextToClipboard, READ_ONLY_REASON } from '../../api/access-mode';
 import { listMaps } from '../../api/maps';
 import { deleteRun, listRuns } from '../../api/simulation';
 import type { RunListFilters, RunStatus, RunSummary } from '../../api/simulation';
 import type { WorkbenchMode } from '../../stores/ui-store';
+import { useAccessMode } from './useAccessMode';
 import { simTime } from './Workbench';
 
 const STATUS_META: Record<RunStatus, { label: string; color: string }> = {
@@ -56,12 +58,14 @@ export function RunArchiveDrawer({
   onOpenRun,
   onRunDeleted, historyOnly,
 }: RunArchiveDrawerProps) {
+  const { readOnly } = useAccessMode();
   const client = useQueryClient();
   const [searchText, setSearchText] = useState('');
   const [statusFilter, setStatusFilter] = useState<RunStatus | 'all'>('all');
   const [modeFilter, setModeFilter] = useState<'all' | 'hybrid' | 'rule'>('all');
   const [mapFilter, setMapFilter] = useState<string>('all');
   const [deleteTarget, setDeleteTarget] = useState<RunSummary | null>(null);
+  const [copiedRunId, setCopiedRunId] = useState<string | null>(null);
   const [feedback, setFeedback] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
 
   const mapsQuery = useQuery({
@@ -203,10 +207,11 @@ export function RunArchiveDrawer({
       title: '操作',
       key: 'actions',
       fixed: 'right',
-      width: historyOnly ? 96 : 210,
+      width: historyOnly ? 176 : 292,
       render: (_: unknown, record: RunSummary) => {
         const isRunning = record.status === 'RUNNING';
         const replayDisabled = record.last_seq === 0 && (record.status === 'DRAFT' || record.status === 'READY');
+        const copied = copiedRunId === record.run_id;
         return (
           <Space size={6}>
             {!historyOnly && <Button
@@ -234,13 +239,33 @@ export function RunArchiveDrawer({
                 回放
               </Button>
             </Tooltip>
-            {!historyOnly && <Tooltip title={isRunning ? '运行中的仿真不可删除，请先暂停或停止' : '删除本次仿真记录（不影响实验模板）'}>
+            <Tooltip title={replayDisabled ? '暂无可分享回放' : '复制直达回放链接'}>
+              <Button
+                size="small"
+                disabled={replayDisabled}
+                data-testid={`archive-copy-replay-${record.run_id}`}
+                onClick={() => {
+                  const url = buildReplayShareUrl(window.location.origin, window.location.pathname, record.run_id);
+                  void copyTextToClipboard(url).then((ok) => {
+                    if (ok) {
+                      setCopiedRunId(record.run_id);
+                      window.setTimeout(() => setCopiedRunId((cur) => (cur === record.run_id ? null : cur)), 2000);
+                    }
+                  });
+                }}
+              >
+                {copied ? '已复制' : '复制链接'}
+              </Button>
+            </Tooltip>
+            {!historyOnly && <Tooltip title={readOnly ? READ_ONLY_REASON : (isRunning ? '运行中的仿真不可删除，请先暂停或停止' : '删除本次仿真记录（不影响实验模板）')}>
               <Button
                 size="small"
                 danger
-                disabled={isRunning}
+                disabled={readOnly || isRunning}
                 data-testid={`archive-delete-${record.run_id}`}
-                onClick={() => setDeleteTarget(record)}
+                onClick={() => {
+                  if (!readOnly) setDeleteTarget(record);
+                }}
               >
                 删除
               </Button>
@@ -324,6 +349,15 @@ export function RunArchiveDrawer({
             />
           </div>
 
+          {readOnly && (
+            <Alert
+              type="info"
+              showIcon
+              title="只读演示模式：可浏览任意历史存档、进入回放或复制直达链接；删除操作已禁用。"
+              data-testid="archive-readonly-alert"
+            />
+          )}
+
           {feedback && (
             <Alert
               type={feedback.type}
@@ -371,7 +405,7 @@ export function RunArchiveDrawer({
           if (!deleteMutation.isPending) setDeleteTarget(null);
         }}
         onOk={() => {
-          if (deleteTarget) deleteMutation.mutate(deleteTarget.run_id);
+          if (!readOnly && deleteTarget) deleteMutation.mutate(deleteTarget.run_id);
         }}
       >
         {deleteTarget && (

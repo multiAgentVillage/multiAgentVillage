@@ -1,4 +1,5 @@
 """Shared process settings; container values are supplied by Compose."""
+import ipaddress
 from typing import Literal
 
 from pydantic import Field, SecretStr, field_validator, model_validator
@@ -27,6 +28,7 @@ class Settings(BaseSettings):
     # --- Stage 3/4 LLM & 25-agent concurrency settings (backend-only; never expose via VITE_*) ---
     byok_enabled: bool = False
     byok_origin: str = "http://127.0.0.1:5173"
+    byok_trusted_proxy_ips: str = ""
     byok_internal_url: str = "http://127.0.0.1:8000"
     byok_service_token: SecretStr = SecretStr("")
     llm_enabled: bool = False
@@ -79,6 +81,18 @@ class Settings(BaseSettings):
         if value and make_url(value.get_secret_value()).drivername != "postgresql+asyncpg":
             raise ValueError("DATABASE_URL must use postgresql+asyncpg")
         return value
+
+    @field_validator("byok_trusted_proxy_ips")
+    @classmethod
+    def validate_byok_trusted_proxy_ips(cls, value: str) -> str:
+        entries = [part.strip() for part in value.split(",") if part.strip()]
+        for entry in entries:
+            net = ipaddress.ip_network(entry, strict=False)
+            if net.prefixlen == 0 or not (net.is_private or net.is_loopback):
+                raise ValueError(
+                    f"BYOK_TRUSTED_PROXY_IPS entry must be a private or loopback IP/CIDR: {entry}"
+                )
+        return ",".join(entries)
 
     @model_validator(mode="after")
     def validate_llm_and_embedding_settings(self) -> "Settings":

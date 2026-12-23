@@ -32,9 +32,11 @@ def load_env_file(path: Path) -> dict[str, str]:
     return values
 
 
-def require_config(env_file: Path) -> dict[str, str]:
+def require_config(env_file: Path, *, require_server_key: bool = True) -> dict[str, str]:
     file_vals = load_env_file(env_file)
-    keys = ("REMOTE_HOST", "REMOTE_PORT", "REMOTE_USER", "REMOTE_PASS", "DEEPSEEK_API_KEY")
+    keys = ["REMOTE_HOST", "REMOTE_PORT", "REMOTE_USER", "REMOTE_PASS"]
+    if require_server_key:
+        keys.append("DEEPSEEK_API_KEY")
     cfg: dict[str, str] = {}
     for key in keys:
         val = os.environ.get(key) or file_vals.get(key, "")
@@ -43,6 +45,8 @@ def require_config(env_file: Path) -> dict[str, str]:
                 f"[ERROR] Missing {key}. Please populate {env_file} or set environment variable {key}."
             )
         cfg[key] = val
+    if not require_server_key:
+        cfg["DEEPSEEK_API_KEY"] = os.environ.get("DEEPSEEK_API_KEY") or file_vals.get("DEEPSEEK_API_KEY", "")
     cfg["DEEPSEEK_BASE_URL"] = (
         os.environ.get("DEEPSEEK_BASE_URL")
         or file_vals.get("DEEPSEEK_BASE_URL")
@@ -150,18 +154,20 @@ def main() -> None:
     parser = argparse.ArgumentParser(description="Start remote DeepSeek stack and open local browser.")
     parser.add_argument("--env-file", type=Path, default=DEFAULT_ENV_FILE, help="Local secrets env file")
     parser.add_argument("--no-browser", action="store_true", help="Do not auto-open browser window")
+    parser.add_argument("--byok-only", action="store_true", help="Open admin SSH tunnel for browser personal API keys without enabling server LLM_ENABLED")
     parser.add_argument("--keep-llm-on-exit", action="store_true", help="Do not disable LLM_ENABLED on Ctrl+C")
     parser.add_argument("--check-only", action="store_true", help="Validate config only without connecting")
     args = parser.parse_args()
 
-    cfg = require_config(args.env_file)
+    cfg = require_config(args.env_file, require_server_key=not args.byok_only)
     local_port = int(cfg["LOCAL_PORT"])
     remote_dir = cfg["REMOTE_DIR"]
 
     if args.check_only:
+        mode = "byok-only" if args.byok_only else f"server-llm({cfg['DEEPSEEK_MODEL']})"
         print(
             f"[OK] Config validated: host={cfg['REMOTE_HOST']}:{cfg['REMOTE_PORT']} "
-            f"user={cfg['REMOTE_USER']} model={cfg['DEEPSEEK_MODEL']} local_port={local_port}"
+            f"user={cfg['REMOTE_USER']} mode={mode} local_port={local_port}"
         )
         return
 
@@ -177,40 +183,57 @@ def main() -> None:
     )
     server: _ThreadedTunnelServer | None = None
     try:
-        print(f"[2/4] Enabling DeepSeek ({cfg['DEEPSEEK_MODEL']}) in remote {remote_dir}/.env ...")
-        update_remote_env(
-            client,
-            remote_dir,
-            {
-                "LLM_ENABLED": "true",
-                "LLM_PROVIDER": "openai_compatible",
-                "LLM_BASE_URL": cfg["DEEPSEEK_BASE_URL"],
-                "LLM_API_KEY": cfg["DEEPSEEK_API_KEY"],
-                "LLM_MODEL": cfg["DEEPSEEK_MODEL"],
-                "LLM_TIMEOUT_SECONDS": "20.0",
-                "LLM_MAX_RETRIES": "1",
-                "LLM_MAX_CONCURRENCY": "8",
-                "DECISION_JOB_LEASE_SECONDS": "60",
-            },
-        )
+        if args.byok_only:
+            print("[2/4] BYOK-only mode: preserving remote LLM_ENABLED=false (personal keys entered in browser) ...")
+            print("[3/4] Checking remote stack health and BYOK readiness ...")
+            rc, out, err = ssh_run(
+                client,
+                "curl -sf http://127.0.0.1:58000/health/ready >/dev/null && "
+                "curl -sf http://127.0.0.1:55173/healthz >/dev/null && "
+                "curl -sf http://127.0.0.1:55173/api/model-presets",
+                timeout=30,
+            )
+            if out:
+                print(out.strip())
+            if rc != 0:
+                if err:
+                    print(err.strip(), file=sys.stderr)
+                raise SystemExit(f"[ERROR] Remote health check failed with exit code {rc}")
+        else:
+            print(f"[2/4] Enabling DeepSeek ({cfg['DEEPSEEK_MODEL']}) in remote {remote_dir}/.env ...")
+            update_remote_env(
+                client,
+                remote_dir,
+                {
+                    "LLM_ENABLED": "true",
+                    "LLM_PROVIDER": "openai_compatible",
+                    "LLM_BASE_URL": cfg["DEEPSEEK_BASE_URL"],
+                    "LLM_API_KEY": cfg["DEEPSEEK_API_KEY"],
+                    "LLM_MODEL": cfg["DEEPSEEK_MODEL"],
+                    "LLM_TIMEOUT_SECONDS": "20.0",
+                    "LLM_MAX_RETRIES": "1",
+                    "LLM_MAX_CONCURRENCY": "8",
+                    "DECISION_JOB_LEASE_SECONDS": "60",
+                },
+            )
 
-        print("[3/4] Starting remote 6-service Docker stack ...")
-        rc, out, err = ssh_run(
-            client,
-            f"cd {remote_dir} && sudo -n docker compose up -d --no-build && "
-            "for i in $(seq 1 20); do "
-            "  curl -sf http://127.0.0.1:58000/health/ready >/dev/null && "
-            "  curl -sf http://127.0.0.1:55173/healthz >/dev/null && break; "
-            "  sleep 1; "
-            "done && sudo -n docker compose ps",
-            timeout=120,
-        )
-        if out:
-            print(out.strip())
-        if rc != 0:
-            if err:
-                print(err.strip(), file=sys.stderr)
-            raise SystemExit(f"[ERROR] Remote docker compose failed with exit code {rc}")
+            print("[3/4] Starting remote 6-service Docker stack ...")
+            rc, out, err = ssh_run(
+                client,
+                f"cd {remote_dir} && sudo -n docker compose up -d --no-build && "
+                "for i in $(seq 1 20); do "
+                "  curl -sf http://127.0.0.1:58000/health/ready >/dev/null && "
+                "  curl -sf http://127.0.0.1:55173/healthz >/dev/null && break; "
+                "  sleep 1; "
+                "done && sudo -n docker compose ps",
+                timeout=120,
+            )
+            if out:
+                print(out.strip())
+            if rc != 0:
+                if err:
+                    print(err.strip(), file=sys.stderr)
+                raise SystemExit(f"[ERROR] Remote docker compose failed with exit code {rc}")
 
         transport = client.get_transport()
         assert transport is not None
@@ -220,8 +243,13 @@ def main() -> None:
 
         url = f"http://127.0.0.1:{local_port}"
         print(f"\n[4/4] Ready! Local browser URL: {url}")
-        print("      - Click '打开 v3 智能体混合预设' -> '保存实验' -> '创建运行' -> '校验配置' -> '启动运行'")
-        print("      - Press Ctrl+C here when finished (will auto-pause RUNNING runs & turn off LLM_ENABLED).\n")
+        if args.byok_only:
+            print("      - Secure context active via SSH loopback tunnel (server LLM stays OFF).")
+            print("      - Open '新建实验' / '实验管理' -> switch to '个人额度' -> enter your own API Key.")
+            print("      - Press Ctrl+C here when finished (will auto-pause any RUNNING runs).\n")
+        else:
+            print("      - Click '打开 v3 智能体混合预设' -> '保存实验' -> '创建运行' -> '校验配置' -> '启动运行'")
+            print("      - Press Ctrl+C here when finished (will auto-pause RUNNING runs & turn off LLM_ENABLED).\n")
         if not args.no_browser:
             time.sleep(0.3)
             webbrowser.open(url)
@@ -232,7 +260,14 @@ def main() -> None:
     finally:
         if server is not None:
             server.server_close()
-        if not args.keep_llm_on_exit:
+        if args.byok_only:
+            try:
+                print("[SAFEGUARD] Pausing any RUNNING simulations (server LLM remains disabled) ...")
+                pause_all_running_remote(client)
+                print("[SAFEGUARD] Done.")
+            except Exception as exc:
+                print(f"[WARN] Could not pause running simulations cleanly: {exc}", file=sys.stderr)
+        elif not args.keep_llm_on_exit:
             try:
                 print("[SAFEGUARD] Pausing any RUNNING simulations and setting remote LLM_ENABLED=false ...")
                 pause_all_running_remote(client)

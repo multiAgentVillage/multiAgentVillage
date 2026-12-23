@@ -1,10 +1,12 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Alert, Button, Card, Input, Select, Space, Tag, Typography } from 'antd';
+import { Alert, Button, Card, Input, Select, Space, Tag, Tooltip, Typography } from 'antd';
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { READ_ONLY_REASON } from '../../api/access-mode';
 import { ApiError } from '../../api/client';
 import { getCommand, publishNotice } from '../../api/simulation';
 import type { AgentSummary, DomainEvent, NoticeRequest, RunStatus } from '../../api/simulation';
 import { findAppliedNotice, makeNoticeRequest, newRequestId } from './event-state';
+import { useAccessMode } from './useAccessMode';
 
 interface Attempt {
   request: NoticeRequest;
@@ -30,6 +32,7 @@ function restoreAttempt(runId: string): Attempt | undefined {
 export function NoticeComposer({ runId, status, events, connected, agents = [] }: {
   runId: string; status: RunStatus; events: DomainEvent[]; connected: boolean; agents?: AgentSummary[];
 }) {
+  const { readOnly } = useAccessMode();
   const client = useQueryClient();
   const [attempt, setAttempt] = useState<Attempt | undefined>(() => restoreAttempt(runId));
   const [content, setContent] = useState(() => restoreAttempt(runId)?.request.payload.content
@@ -84,7 +87,7 @@ export function NoticeComposer({ runId, status, events, connected, agents = [] }
   );
 
   async function send(request: NoticeRequest) {
-    if (!connected || inFlight.current) return;
+    if (readOnly || !connected || inFlight.current) return;
     inFlight.current = true;
     setAttempt({ request, phase: 'sending' });
     try {
@@ -107,7 +110,7 @@ export function NoticeComposer({ runId, status, events, connected, agents = [] }
   }
 
   const waiting = !appliedEvent && (attempt?.phase === 'sending' || attempt?.phase === 'accepted');
-  const locked = waiting || attempt?.phase === 'uncertain';
+  const locked = readOnly || waiting || attempt?.phase === 'uncertain';
   const isTargeted = effectiveRecipients.length > 0;
   const label = appliedEvent ? '已生效'
     : attempt?.phase === 'accepted' ? '已接收'
@@ -180,15 +183,18 @@ export function NoticeComposer({ runId, status, events, connected, agents = [] }
                 : `定向通知：仅发送给已选 ${effectiveRecipients.length} 名角色并唤醒决策。`)
               : '全体广播：全员写入记忆；仅唤醒核心角色自主决策，背景角色不消耗模型预算。'}
           </Typography.Text>
-          <Button type="primary" htmlType="submit"
-            aria-label={isTargeted ? '发布定向通知' : '发布全体通知'}
-            data-testid="notice-submit"
-            aria-busy={attempt?.phase === 'sending'} loading={attempt?.phase === 'sending'}
-            disabled={!connected || locked || !content.trim() || status !== 'RUNNING'}>
-            {isTargeted ? `发布定向通知（${effectiveRecipients.length}人）` : '发布全体通知'}
-          </Button>
+          <Tooltip title={readOnly ? READ_ONLY_REASON : undefined}>
+            <Button type="primary" htmlType="submit"
+              aria-label={isTargeted ? '发布定向通知' : '发布全体通知'}
+              data-testid="notice-submit"
+              aria-busy={attempt?.phase === 'sending'} loading={attempt?.phase === 'sending'}
+              disabled={readOnly || !connected || locked || !content.trim() || status !== 'RUNNING'}>
+              {isTargeted ? `发布定向通知（${effectiveRecipients.length}人）` : '发布全体通知'}
+            </Button>
+          </Tooltip>
         </div>
-        {status !== 'RUNNING' && <Alert type="warning" showIcon title="当前运行未处于运行中状态，暂不能发布通知。" />}
+        {readOnly && <Alert type="info" showIcon data-testid="notice-readonly-alert" title="只读演示模式：暂不支持发送活动通知。" />}
+        {!readOnly && status !== 'RUNNING' && <Alert type="warning" showIcon title="当前运行未处于运行中状态，暂不能发布通知。" />}
       </form>
       {attempt && (
         <div className="notice-feedback" aria-live="polite" data-testid="command-feedback">
