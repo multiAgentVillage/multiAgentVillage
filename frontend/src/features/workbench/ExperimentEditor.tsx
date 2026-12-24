@@ -27,6 +27,7 @@ import {
   MAX_RELATIONSHIPS_PER_AGENT,
   MAX_RELATIONSHIP_TEXT_CHARS,
   nextRelationshipRowKey,
+  pickInitialLocationForNewAgent,
   removeAgentFromDraft,
   syncRelationshipToPeer,
   type AgentDraft,
@@ -35,6 +36,7 @@ import {
 import { campusTime, retimeActivity, simulationTime } from './campus-time';
 import type { CampusClock, RunSummary } from '../../api/simulation';
 import { newRequestId } from './event-state';
+import { ObjectSettingsEditor } from '../world-objects/ObjectSettingsEditor';
 import { resolveMapSkinConfig, spritePortraitStyle, resolveSpriteSheetSpec, AVAILABLE_SPRITE_OPTIONS } from './map/asset-registry';
 import { readSession, writeSession } from './session';
 import { useAccessMode } from './useAccessMode';
@@ -51,7 +53,7 @@ function uncertain(error: unknown) {
 }
 
 export function ExperimentEditor({ onRunCreated, onDirty }: { onDirty: {current:boolean}; onRunCreated: (run: RunSummary) => void }) {
-  const { readOnly } = useAccessMode();
+  const { readOnly, loaded: accessLoaded } = useAccessMode();
   const client = useQueryClient();
   const experiments = useQuery({ queryKey: ['experiments'], queryFn: ({ signal }) => listExperiments(signal) });
   const [createAttempt, setCreateAttempt] = useState(() => readSession<ExperimentCreation>(createExperimentKey));
@@ -253,7 +255,14 @@ export function ExperimentEditor({ onRunCreated, onDirty }: { onDirty: {current:
     }
   }
 
-  const maxAgents = draft ? maxAgentsForConfig(draft.config) : null;
+  const playerIndex = draft?.agents.findIndex(item => item.tier === 'player') ?? -1;
+  // Keep the 18-bed limit. Other v3 maps support their existing AI roster plus one player.
+  const reservedBed = draft?.config.schema_version === 3 && draft.config.map_id === 'tsinghua-grid-v1';
+  const maxAgents = draft ? maxAgentsForConfig(draft.config, playerIndex >= 0) : null;
+  const playerLimit = draft ? maxAgentsForConfig(draft.config, true) : null;
+  const playerFull = !!draft && playerIndex < 0 && playerLimit !== null && draft.agents.length >= playerLimit;
+  const lastHost = playerIndex >= 0 && draft?.agents.length === 2 && agentIndex !== playerIndex
+    && draft.config.schema_version === 3 && draft.config.activities.some(a => a.activity_type === 'hosted');
   function addAgent() {
     if (readOnly || !draft || maxAgents === null || draft.agents.length >= maxAgents) return;
     const created = createNewAgentDraft(draft, AVAILABLE_SPRITE_OPTIONS.map((item) => item.value));
@@ -265,14 +274,14 @@ export function ExperimentEditor({ onRunCreated, onDirty }: { onDirty: {current:
   }
 
   function removeCurrentAgent() {
-    if (readOnly || !draft || maxAgents === null || draft.agents.length <= 1) return;
+    if (readOnly || !draft || maxAgents === null || draft.agents.length <= 1 || lastHost) return;
     const current = draft.agents[agentIndex];
     if (!current) return;
     const hosted = draft.config.schema_version === 3
       ? draft.config.activities.filter((item) => item.activity_type === 'hosted' && item.host_agent_id === current.agent_id)
       : [];
     const promptText = hosted.length
-      ? `确定移除「${current.name}」？该人物担任 ${hosted.map((a) => `「${a.name}」`).join('、')} 的主持人，移除后将自动改派给其余首位人物。`
+      ? `确定移除「${current.name}」？该人物担任 ${hosted.map((a) => `「${a.name}」`).join('、')} 的主持人，移除后将自动改派给其余首位 AI 人物。`
       : `确定移除人物「${current.name}」？`;
     if (!confirm(promptText)) return;
     const result = removeAgentFromDraft(draft, agentIndex);
@@ -314,6 +323,26 @@ export function ExperimentEditor({ onRunCreated, onDirty }: { onDirty: {current:
 
   const v3MapId = draft?.config.schema_version === 3 ? draft.config.map_id : undefined;
   const isV3 = Boolean(v3MapId);
+  function togglePlayer() {
+    if (!draft || draft.config.schema_version !== 3) return;
+    if (writeLocked || !accessLoaded || playerFull) return;
+    if (playerIndex >= 0) {
+      const result = removeAgentFromDraft(draft, playerIndex);
+      if (!result) return;
+      setDraft(result.nextDraft);
+      setAgentIndex(result.nextIndex);
+    } else {
+      const spawn = reservedBed ? pickInitialLocationForNewAgent(draft) : draft.agents[0].initial_location_id;
+      const player: AgentDraft = {
+        agent_id: newRequestId(), tier: 'player', name: '新同学', initial_location_id: spawn,
+        sprite_key: 'student-18', biography: '由玩家控制的校园来访者', initial_memories: '',
+        interests: '', goals: '', schedule: [], relationships: [],
+      };
+      setDraft({ ...draft, agents: [...draft.agents, player] });
+      setAgentIndex(draft.agents.length);
+    }
+    setDirty(true);
+  }
   const morePresetItems: MenuProps['items'] = [
     { key: 'v3-town25', label: '25 人校园小镇（campus-grid-v1 · 混合）' },
     { key: 'v3-hybrid', label: '8 人经典混合演示（campus-grid-v1）' },
@@ -419,6 +448,27 @@ export function ExperimentEditor({ onRunCreated, onDirty }: { onDirty: {current:
             onChange={(event) => { if (readOnly) return; const name = event.target.value; setDraft({ ...draft, name }); setDirty(true); }} />
         </Form.Item>
         {draft.config.schema_version === 3 && (
+          <Form.Item hidden={tab !== '实验设置'} label="玩家角色" extra={playerFull
+            ? '当前地图人数已满，请先在「人物管理」移除一位人物。'
+            : '可在「人物管理」修改玩家的姓名、外观和出生地点。'}>
+            <Space wrap>
+              <Button data-testid="toggle-player" disabled={writeLocked || !accessLoaded || playerFull || (playerIndex >= 0 && draft.agents.length === 1)}
+                onClick={togglePlayer}>{playerIndex < 0 ? '加入独立玩家' : '移除玩家'}</Button>
+              {playerIndex >= 0 && <Button type="link" onClick={() => { setAgentIndex(playerIndex); changeTab('人物管理'); }}>
+                {readOnly ? '查看玩家' : '编辑玩家'} · {draft.agents[playerIndex].name}
+              </Button>}
+            </Space>
+          </Form.Item>
+        )}
+        {draft.config.schema_version === 3 && tab === '实验设置' && (
+          <ObjectSettingsEditor value={draft.config.world_objects} disabled={writeLocked || !accessLoaded}
+            onChange={world_objects => {
+              if (writeLocked || !accessLoaded || draft.config.schema_version !== 3) return;
+              setDraft({ ...draft, config: { ...draft.config, world_objects } });
+              setDirty(true);
+            }} />
+        )}
+        {draft.config.schema_version === 3 && (
           <div className="editor-fields">
             {clock && <><section className="clock-fields" hidden={tab!=='实验设置'}>
               <Form.Item label="校园起始时间">
@@ -429,7 +479,7 @@ export function ExperimentEditor({ onRunCreated, onDirty }: { onDirty: {current:
                 <Input type="number" min={1} max={120} disabled={writeLocked} value={clock.time_multiplier}
                   onChange={event => changeClock({ ...clock, time_multiplier: Number(event.target.value) })} />
               </Form.Item>
-              </section><section hidden={tab!=='活动安排'}><ActivityEditor config={draft.config} agents={draft.agents} locked={readLocked} readOnly={readOnly} update={activities => {
+              </section><section hidden={tab!=='活动安排'}><ActivityEditor config={draft.config} agents={draft.agents.filter(a => a.tier !== 'player')} locked={readLocked} readOnly={readOnly} update={activities => {
                 if (readOnly) return;
                 setDraft({ ...draft, config: { ...draft.config, activities } });
                 setDirty(true);
@@ -521,7 +571,7 @@ export function ExperimentEditor({ onRunCreated, onDirty }: { onDirty: {current:
           <div className="activity-row roster-toolbar">
             <div className="roster-toolbar-title">
               <strong>校园人物 · {draft.agents.length}/{maxAgents}</strong>
-              <small>核心 {draft.agents.filter((a) => a.tier !== 'background').length} · 背景 {draft.agents.filter((a) => a.tier === 'background').length}</small>
+              <small>核心 {draft.agents.filter(a => (a.tier ?? 'core') === 'core').length} · 背景 {draft.agents.filter((a) => a.tier === 'background').length}{playerIndex >= 0 && ' · 玩家 1'}</small>
             </div>
             <Space size={8} wrap>
               <Tooltip title={readOnly ? READ_ONLY_REASON : undefined}>
@@ -539,7 +589,8 @@ export function ExperimentEditor({ onRunCreated, onDirty }: { onDirty: {current:
                 <Button
                   danger
                   data-testid="agent-remove"
-                  disabled={writeLocked || draft.agents.length <= 1}
+                  title={lastHost ? '请先添加其他 AI 人物或调整主持型活动' : undefined}
+                  disabled={writeLocked || draft.agents.length <= 1 || lastHost}
                   onClick={removeCurrentAgent}
                 >
                   移除当前
@@ -561,7 +612,7 @@ export function ExperimentEditor({ onRunCreated, onDirty }: { onDirty: {current:
               onChange={(index: number) => setAgentIndex(index)}
               options={draft.agents.map((item, index) => ({
                 value: index,
-                label: `${item.name}（${item.tier === 'background' ? '背景' : '核心'} · ${item.agent_id}）`,
+                label: `${item.name}（${item.tier === 'player' ? '玩家' : item.tier === 'background' ? '背景' : '核心'} · ${item.agent_id}）`,
               }))}
             />
           </Form.Item>
@@ -572,7 +623,7 @@ export function ExperimentEditor({ onRunCreated, onDirty }: { onDirty: {current:
             label: (
               <span data-testid={`edit-agent-${item.name}`}>
                 <i className="roster-face" style={spritePortraitStyle(resolveSpriteSheetSpec(item.sprite_key))}/>{item.name}
-                {isV3 && item.tier === 'core' ? ' ★' : ''}
+                {item.tier === 'player' ? ' · 玩家' : isV3 && item.tier === 'core' ? ' ★' : ''}
               </span>
             ),
           }))} />
@@ -605,7 +656,7 @@ export function ExperimentEditor({ onRunCreated, onDirty }: { onDirty: {current:
                 />
               </Form.Item>
               <Form.Item label="角色层级" htmlFor="agent-tier" help={agentError('tier')}>
-                <Select
+                {agent.tier === 'player' ? <Input id="agent-tier" readOnly value="玩家（手动控制）" /> : <Select
                   id="agent-tier"
                   data-testid="agent-tier"
                   value={agent.tier ?? 'core'}
@@ -616,7 +667,7 @@ export function ExperimentEditor({ onRunCreated, onDirty }: { onDirty: {current:
                     { value: 'background', label: '背景角色（background · 日常规则，被搭话/定向通知升级模型）' },
                   ]}
                   onChange={(tier: 'core' | 'background') => updateAgent({ tier })}
-                />
+                />}
               </Form.Item>
               <Form.Item label="初始记忆（每行一条，开局注入信息差线索）" htmlFor="agent-initial-memories" help={agentError('initial_memories')}>
                 <Input.TextArea
@@ -782,7 +833,7 @@ export function ExperimentEditor({ onRunCreated, onDirty }: { onDirty: {current:
         ))}
         <Space wrap>
           <Tooltip title={readOnly ? READ_ONLY_REASON : undefined}>
-            <Button data-testid="schedule-add" disabled={writeLocked} onClick={() => updateAgent({ schedule: [
+            <Button data-testid="schedule-add" disabled={writeLocked || agent.tier === 'player'} onClick={() => updateAgent({ schedule: [
               ...agent.schedule, { schedule_id: null, at_sim_time_ms: 0, target_location_id: agent.initial_location_id },
             ] })}>添加日程</Button>
           </Tooltip>

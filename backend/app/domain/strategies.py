@@ -2,6 +2,8 @@
 from typing import Protocol
 
 from app.domain.routine import routine
+from app.domain.player import player_dialogue
+from app.domain.world_objects.reaction import object_reaction
 from app.domain.decisions import ActionProposal, ActionType, DecisionContext
 
 
@@ -11,6 +13,8 @@ class DecisionStrategy(Protocol):
 
 class RuleDecisionStrategy:
     async def decide(self, context: DecisionContext) -> ActionProposal:
+        if dialogue := player_dialogue(context):
+            return dialogue
         item = context.next_schedule()
         clock = context.campus_clock
         if clock and context.active_conversation:
@@ -19,6 +23,8 @@ class RuleDecisionStrategy:
                                   source="rule", summary="结束未能继续的交谈",
                                   conversation_id=conv.conversation_id, release_turn=conv.turn,
                                   release_partner=conv.partner_agent_id)
+        if context.world_objects and (reaction := object_reaction(context)):
+            return reaction
         if clock and not context.active_conversation:
             due = item.at_sim_time_ms if item else None
             hosting = context.ongoing_action and any(

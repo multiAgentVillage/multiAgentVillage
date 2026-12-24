@@ -65,10 +65,10 @@ const TSINGHUA_BED_CAPACITY: ReadonlyArray<readonly [string, number]> = [
   ['zhaolan-prof-2-bed', 1],
 ];
 
-export function maxAgentsForConfig(config: CampusConfig): number | null {
+export function maxAgentsForConfig(config: CampusConfig, withPlayer = false): number | null {
   if (config.schema_version !== 3) return null;
   if (config.map_id === 'tsinghua-grid-v1') return 18;
-  return 25;
+  return withPlayer ? 26 : 25;
 }
 
 export function pickInitialLocationForNewAgent(draft: EditorDraft): string {
@@ -197,10 +197,13 @@ export function removeAgentFromDraft(
       return nextRel.length === actor.relationships.length ? actor : { ...actor, relationships: nextRel };
     });
 
-  const fallbackHost = remaining[0];
+  const fallbackHost = remaining.find(actor => actor.tier !== 'player');
+  if (!fallbackHost && draft.config.activities.some(
+    act => act.activity_type === 'hosted' && act.host_agent_id === removed.agent_id,
+  )) return null;
   const reassignedActivities: string[] = [];
   const nextActivities = draft.config.activities.map((act) => {
-    if (act.activity_type === 'hosted' && act.host_agent_id === removed.agent_id) {
+    if (fallbackHost && act.activity_type === 'hosted' && act.host_agent_id === removed.agent_id) {
       reassignedActivities.push(act.name);
       return { ...act, host_agent_id: fallbackHost.agent_id };
     }
@@ -215,7 +218,7 @@ export function removeAgentFromDraft(
     },
     nextIndex: Math.min(removeIndex, remaining.length - 1),
     reassignedActivities,
-    fallbackHostName: reassignedActivities.length ? fallbackHost.name : undefined,
+    fallbackHostName: reassignedActivities.length ? fallbackHost?.name : undefined,
   };
 }
 

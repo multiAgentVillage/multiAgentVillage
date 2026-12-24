@@ -628,13 +628,14 @@ def test_stage35_rule_fallback_with_stage1_plan_updates_join_activity_replace_an
 
 
 def test_stage35_invariants_zero_migrations_zero_new_enums_and_domain_purity():
-    # Preserve the historical chain through 0005, followed by Stage 10A.
+    # Both published 0006 revisions share 0005 and converge at a single head.
     backend_dir = Path(__file__).resolve().parents[1]
     cfg = Config(str(backend_dir / "alembic.ini"))
     cfg.set_main_option("script_location", str(backend_dir / "alembic"))
     script = ScriptDirectory.from_config(cfg)
-    assert script.get_heads() == ["0006_cognitive_memory"]
-    assert script.get_revision("0006_cognitive_memory").down_revision == "0005_memory_embeddings"
+    assert script.get_heads() == ["0007_world_objects"]
+    for sibling in ("0006_cognitive_memory", "0006_world_objects"):
+        assert script.get_revision(sibling).down_revision == "0005_memory_embeddings"
 
     # 2. EventType & CommandKind enums remain identical to frozen DB CHECK constraints
     assert set(EVENT_TYPES) == {e.value for e in EventType}

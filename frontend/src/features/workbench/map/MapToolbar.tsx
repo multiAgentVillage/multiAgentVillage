@@ -2,6 +2,7 @@ import { Button, Space, Tooltip } from 'antd';
 import type { CameraCommandKind } from './types';
 
 interface MapToolbarProps {
+  interactions?: import('react').ReactNode;
   zoomPercent: number;
   selectedAgentName?: string;
   followSelectedAgent: boolean;
@@ -20,6 +21,7 @@ interface MapToolbarProps {
 }
 
 export function MapToolbar({
+  interactions,
   zoomPercent,
   selectedAgentName,
   followSelectedAgent,
@@ -38,6 +40,7 @@ export function MapToolbar({
 }: MapToolbarProps) {
   return (
     <div className="map-toolbar" role="toolbar" aria-label="地图视角控制">
+      {interactions}
       <Space size={6} wrap>
         <Button
           size="small"

@@ -68,6 +68,9 @@ test('v3 roster helpers enforce Tsinghua 18-agent cap, pick open beds and unused
   assert.equal(maxAgentsForConfig(cfg), 18);
   assert.equal(maxAgentsForConfig({ ...cfg, map_id: 'campus-grid-v1' }), 25);
 
+  assert.equal(maxAgentsForConfig(cfg, true), 18);
+  assert.equal(maxAgentsForConfig({ ...cfg, map_id: 'campus-grid-v1' }, true), 26);
+
   const draft = makeDraft(cfg, '清华园');
   const created = createNewAgentDraft(draft, ['default', 'student-1', 'student-2', 'student-3']);
   assert.equal(created.agent_id, 'custom-agent-1');
@@ -210,4 +213,19 @@ test('cognition toggles omit the property from requests and preserve days within
   assert.deepEqual((changeDecisionSettings(legacy, false, {enabled:true}).config as CampusConfigV3).cognition,
     {version:1, budget_days:1});
   assert.equal(memoryControl(makeDraft({...cfg, campus_clock: null}, '其他校园'), false), null);
+});
+
+test('removing a host skips the player and only requires a replacement for hosted activities', () => {
+  const agents = ['host', 'player', 'next'].map(agent_id => ({
+    agent_id, name: agent_id, tier: agent_id === 'player' ? 'player' : 'core', interests: [], goals: [],
+  }));
+  const cfg = { schema_version: 3, agents, activities: [
+    { activity_id: 'a', name: '讲座', activity_type: 'hosted', host_agent_id: 'host' },
+  ] } as unknown as CampusConfigV3;
+  const removed = removeAgentFromDraft(makeDraft(cfg, 'test'), 0);
+  assert.equal(removed?.fallbackHostName, 'next');
+  const two = { ...cfg, agents: cfg.agents.slice(0, 2) };
+  assert.equal(removeAgentFromDraft(makeDraft(two, 'test'), 0), null);
+  const solo = removeAgentFromDraft(makeDraft({ ...two, activities: [] }, 'test'), 0);
+  assert.equal(solo?.nextDraft.agents[0].tier, 'player');
 });

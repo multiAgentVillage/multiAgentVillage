@@ -34,7 +34,7 @@ def _status_from_record(record) -> DecisionStatus:
     else:
         status = "idle"
     source = proposal.get("source")
-    if source not in ("rule", "model"):
+    if source not in ("rule", "model", "human"):
         source = "rule"
     return DecisionStatus(
         status=status,

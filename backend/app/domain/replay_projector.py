@@ -11,6 +11,8 @@ from copy import deepcopy
 from dataclasses import dataclass, field
 from typing import Any
 
+from app.domain.world_objects import WorldObject, dump_objects, load_objects
+from app.domain.world_objects.events import OBJECT_EVENTS, apply_object_event
 from app.domain.events import DomainEvent, EventType
 from app.domain.maps import (
     GridMapManifest,
@@ -48,6 +50,7 @@ def serialize_world_entities(
     agents: Mapping[str, AgentRuntime],
     locations: Mapping[str, LocationRuntime],
     activities: Mapping[str, ActivityRuntime],
+    world_objects: dict[str, WorldObject] | None = None,
 ) -> WorldMemento:
     """Encode authoritative runtime entities into a deterministic WorldMemento."""
     state: dict[str, Any] = {
@@ -100,6 +103,8 @@ def serialize_world_entities(
             for act in (activities[acid] for acid in sorted(activities))
         ],
     }
+    if world_objects:
+        state["world_objects"] = dump_objects(world_objects)
     encoded, digest = encode_memento_state(state)
     return WorldMemento(
         run_id=run_id,
@@ -175,6 +180,7 @@ def deserialize_world_entities(memento: WorldMemento) -> dict[str, Any]:
         "agents": agents,
         "locations": locations,
         "activities": activities,
+        "world_objects": load_objects(raw.get("world_objects")),
     }
 
 
@@ -193,6 +199,7 @@ class ReplayWorldState:
     agents: dict[str, AgentRuntime] = field(default_factory=dict)
     locations: dict[str, LocationRuntime] = field(default_factory=dict)
     activities: dict[str, ActivityRuntime] = field(default_factory=dict)
+    world_objects: dict[str, WorldObject] = field(default_factory=dict)
     _manifest_cache: GridMapManifest | None = field(default=None, init=False, repr=False)
     _manifest_loaded: bool = field(default=False, init=False, repr=False)
 
@@ -385,6 +392,7 @@ class ReplayWorldState:
             agents=decoded["agents"],
             locations=decoded["locations"],
             activities=decoded["activities"],
+            world_objects=decoded["world_objects"],
         )
 
     def to_memento(self) -> WorldMemento:
@@ -399,6 +407,7 @@ class ReplayWorldState:
             agents=self.agents,
             locations=self.locations,
             activities=self.activities,
+            world_objects=self.world_objects,
         )
 
     def position_at(self, agent_id: str, sim_time_ms: int) -> dict[str, Any]:
@@ -553,6 +562,7 @@ def _handle_decision_recorded(state: ReplayWorldState, event: DomainEvent) -> No
     # CampusWorld keeps the action and plan version on a same-target MOVE.
     continuing_move = (
         decision["action"] == "MOVE" and agent.action_type == "MOVE"
+        and decision["source"] != "human"
         and decision["target"] == agent.action_payload.get("to_location_id")
     )
     if "host_reminders" in payload:
@@ -662,7 +672,7 @@ def _handle_action_started(state: ReplayWorldState, event: DomainEvent) -> None:
         turn = int(payload.get("turn", 1)) if isinstance(payload.get("turn"), int) else 1
         ended = bool(payload.get("end_conversation", False))
         effective_end = agent.action_ends_at_ms if agent.action_ends_at_ms is not None else event.sim_time_ms + 4000
-        locked_until = effective_end if ended else effective_end + CONVERSATION_REPLY_GRACE_MS
+        locked_until = payload.get("locked_until_ms", effective_end if ended else effective_end + CONVERSATION_REPLY_GRACE_MS)
         agent.action_payload = {
             "target_agent_id": target_id,
             "conversation_id": conv_id,
@@ -754,7 +764,7 @@ def _handle_agent_arrived(state: ReplayWorldState, event: DomainEvent) -> None:
         return
     agent = state.agents[agent_id]
     location_id = payload.get("location_id")
-    if isinstance(location_id, str):
+    if isinstance(location_id, str) or ("location_id" in payload and location_id is None):
         agent.location_id = location_id
 
     if agent.action_id is not None and agent.action_type == "MOVE":
@@ -848,7 +858,7 @@ def _handle_action_interrupted(state: ReplayWorldState, event: DomainEvent) -> N
         started_at = agent.action_started_at_ms
         if isinstance(ends_at, int) and event.sim_time_ms >= ends_at:
             to_loc = agent.action_payload.get("to_location_id")
-            if isinstance(to_loc, str):
+            if isinstance(to_loc, str) or to_loc is None:
                 agent.location_id = to_loc
         elif (isinstance(started_at, int) and event.sim_time_ms > started_at) or agent.action_payload.get("replaces_action_id"):
             agent.location_id = None
@@ -877,6 +887,10 @@ def _handle_activity_time_changed(state: ReplayWorldState, event: DomainEvent) -
         if isinstance(event.payload.get("ends_at_ms"), int):
             act.ends_at_ms = int(event.payload["ends_at_ms"])
         act.resource_version += 1
+
+
+def _handle_object(state: ReplayWorldState, event: DomainEvent) -> None:
+    apply_object_event(state.world_objects, event.type, event.payload.to_dict())
 
 
 def _handle_noop(_state: ReplayWorldState, _event: DomainEvent) -> None:
@@ -923,6 +937,8 @@ def build_default_replay_projector() -> ReplayProjectorRegistry:
     registry.register(EventType.ACTION_INTERRUPTED, _handle_action_interrupted)
     registry.register(EventType.LOCATION_CLOSED, _handle_location_closed)
     registry.register(EventType.ACTIVITY_TIME_CHANGED, _handle_activity_time_changed)
+    for kind in OBJECT_EVENTS:
+        registry.register(kind, _handle_object)
     registry.register(EventType.NOTICE_PUBLISHED, _handle_noop)
     registry.register(EventType.MESSAGE_DELIVERED, _handle_noop)
     registry.register(EventType.AGENT_OBSERVED, _handle_noop)

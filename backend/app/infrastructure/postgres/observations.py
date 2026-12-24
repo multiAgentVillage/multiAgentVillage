@@ -22,10 +22,10 @@ def experience_row(config: dict, event: DomainEvent) -> dict | None:
     agent_id = event.payload["agent_id"]
     kind = info.get("activity_kind") or info["type"]
     start, end = info["started_at_ms"], info["ended_at_ms"]
-    location = info.get("location_id")
+    location = info.get("location_id") or "校园中"
     interrupted = event.type == EventType.ACTION_INTERRUPTED
     if kind == "MOVE":
-        origin, goal = info["from_location_id"], info["to_location_id"]
+        origin, goal = info["from_location_id"] or "校园中", info["to_location_id"] or "校园中"
         subject = f"从{origin}前往{goal}" if interrupted else f"从{origin}抵达{goal}"
     elif kind == "TALK":
         subject = f"在{location}参与交谈"
@@ -197,6 +197,23 @@ async def ensure_event_memories(
                 "topics": ["dialogue", from_id, "aloud", *conv_topic],
             })
 
+    elif event.type in (EventType.OBJECT_OBSERVED, EventType.OBJECT_MOVED):
+        data = event.payload
+        agent_id = data["agent_id"]
+        oid = data["object_id"]
+        if event.type == EventType.OBJECT_OBSERVED:
+            verb = "看到"
+        elif data["action"] == "PICK_UP":
+            verb = "拾起"
+        else:
+            verb = "藏好" if data["hidden"] else "放下"
+        where = "" if data["tile_x"] is None else f"在 {data['arena_id'] or '室外'} ({data['tile_x']},{data['tile_y']}) "
+        rows.append({
+            "memory_id": "mem-" + str(uuid5(NAMESPACE_URL, f"{event.event_id}:{agent_id}:object")),
+            "run_id": event.run_id, "agent_id": agent_id, "source_event_id": event.event_id,
+            "sim_time_ms": event.sim_time_ms, "importance": 6, "topics": ["object", oid],
+            "content": f"{where}{verb}「{data['name']}」({oid}) {data['description']}",
+        })
     elif event.type == EventType.AGENT_OBSERVED:
         agent_id = event.payload.get("agent_id")
         arena_id = event.payload.get("arena_id")

@@ -34,7 +34,7 @@ async def project(session, run, events):
         p = e.payload
         if (p.get("experience") or p.get("public_speech") or e.type in
                 (EventType.MESSAGE_DELIVERED, EventType.NOTICE_PUBLISHED, EventType.RUN_STARTED,
-                 EventType.AGENT_OBSERVED)):
+                 EventType.AGENT_OBSERVED, EventType.OBJECT_OBSERVED, EventType.OBJECT_MOVED)):
             await ensure_event_memories(session, run, e)
     for e in events:
         p = e.payload
@@ -54,7 +54,8 @@ async def project(session, run, events):
                 and any(a["agent_id"] == actor for a in run.config_snapshot["agents"])):
             rows.append(row(e, actor, "failure", "failure", {"text": REASONS[p["reason"]]}))
 
-        if e.type != EventType.DECISION_RECORDED or not actor:
+        # Player actions create memories, but are not autonomous decision turns.
+        if e.type != EventType.DECISION_RECORDED or not actor or p.get("source") == "human":
             continue
         command = await session.get(CommandRecord, e.causation_id)
         job = None

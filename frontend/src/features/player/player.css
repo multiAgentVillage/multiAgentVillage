@@ -1,0 +1,69 @@
+.player-panel {
+  position: absolute;
+  z-index: 18;
+  left: 12px;
+  bottom: 12px;
+  width: min(350px, calc(100% - 24px));
+  max-height: calc(100% - 24px);
+  display: flex;
+  flex-direction: column;
+  overflow: auto;
+  color: var(--cream);
+  background: var(--pine);
+  border: 1px solid #638579;
+  clip-path: var(--step);
+  font: 20px/1.35 var(--pixel);
+  pointer-events: auto;
+  overflow-wrap: anywhere;
+}
+.player-panel header, .player-panel nav, .player-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+.player-panel header { padding: 7px; background: #1d3031; }
+.player-panel header, .player-panel nav { font-size: 16px; }
+.player-panel header > button:first-child { max-width: 50%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.player-panel header span, .player-row span { flex: 1; }
+.player-panel nav { margin: 8px 10px 0; }
+.player-panel nav button { flex: 1 1 auto; white-space: nowrap; }
+.player-panel button, .player-panel input:not([type=checkbox]) {
+  border: 1px solid transparent;
+  color: var(--water);
+  background: #394f50;
+  font: inherit;
+  padding: 4px 6px;
+  clip-path: var(--step);
+}
+.player-panel button, .player-panel summary { cursor: pointer; }
+.player-panel header button { color: var(--gold); }
+.player-panel button.primary, .player-panel button[aria-pressed=true] { background: var(--moss); color: #192d29; }
+.player-panel button:hover:enabled, .player-panel :focus-visible { border-color: var(--gold); }
+.player-panel button:disabled { opacity: .5; cursor: default; }
+.player-panel input:not([type=checkbox]) { box-sizing: border-box; width: 100%; min-width: 80px; flex: 1; color: var(--cream); }
+.player-panel input::placeholder { color: #bdcfcc; }
+.player-body { padding: 9px 10px; display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; max-height: 270px; overflow-y: auto; }
+.player-body p { margin: 2px 0; white-space: pre-wrap; }
+.player-body details > * { margin: 3px 0; }
+.player-panel footer { padding: 6px 10px; color: var(--moss); background: #223132; font-size: 16px; }
+.pixel-nameplate[data-tier=player] { background: #f4cf79; border-color: #774b20; color: #253e39; }
+
+/* Stage 7.1 places navigation on the left and the camera toolbar along the bottom. */
+.game .player-panel {
+  left: 92px;
+  bottom: 74px;
+  width: min(368px, calc(100% - 112px));
+  max-height: calc(100% - 200px);
+  z-index: 45;
+}
+.game .player-panel .player-body { overscroll-behavior: contain; }
+.game.clean .player-panel { display: none; }
+@media (max-width: 900px) {
+  .game .player-panel { left: 74px; bottom: 112px; max-height: 52dvh; width: min(350px, calc(100% - 88px)); }
+  .game.with-panel .player-panel { display: none; }
+  .player-panel nav button { padding-inline: 3px; }
+}
+@media (max-height: 570px) {
+  .game .player-panel { bottom: 65px; max-height: calc(100dvh - 145px); }
+}

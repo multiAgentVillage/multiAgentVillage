@@ -8,6 +8,7 @@ from redis.exceptions import ResponseError
 from sqlalchemy import case, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from app.domain.world_objects import load_objects, object_views, settings_for
 from app.domain.activities import activity_view, current_identity
 from app.domain.campus_clock import clock_for, routine_view
 from app.application.decision_service import DecisionStatus, RuleStatus
@@ -22,6 +23,7 @@ from app.domain.movement import action_position
 from app.infrastructure.postgres.personal_views import memory_views
 from app.infrastructure.postgres.decision_reads import invalid_output_filter, rejected_count
 from app.domain.run_states import RunStatus
+from app.infrastructure.postgres.player_view import player_view
 from app.infrastructure.postgres.models import (
     Activity, AgentState, CommandRecord, DecisionJob, EventRecord, LocationState,
     ModelCall, OutboxRecord, Run,
@@ -156,7 +158,7 @@ def agent_view(row: AgentState, profile: dict, location: LocationState | None,
             if arena_id is None:
                 arena_id = row.action_payload.get("arena_id")
     tier = profile.get("tier", "core")
-    if tier not in ("core", "background"):
+    if tier not in ("core", "background", "player"):
         tier = "core"
     return AgentView(
         **routine_view(row),
@@ -289,7 +291,13 @@ class PostgresWorkbenchQueries:
                 if schema_version == 3
                 else None
             )
+            options = settings_for(config)
+            objects = load_objects(run.world_objects) if run.world_objects else {}
             view = RunView(
+                player=player_view(config, agents, objects, run.sim_time_ms),
+                object_settings=options if options.enabled else None,
+                # Keep any pre-settings developer snapshots inspectable read-only.
+                world_objects=object_views(objects) if objects else (),
                 campus_clock=clock_for(config),
                 campus_time=clock.format(run.sim_time_ms) if (clock := clock_for(config)) else None,
                 **summary(run).model_dump(),
@@ -411,7 +419,7 @@ class PostgresWorkbenchQueries:
             config_agents = config.get("agents") or ()
             core_count = sum(
                 1 for item in config_agents
-                if isinstance(item, dict) and item.get("tier", "core") != "background"
+                if isinstance(item, dict) and item.get("tier", "core") == "core"
             )
             bg_count = sum(
                 1 for item in config_agents

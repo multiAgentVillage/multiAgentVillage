@@ -4,6 +4,8 @@
  * register handlers cleanly without rewriting the playback engine.
  */
 import { campusTime } from '../campus-time.ts';
+import type { WorldObject } from '../../world-objects/types.ts';
+import { objectEvents, projectObject } from '../../world-objects/replay.ts';
 import type { MapPublicView } from '../../../api/maps.ts';
 import type {
   AgentScheduleItem,
@@ -51,6 +53,7 @@ export interface MutableReplayState {
   lastSeq: number;
   recoveryReason: string | null;
   agents: Map<string, ProjectedAgentMutable>;
+  objects: Map<string, WorldObject>;
   locations: Map<string, LocationView>;
   activities: NonNullable<RunState['activities']>;
 }
@@ -145,6 +148,7 @@ export function cloneMutableReplayState(src: MutableReplayState): MutableReplayS
     locations.set(id, cloneLocationView(loc));
   }
   return {
+    objects: new Map(src.objects),
     status: src.status,
     simTimeMs: src.simTimeMs,
     runEpoch: src.runEpoch,
@@ -184,6 +188,7 @@ export function mutableStateFromRunView(run: RunState): MutableReplayState {
     locations.set(loc.location_id, cloneLocationView(loc));
   }
   return {
+    objects: new Map((run.world_objects ?? []).map(o => [o.object_id, o] as const)),
     status: run.status,
     simTimeMs: run.sim_time_ms,
     runEpoch: run.run_epoch,
@@ -353,10 +358,11 @@ export function createDefaultReplayProjector(): ReplayProjectorRegistry {
     if (!agentId) return;
     const entry = state.agents.get(agentId);
     if (!entry) return;
-    const source = event.payload.source === 'model' ? 'model' : 'rule';
+    const source = event.payload.source === 'human' ? 'human' : event.payload.source === 'model' ? 'model' : 'rule';
     const rawAction = asString(event.payload.action);
     const action: Decision['action'] = (
       rawAction === 'MOVE' || rawAction === 'TALK' || rawAction === 'WAIT' || rawAction === 'JOIN_ACTIVITY'
+      || rawAction === 'PICK_UP' || rawAction === 'PLACE'
     ) ? rawAction : 'WAIT';
     const memoryRefs = Array.isArray(event.payload.memory_refs)
       ? event.payload.memory_refs.filter((v): v is string => typeof v === 'string')
@@ -401,7 +407,7 @@ export function createDefaultReplayProjector(): ReplayProjectorRegistry {
     }
     if (typeof event.payload.plan_version === 'number') {
       entry.agent.plan_version = event.payload.plan_version;
-    } else if (action !== 'MOVE' || decision.target !== entry.agent.action?.to_location_id) {
+    } else if (source === 'human' || action !== 'MOVE' || decision.target !== entry.agent.action?.to_location_id) {
       entry.agent.plan_version += 1;
     }
 
@@ -430,8 +436,8 @@ export function createDefaultReplayProjector(): ReplayProjectorRegistry {
     const endsAtMs = asNumber(event.payload.ends_at_ms) ?? startedAtMs;
 
     if (rawType === 'MOVE') {
-      const fromLoc = asString(event.payload.from_location_id) ?? entry.agent.location_id ?? '';
-      const toLoc = asString(event.payload.to_location_id) ?? '';
+      const fromLoc = asString(event.payload.from_location_id) ?? entry.agent.location_id;
+      const toLoc = asString(event.payload.to_location_id);
       const moveAction: MoveAction = {
         action_id: actionId ?? `move-${event.seq}`,
         type: 'MOVE',
@@ -454,7 +460,8 @@ export function createDefaultReplayProjector(): ReplayProjectorRegistry {
       const targetId = asString(event.payload.target_agent_id);
       const convId = asString(event.payload.conversation_id);
       const ended = event.payload.end_conversation === true;
-      const lockedUntilMs = ended ? endsAtMs : endsAtMs + CONVERSATION_REPLY_GRACE_MS;
+      const lockedUntilMs = asNumber(event.payload.locked_until_ms)
+        ?? (ended ? endsAtMs : endsAtMs + CONVERSATION_REPLY_GRACE_MS);
       entry.activeActionType = 'TALK';
       entry.activeActionId = actionId;
       entry.agent.action = null;
@@ -535,6 +542,10 @@ export function createDefaultReplayProjector(): ReplayProjectorRegistry {
       }
     } else if (locId) {
       entry.agent.location_id = locId;
+    } else if (event.payload.location_id === null) {
+      entry.agent.location_id = null;
+      entry.agent.location_name = null;
+      entry.agent.arena_id = asString(event.payload.arena_id);
     }
     clearAction(entry);
   });
@@ -582,7 +593,7 @@ export function createDefaultReplayProjector(): ReplayProjectorRegistry {
     if (reason === 'run_stopped' && entry.agent.action) {
       const action = entry.agent.action;
       if (event.sim_time_ms >= action.ends_at_ms) {
-        const dest = state.locations.get(action.to_location_id);
+        const dest = action.to_location_id ? state.locations.get(action.to_location_id) : undefined;
         entry.agent.location_id = action.to_location_id;
         entry.agent.location_name = dest?.name ?? action.to_location_id;
       } else if (event.sim_time_ms > action.started_at_ms || action.replaces_action_id) {
@@ -613,6 +624,10 @@ export function createDefaultReplayProjector(): ReplayProjectorRegistry {
     if (starts !== null) act.starts_at_ms = starts;
     if (ends !== null) act.ends_at_ms = ends;
   });
+
+  for (const kind of objectEvents) {
+    registry.register(kind, (state, event) => projectObject(state.objects, event));
+  }
 
   // Explicit no-op handlers for timeline/bubble/observation events.
   for (const noopType of [
@@ -666,6 +681,7 @@ function materializeRunState(
 
   return {
     ...template,
+    world_objects: [...state.objects.values()].sort((a, b) => a.object_id.localeCompare(b.object_id)),
     status: state.status,
     ...(template.campus_clock ? {
       campus_time: campusTime(template.campus_clock, targetTimeMs),
@@ -989,13 +1005,14 @@ function compareAgentIds(a: string, b: string): number {
 
 /**
  * Deterministic initial slot staggering matching backend `assign_initial_agent_positions`.
- * Groups agents by `initial_location_id`, sorts `agent_id` ascending (Unicode code points), and assigns
+ * Groups agents by spawn, sorts by ID with the optional player last, and assigns
  * `slots[idx % slots.length]` (falling back to `[spot.tile]` when `slots` is absent/empty).
  */
 export function assignInitialSlotPositions(
   map: MapPublicView,
   agents: ReadonlyArray<{
     agent_id: string;
+    tier?: string;
     initial_location_id?: string | null;
     location_id?: string | null;
   }>,
@@ -1014,7 +1031,9 @@ export function assignInitialSlotPositions(
   for (const [locId, agentIds] of grouped.entries()) {
     const spot = spotsById.get(locId)!;
     const slots = spot.slots && spot.slots.length > 0 ? spot.slots : [spot.tile];
-    const sortedIds = [...agentIds].sort(compareAgentIds);
+    const playerId = agents.find(a => a.tier === 'player')?.agent_id;
+    const sortedIds = [...agentIds].sort((a, b) =>
+      Number(a === playerId) - Number(b === playerId) || compareAgentIds(a, b));
     sortedIds.forEach((agentId, idx) => {
       const slot = slots[idx % slots.length];
       assigned[agentId] = {

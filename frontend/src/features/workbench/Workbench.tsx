@@ -33,8 +33,8 @@ const priorityNames: Record<'high' | 'normal' | 'low', string> = { high: '高', 
 const priorityColors: Record<'high' | 'normal' | 'low', string | undefined> = { high: 'volcano', normal: 'blue', low: undefined };
 
 type AgentStatusFilter = 'all' | 'talking' | 'moving' | 'activity' | 'idle';
-type AgentTierFilter = 'all' | 'core' | 'background';
-type TimelineFilter = 'public' | 'speech' | 'all' | 'dialogue' | 'notice' | 'movement' | 'rejected';
+type AgentTierFilter = 'all' | 'core' | 'background' | 'player';
+type TimelineFilter = 'objects' | 'public' | 'speech' | 'all' | 'dialogue' | 'notice' | 'movement' | 'rejected';
 
 const TIMELINE_PAGE_SIZE = 100;
 
@@ -55,7 +55,8 @@ function agentStatusKind(agent: AgentSummary): Exclude<AgentStatusFilter, 'all'>
 }
 
 function agentLocation(run: RunState, agent: AgentSummary) {
-  if (agent.action) return `前往${locationLabel(run, agent.action.to_location_id)}`;
+  if (agent.action) return agent.action.to_location_id ? `前往${locationLabel(run, agent.action.to_location_id)}` : '前往选中位置';
+  if (agent.tier === 'player' && !agent.location_id && !agent.chatting_with) return agent.arena_id ?? '校园内';
   if (agent.chatting_with) return `与${agentNameById(run, agent.chatting_with)}交谈`;
   if (agent.is_sleeping) return '睡眠中';
   if (agent.activity_id) return (agent.activity_role === 'host' ? '主持 · ' : '参加 · ')
@@ -71,6 +72,10 @@ export function simTime(ms: number) {
 }
 
 function eventHeading(type: string) {
+  if (type === 'ObjectPlaced') return '投放物体';
+  if (type === 'ObjectObserved') return '发现物体';
+  if (type === 'ObjectMoved') return '物体互动';
+  if (type === 'ObjectRemoved') return '移除物体';
   if (type === 'NoticePublished') return '活动通知已发布';
   if (type === 'MessageDelivered') return '角色对话';
   if (type === 'ActionCompleted') return '行动已完成';
@@ -97,7 +102,17 @@ function eventDescription(event: DomainEvent, run: RunState) {
     return `${from} 对 ${to} 说：「${text}」`;
   }
   const agent = agentNameById(run, payload.agent_id);
-  const location = (key: string) => typeof payload[key] === 'string' ? locationLabel(run, payload[key]) : '—';
+  if (event.type.startsWith('Object') && typeof payload.name === 'string') {
+    const verb = event.type === 'ObjectObserved' ? '发现' : event.type === 'ObjectPlaced' ? '投放'
+      : event.type === 'ObjectRemoved' ? '移除' : payload.action === 'PICK_UP' ? '拾起'
+        : payload.hidden === true ? '藏好' : '放下';
+    const where = typeof payload.tile_x === 'number' ? ` · 格位 (${payload.tile_x}, ${payload.tile_y})` : '';
+    return `${agent ?? '观察者'}${verb}「${payload.name}」${where}`;
+  }
+  const location = (key: string) => {
+    const id = payload[key];
+    return typeof id === 'string' ? locationLabel(run, id) : '—';
+  };
   if (event.type === 'ActionStarted') {
     const actionType = typeof payload.type === 'string' ? payload.type : 'MOVE';
     if (actionType === 'TALK') {
@@ -111,6 +126,7 @@ function eventDescription(event: DomainEvent, run: RunState) {
       const emoji = typeof payload.emoji === 'string' && payload.emoji ? `${payload.emoji} ` : '';
       return `${agent ?? '角色'}开始${emoji}${desc}。`;
     }
+    if (Array.isArray(payload.target_tile)) return `${agent ?? '玩家'}前往格子（${payload.target_tile.join('，')}）。`;
     return payload.replaces_action_id
       ? `${agent ?? '角色'}从途中改道前往${location('to_location_id')}。`
       : `${agent ?? '角色'}从${location('from_location_id')}前往${location('to_location_id')}。`;
@@ -119,7 +135,8 @@ function eventDescription(event: DomainEvent, run: RunState) {
     const actionType = typeof payload.type === 'string' ? payload.type : '行动';
     return `${agent ?? '角色'}结束了 ${actionType}（位于${location('location_id')}）。`;
   }
-  if (event.type === 'AgentArrived') return `${agent ?? '角色'}抵达${location('location_id')}。`;
+  if (event.type === 'AgentArrived') return payload.location_id == null
+    ? `${agent ?? '玩家'}抵达选中位置。` : `${agent ?? '角色'}抵达${location('location_id')}。`;
   if (event.type === 'AgentObserved') {
     const seen = Array.isArray(payload.observed_agent_ids) ? payload.observed_agent_ids.length : 0;
     return `${agent ?? '角色'}观察到周边 ${seen} 名角色。`;
@@ -144,6 +161,7 @@ function matchesTimelineFilter(event: DomainEvent, filter: TimelineFilter): bool
   if (filter === 'speech') return !!event.payload.public_speech;
   if (filter === 'public') return !!event.payload.activity_id || !!(event.payload.experience as {activity_id?: string})?.activity_id;
   if (filter === 'dialogue') return event.type === 'MessageDelivered';
+  if (filter === 'objects') return event.type.startsWith('Object');
   if (filter === 'notice') return event.type === 'NoticePublished';
   if (filter === 'movement') {
     return event.type === 'ActionStarted'
@@ -227,6 +245,8 @@ function EventTimeline({
               { value: 'all', label: '全部事件' },
               { value: 'dialogue', label: '角色对话' },
               { value: 'notice', label: '活动通知' },
+              ...(run.object_settings?.enabled || run.world_objects?.length
+                ? [{ value: 'objects' as const, label: '物体互动' }] : []),
               { value: 'public', label: '公共活动' },
               { value: 'speech', label: '公开发言' },
               { value: 'movement', label: '移动与活动' },
@@ -384,7 +404,7 @@ function RunMetricsCard({ metrics, loading }: { metrics?: RunMetrics; loading: b
 }
 
 export function Workbench({runId,home,switchMode:setWorkbenchMode}: {runId:string;home:()=>void;switchMode:(mode:WorkbenchMode)=>void}) {
-  const { readOnly } = useAccessMode();
+  const { readOnly, loaded: accessLoaded } = useAccessMode();
   const workbenchMode = useUiStore((value) => value.workbenchMode);
 
   const isReplay = workbenchMode === 'replay';
@@ -621,7 +641,8 @@ export function Workbench({runId,home,switchMode:setWorkbenchMode}: {runId:strin
   const confirmationEvents = isReplay ? [] : confirmationEventsFromFeed(events.data);
   const selectedGoal = selected?.current_goal;
   const coreCount = run.agents.filter((a) => (a.tier ?? 'core') === 'core').length;
-  const bgCount = run.agents.length - coreCount;
+  const bgCount = run.agents.filter(a => a.tier === 'background').length;
+  const hasPlayer = run.agents.some(a => a.tier === 'player');
   const replaySwitchDisabled = !isReplay && run.last_seq === 0 && (run.status === 'DRAFT' || run.status === 'READY');
   const displaySimTimeMs = isReplay ? replay.currentTimeMs : run.sim_time_ms;
   const displayTotalSeq = isReplay ? replay.totalSeq : (events.data?.lastSeq ?? 0);
@@ -644,7 +665,7 @@ export function Workbench({runId,home,switchMode:setWorkbenchMode}: {runId:strin
       : {}),
   };
   return <main className={'game '+(night?'night ':'')+(panel?(folioPos?'with-panel panel-floating ':'with-panel '):'')+(isReplay?'historical ':'')+['standard','light','clean'][density]}>
-    <CampusMap run={run} events={eventItems} connected={active} selected={selected?.agent_id}
+    <CampusMap run={run} cleanView={density === 2} allowActions={accessLoaded && !readOnly && !isReplay} events={eventItems} connected={active} selected={selected?.agent_id}
       onSelect={inspect} replayDrive={isReplay?replay.replayDrive:undefined} destination={location}
       onGroup={ids=>{setGroup(ids);pick('同处人物')}}
       onSpeech={id=>{showSpeech(id);pick('对话')}}
@@ -744,7 +765,7 @@ export function Workbench({runId,home,switchMode:setWorkbenchMode}: {runId:strin
             <span>参与角色</span>
             <strong>
               {run.agents.length}
-              <small>{bgCount > 0 ? `名（${coreCount}核/${bgCount}背）` : '名'}</small>
+              <small>{hasPlayer ? `名（${coreCount}核/${bgCount}背/1玩家）` : bgCount > 0 ? `名（${coreCount}核/${bgCount}背）` : '名'}</small>
             </strong>
           </div>
           <div>
@@ -833,7 +854,7 @@ export function Workbench({runId,home,switchMode:setWorkbenchMode}: {runId:strin
                   onChange={(event) => setAgentQuery(event.target.value)}
                 />
                 <div className="agent-filter-selects">
-                  {bgCount > 0 && (
+                  {(bgCount > 0 || hasPlayer) && (
                     <Select
                       size="small"
                       data-testid="agent-tier-filter"
@@ -845,6 +866,7 @@ export function Workbench({runId,home,switchMode:setWorkbenchMode}: {runId:strin
                       options={[
                         { value: 'all', label: `全部层级(${run.agents.length})` },
                         { value: 'core', label: `核心(${coreCount})` },
+                        ...(hasPlayer ? [{ value: 'player' as const, label: '玩家' }] : []),
                         { value: 'background', label: `背景(${bgCount})` },
                       ]}
                     />
@@ -945,7 +967,7 @@ export function Workbench({runId,home,switchMode:setWorkbenchMode}: {runId:strin
               <Segmented value={tab} onChange={changeTab} options={['概况','日程','记忆','决策']}/>
               <dl hidden={tab!=='概况' && tab!=='决策'}>
                 {tab==='概况' && <>
-                <div><dt>层级</dt><dd>{selected.tier === 'background' ? '背景角色（规则优先）' : '核心角色（混合模型）'}</dd></div>
+                <div><dt>层级</dt><dd>{selected.tier === 'player' ? '玩家（手动控制）' : selected.tier === 'background' ? '背景角色（规则优先）' : '核心角色（混合模型）'}</dd></div>
                 <div><dt>位置</dt><dd>{agentLocation(run, selected)}</dd></div>
                 {selected.arena_id && <div><dt>所在区域</dt><dd>{selected.arena_id}</dd></div>}
                 <div><dt>当前目标</dt><dd>{locationLabel(run, selectedGoal)}</dd></div>

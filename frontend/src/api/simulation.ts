@@ -1,5 +1,6 @@
 import { ApiError, apiRequest } from './client';
 import type { FieldError } from './client';
+import type { ObjectRequest, ObjectSettings, WorldObject } from '../features/world-objects/types';
 
 export type RunStatus = 'DRAFT' | 'READY' | 'RUNNING' | 'PAUSED' | 'FINISHED' | 'FAILED';
 export type JsonValue = string | number | boolean | null | JsonValue[] | { [key: string]: JsonValue };
@@ -85,8 +86,8 @@ export interface Route extends MoveSegment {
 export interface MoveAction {
   action_id: string;
   type: 'MOVE';
-  from_location_id: string;
-  to_location_id: string;
+  from_location_id: string | null;
+  to_location_id: string | null;
   segments: MoveSegment[];
   started_at_ms: number;
   ends_at_ms: number;
@@ -94,13 +95,13 @@ export interface MoveAction {
 }
 export interface DecisionStatus {
   status: 'idle' | 'pending' | 'running' | 'failed';
-  source: 'rule' | 'model';
+  source: 'rule' | 'model' | 'human';
   summary: string | null;
   error_code: string | null;
 }
 export interface Decision {
-  source: 'rule' | 'model';
-  action: 'MOVE' | 'TALK' | 'WAIT' | 'JOIN_ACTIVITY';
+  source: 'rule' | 'model' | 'human';
+  action: 'MOVE' | 'TALK' | 'WAIT' | 'JOIN_ACTIVITY' | 'PICK_UP' | 'PLACE';
   target: string | null;
   summary: string;
   memory_refs: string[];
@@ -150,7 +151,7 @@ export interface AgentSummary {
   last_decision: Decision | null;
   decision_status: DecisionStatus | null;
   sprite_key?: string;
-  tier?: 'core' | 'background';
+  tier?: 'core' | 'background' | 'player';
   arena_id?: string | null;
   emoji?: string | null;
   activity_description?: string | null;
@@ -217,6 +218,9 @@ export interface RunMetrics {
 }
 
 export interface RunState extends RunSummary {
+  player?: import('../features/player/controls').PlayerView | null;
+  object_settings?: ObjectSettings | null;
+  world_objects?: WorldObject[];
   campus_clock?: CampusClock | null;
   campus_time?: string | null;
   replay_schedules?: Record<string, AgentScheduleItem[]> | null;
@@ -427,7 +431,7 @@ export function getReplayAgent(
     { signal },
   );
 }
-export const submitCommand = (runId: string, request: NoticeRequest | ControlRequest) =>
+export const submitCommand = (runId: string, request: NoticeRequest | ControlRequest | ObjectRequest) =>
   jsonRequest<CommandReceipt>(`${runPath(runId)}/commands`, {
     method: 'POST', headers: { 'X-Campus-Action':'model', 'Content-Type': 'application/json' }, body: JSON.stringify(request),
   });

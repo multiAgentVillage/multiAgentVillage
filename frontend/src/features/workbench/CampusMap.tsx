@@ -4,6 +4,9 @@ import type { ReactNode } from 'react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { getMap, type MapPublicView } from '../../api/maps';
 import { activeSpots, groupsForMap } from './map/campus-layout';
+import { PlayerPanel } from '../player/PlayerPanel';
+import { usePlayer } from '../player/usePlayer';
+import { useObjectPanel } from '../world-objects/useObjectPanel';
 import { CampusDirectory } from './map/CampusDirectory';
 import './map/campus-atlas.css';
 import type { DomainEvent, RunState } from '../../api/simulation';
@@ -28,6 +31,8 @@ type MapProps = {
   connected: boolean;
   selected?: string;
   onSelect: (id: string) => void;
+  allowActions?: boolean;
+  cleanView?: boolean;
   replayDrive?: ReplayDrive;
   onGroup?:(ids:string[])=>void; onSpeech?:(id:string)=>void;
   onFrameTime?: (ms: number) => void;
@@ -35,7 +40,7 @@ type MapProps = {
   offline?: { map: MapPublicView; controls: ReactNode };
 };
 
-export function CampusMap({ run, events = emptyEvents, connected, selected, onSelect, replayDrive, offline, onFrameTime, destination, onBlank,onGroup,onSpeech }: MapProps) {
+export function CampusMap({ run, events = emptyEvents, connected, selected, onSelect, replayDrive, offline, cleanView = false, allowActions = false, onFrameTime, destination, onBlank,onGroup,onSpeech }: MapProps) {
   const mapId = run.map_id ?? null;
   const mapQuery = useQuery({
     queryKey: ['map', mapId],
@@ -56,7 +61,9 @@ export function CampusMap({ run, events = emptyEvents, connected, selected, onSe
   const toggleShowLabels = useUiStore((state) => state.toggleShowMapLabels);
   const showAllNameplates = useUiStore((state) => state.showAllNameplates);
   const toggleShowAllNameplates = useUiStore((state) => state.toggleShowAllNameplates);
+  const selectAgent = useUiStore((state) => state.selectAgent);
   const focusRequestSeq = useUiStore((state) => state.focusRequestSeq);
+  const handledFocus = useRef(focusRequestSeq);
   const expanded = useUiStore((state) => state.mapExpanded);
   const setExpanded = useUiStore((state) => state.setMapExpanded);
   const toggleExpanded = useUiStore((state) => state.toggleMapExpanded);
@@ -129,25 +136,34 @@ export function CampusMap({ run, events = emptyEvents, connected, selected, onSe
     setCameraCommand(kind === 'sector' ? { id, kind, sectorId: value } : { id, kind, locationId: value });
   }
 
+  const player = usePlayer(run, connected, Boolean(!allowActions || replayDrive || offline));
+  const playing = player.active && Boolean(info);
+  const playerId = playing ? player.me?.agent_id : undefined;
+  const { setWatching } = player;
+
   function follow(id: string) {
-    onSelect(id);
+    if (id === playerId) selectAgent(id);
+    else onSelect(id);
     setFollowSelectedAgent(true);
     dispatchCameraCommand('focus-selected');
   }
 
   useEffect(() => {
-    if (focusRequestSeq > 0) {
-      dispatchCameraCommand('focus-selected');
-    }
-  }, [dispatchCameraCommand, focusRequestSeq]);
+    if (handledFocus.current === focusRequestSeq) return;
+    handledFocus.current = focusRequestSeq;
+    // An explicit follow from the directory must aim the camera at the requested actor.
+    if (playerId && selected && selected !== playerId) setWatching(true);
+    dispatchCameraCommand('focus-selected');
+  }, [dispatchCameraCommand, focusRequestSeq, playerId, selected, setWatching]);
 
   const handleToggleFollow = useCallback(() => {
     const next = !followSelectedAgent;
+    if (next && playerId) selectAgent(playerId);
     toggleFollowSelectedAgent();
     if (next) {
       dispatchCameraCommand('focus-selected');
     }
-  }, [dispatchCameraCommand, followSelectedAgent, toggleFollowSelectedAgent]);
+  }, [dispatchCameraCommand, followSelectedAgent, playerId, selectAgent, toggleFollowSelectedAgent]);
 
   const handleUserPanBreakFollow = useCallback(() => {
     setFollowSelectedAgent(false);
@@ -172,13 +188,37 @@ export function CampusMap({ run, events = emptyEvents, connected, selected, onSe
   }, []);
 
   useEffect(()=>{if(destination)locate('locate',destination.id)},[destination]);
-  const selectedAgentName = run.agents.find((agent) => agent.agent_id === selected)?.name;
+  useEffect(() => {
+    if (!playerId) return;
+    selectAgent(playerId);
+    setFollowSelectedAgent(true);
+    dispatchCameraCommand('focus-selected');
+  }, [playerId, run.run_id, selectAgent, setFollowSelectedAgent, dispatchCameraCommand]);
+  const selectedId = playing ? player.me?.agent_id : selected;
+  const selectedAgentName = run.agents.find((agent) => agent.agent_id === selectedId)?.name;
+  function selectOnMap(id: string) {
+    if (playing) {
+      if (id === player.me?.agent_id) follow(id);
+      else player.select(id);
+    } else onSelect(id);
+  }
+  const enterPlayer = allowActions && player.me && !playing && info && !replayDrive && !offline
+    ? <Button size="small" type="primary" onClick={() => {
+        setWatching(false);
+      }}>{player.me.chatting_with ? '有人找你 · 返回玩家' : '进入玩家模式'}</Button>
+    : null;
   const hasBackgroundAgents = run.agents.length>0;
   const hasCoordinates = Boolean(mapId) || run.locations.some((location) => location.position);
   const frozen = replayDrive ? !replayDrive.playing : (run.status !== 'RUNNING' || !connected);
 
+  const { controls: objects, picking, onObjectTile } = useObjectPanel(
+    run, offline ? undefined : info, !playing && !cleanView && allowActions && !replayDrive && !offline && connected,
+  );
+
+  const interactions = !playing && (enterPlayer || objects)
+    ? <Space size={6} wrap>{enterPlayer}{objects}</Space> : null;
   const extraBadges = atlas && info ? (
-    <span className="atlas-size">{info.width_tiles} × {info.height_tiles} 格</span>
+    <Space>{interactions}<span className="atlas-size">{info.width_tiles} × {info.height_tiles} 格</span></Space>
   ) : (
     <Space size={6} wrap>
       {info && !replayDrive && <Button size="small" onClick={() => setOpen(true)}>专注地图</Button>}
@@ -237,6 +277,7 @@ export function CampusMap({ run, events = emptyEvents, connected, selected, onSe
         <>
           {!atlas && nav}
           <MapToolbar
+            interactions={atlas ? null : interactions}
             zoomPercent={zoomPercent}
             selectedAgentName={selectedAgentName}
             followSelectedAgent={followSelectedAgent}
@@ -255,7 +296,7 @@ export function CampusMap({ run, events = emptyEvents, connected, selected, onSe
           />
           <div
             ref={stageShellRef}
-            onClick={e=>{if(e.target instanceof HTMLCanvasElement&&e.detail===1&&e.target.dataset.hit!=='yes')onBlank?.()}}
+            onClick={e=>{if(!playing && !picking && e.target instanceof HTMLCanvasElement&&e.detail===1&&e.target.dataset.hit!=='yes')onBlank?.()}}
             className={`campus-stage-shell${expanded ? ' is-expanded' : ''}`}
             data-testid="campus-map"
             data-map-mode={mapId ? 'grid' : 'legacy'}
@@ -268,7 +309,7 @@ export function CampusMap({ run, events = emptyEvents, connected, selected, onSe
                 run={run}
                 mapInfo={info ?? null}
                 connected={connected}
-                selectedAgentId={selected}
+                selectedAgentId={selectedId}
                 events={events}
                 previewEvents={previewBundle?.events ?? emptyEvents}
                 previewEmojiOverrides={previewBundle?.emojiOverrides ?? emptyStringMap}
@@ -278,7 +319,12 @@ export function CampusMap({ run, events = emptyEvents, connected, selected, onSe
                 showAllNameplates={showAllNameplates}
                 cameraCommand={cameraCommand}
                 replayDrive={replayDrive}
+                pickingObject={picking}
+                onWalk={!cleanView && playing && player.enabled ? player.walk : undefined}
+                onObjectTile={playing || cleanView ? undefined : onObjectTile}
                 onSelectAgent={id=>{
+                  if (cleanView && playing) return;
+                  if (playing) return selectOnMap(id);
                   const now=performance.now();
                   if(lastClick.current.id===id&&now-lastClick.current.time<400)follow(id);
                   else onSelect(id);
@@ -293,16 +339,18 @@ export function CampusMap({ run, events = emptyEvents, connected, selected, onSe
             <MapOverlayLayer
               ref={overlayRef}
               content={overlayContent}
-              onSelectAgent={onSelect}
-              onFollow={follow} onSpeech={onSpeech} onGroup={onGroup}
+              onSelectAgent={selectOnMap}
+              onFollow={playing ? selectOnMap : follow} onSpeech={onSpeech} onGroup={onGroup}
               onContainerMetrics={handleContainerMetrics}
             />
+            {playing && player.me && <PlayerPanel key={run.run_id} run={run} events={events}
+              controls={player} focus={() => follow(player.me!.agent_id)} />}
           </div>
         </>
       )}
     </Card>
-    {atlas && info && <CampusDirectory run={run} spots={spots} map={info} selected={selected}
-      onAgent={follow} onLocation={value => locate('locate', value)} locationId={locationId} />}
+    {atlas && info && <CampusDirectory run={run} spots={spots} map={info} selected={selectedId}
+      onAgent={playing ? selectOnMap : follow} onLocation={value => locate('locate', value)} locationId={locationId} />}
     </div>
   </div>;
 }

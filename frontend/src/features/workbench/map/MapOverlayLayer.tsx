@@ -217,13 +217,13 @@ export function MapOverlayLayer({
                   else nameplateNodes.current.delete(agent.agentId);
                 }}
                 type="button"
-                className={`pixel-nameplate${agent.selected ? ' is-selected' : ''}${agent.tier === 'core' ? ' is-core' : ' is-background'}`}
+                className={`pixel-nameplate${agent.selected ? ' is-selected' : ''}${agent.tier !== 'background' ? ' is-core' : ' is-background'}`}
                 data-tier={agent.tier}
                 aria-label={`定位${agent.name}`}
                 aria-pressed={agent.selected}
                 onClick={() => onSelectAgent(agent.agentId)} onDoubleClick={()=>onFollow(agent.agentId)}
               >
-                {agent.name}
+                {agent.tier === 'player' && '我 · '}{agent.name}
               </button>
             </div>
           );

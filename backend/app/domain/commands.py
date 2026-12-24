@@ -2,9 +2,9 @@
 from __future__ import annotations
 
 from enum import StrEnum
-from typing import ClassVar, Protocol, TYPE_CHECKING
+from typing import Literal, ClassVar, Protocol, TYPE_CHECKING
 
-from pydantic import StrictStr
+from pydantic import StrictBool, StrictStr
 
 from app.domain.contract_types import (
     ContractModel, FrozenJsonObject, Identifier, NonNegativeInt, PositiveInt,
@@ -29,6 +29,8 @@ class CommandKind(StrEnum):
     CHANGE_ACTIVITY_TIME = "ChangeActivityTime"
     PROPOSE_ACTION = "ProposeAction"
     COMPLETE_ACTION = "CompleteAction"
+    PLACE_OBJECT = "PlaceObject"
+    REMOVE_OBJECT = "RemoveObject"
 
 
 class CommandStatus(StrEnum):
@@ -112,6 +114,28 @@ class StopRunCommand(_CommandData):
 
     def execute(self, world: World) -> tuple[EventDraft, ...]:
         return world.stop_run(self)
+
+
+class PlaceObjectCommand(_CommandData):
+    kind = CommandKind.PLACE_OBJECT
+    name: Identifier
+    description: StrictStr = ""
+    portable: StrictBool = True
+    tile_x: NonNegativeInt
+    tile_y: NonNegativeInt
+    visibility: Literal["public", "room"] = "room"
+
+    def execute(self, world: World) -> tuple[EventDraft, ...]:
+        return world.place_object(self)
+
+
+class RemoveObjectCommand(_CommandData):
+    kind = CommandKind.REMOVE_OBJECT
+    object_id: Identifier
+    version: PositiveInt
+
+    def execute(self, world: World) -> tuple[EventDraft, ...]:
+        return world.remove_object(self)
 
 
 class PublishNoticeCommand(_CommandData):

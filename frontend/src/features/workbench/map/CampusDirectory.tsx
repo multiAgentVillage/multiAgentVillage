@@ -26,11 +26,14 @@ export function CampusDirectory({ run, map, spots, selected, onAgent, onLocation
   const query = search.trim().toLowerCase();
   const match = (s: string) => s.toLowerCase().includes(query);
   const current = run.agents.find(a => a.agent_id === selected);
-  const coreCount = run.agents.filter(a => a.tier !== 'background').length;
+  const coreCount = run.agents.filter(a => (a.tier ?? 'core') === 'core').length;
+  const playerCount = run.agents.filter(a => a.tier === 'player').length;
+  const tierLabel = (a: AgentSummary) => a.tier === 'player' ? '玩家' : a.tier === 'background' ? '背景' : '核心';
   const placeNames = new Map(run.locations.map(item => [item.location_id, item.name]));
   const roomNames = new Map(map.arenas.map(a => [a.arena_id, a.name]));
   const describe = (a: AgentSummary) => {
-    if (a.action) return '前往' + (placeNames.get(a.action.to_location_id) ?? a.action.to_location_id);
+    if (a.action) return a.action.to_location_id
+      ? '前往' + (placeNames.get(a.action.to_location_id) ?? a.action.to_location_id) : '前往选中位置';
     return (a.location_id && placeNames.get(a.location_id)) || a.location_name
       || roomNames.get(a.arena_id ?? '') || '暂无地点';
   };
@@ -62,13 +65,14 @@ export function CampusDirectory({ run, map, spots, selected, onAgent, onLocation
     {tab === 'agents' ? <>
       <div className="atlas-filters">
         {[['all', '全部', run.agents.length], ['core', '核心', coreCount],
-          ['background', '背景', run.agents.length - coreCount]].map(([key, label, n]) => (
+          ['background', '背景', run.agents.length - coreCount - playerCount],
+          ...(playerCount ? [['player', '玩家', playerCount]] : [])].map(([key, label, n]) => (
           <button key={key} aria-pressed={filter === key} onClick={() => setFilter(String(key))}>{label} {n}</button>
         ))}
       </div>
       {current && <div className="atlas-current" data-testid="atlas-current">
         <Portrait agent={current} />
-        <div><strong>{current.name}</strong><small>{current.tier === 'background' ? '背景' : '核心'}</small>
+        <div><strong>{current.name}</strong><small>{tierLabel(current)}</small>
           <span>{describe(current)}</span>
           {current.activity_description && <span>{current.activity_description}</span>}
         </div>
@@ -78,7 +82,7 @@ export function CampusDirectory({ run, map, spots, selected, onAgent, onLocation
           aria-pressed={a.agent_id === selected} aria-label={`跟随${a.name}`}>
           <Portrait agent={a} />
           <span><strong>{a.name}</strong><span>{describe(a)}</span></span>
-          <small>{a.tier === 'background' ? '背景' : '核心'}</small>
+          <small>{tierLabel(a)}</small>
         </button>)}
         {!agents.length && <p>没有匹配的角色</p>}
       </div>

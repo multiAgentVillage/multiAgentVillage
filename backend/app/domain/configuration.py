@@ -10,6 +10,7 @@ from pydantic import Field, StrictBool, StrictInt, StrictStr, ValidationError
 from app.domain.contract_types import ContractModel, Identifier, NonNegativeInt, PositiveInt
 from app.domain.campus_clock import CampusClock, MealHours, TSINGHUA_MEALS_V1
 from app.domain.maps import MapNotFoundError, load_map_manifest
+from app.domain.world_objects.settings import ObjectSettings
 
 
 class ConfigurationError(ValueError):
@@ -103,7 +104,7 @@ class DialogueConfig(ContractModel):
 
 
 class AgentV3Config(AgentConfig):
-    tier: Literal["core", "background"] = "core"
+    tier: Literal["core", "background", "player"] = "core"
     sprite_key: Annotated[StrictStr, Field(min_length=1, max_length=64)] = "default"
     initial_memories: Annotated[
         tuple[Annotated[StrictStr, Field(min_length=1, max_length=300)], ...],
@@ -127,6 +128,7 @@ class CognitionConfig(ContractModel):
 
 class CampusV3Config(ContractModel):
     cognition: CognitionConfig | None = None
+    world_objects: ObjectSettings | None = None
     model_access: PersonalAccess | None = None
     campus_clock: CampusClock | None = None
     meal_hours: MealHours | None = None
@@ -212,6 +214,8 @@ def _validate_v3(config: dict) -> dict:
             result.pop("cognition")
         elif not result["campus_clock"] or result["simulation_mode"] != "hybrid":
             raise ConfigurationError("多轮认知需要校园时钟与混合模式", ("cognition",))
+        if result["world_objects"] is None:
+            result.pop("world_objects")
         if result["model_access"] is None:
             result.pop("model_access")
         elif result["simulation_mode"] != "hybrid":
@@ -242,6 +246,11 @@ def _validate_v3(config: dict) -> dict:
     except MapNotFoundError as error:
         raise ConfigurationError("指定的静态地图不存在", ("map_id",)) from error
 
+    players = [a for a in result["agents"] if a["tier"] == "player"]
+    if any(not a["name"].strip() for a in players):
+        raise ConfigurationError("玩家姓名不能为空", ("agents",))
+    if len(players) > 1 or any(a["schedule"] for a in players):
+        raise ConfigurationError("仅支持一名玩家，玩家不能设置自动日程", ("agents",))
     spots = manifest.spot_map()
     locations = _unique(result["locations"], "location_id", "locations")
     _unique(result["agents"], "agent_id", "agents")
@@ -289,7 +298,7 @@ def _validate_v3(config: dict) -> dict:
                 raise ConfigurationError("新活动需要校园时钟及有效时间窗口", path)
             host = activity.get("host_agent_id")
             if (activity["activity_type"] == "hosted") != bool(host) or (
-                host and host not in {a["agent_id"] for a in result["agents"]}
+                host and host not in {a["agent_id"] for a in result["agents"] if a["tier"] != "player"}
             ):
                 raise ConfigurationError("主持人配置与活动性质或角色列表不符", (*path, "host_agent_id"))
             main = activity["location_id"]

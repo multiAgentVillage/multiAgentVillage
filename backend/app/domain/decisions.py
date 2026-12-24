@@ -4,6 +4,7 @@ from typing import Literal
 
 from pydantic import Field, StrictBool, StrictStr, model_validator
 
+from app.domain.world_objects import ObjectSettings, ObjectView
 from app.domain.campus_clock import CampusClock, MealHours
 from app.domain.configuration import BoundedId, PositionConfig
 from app.domain.contract_types import ContractModel, Identifier, NonNegativeInt, PositiveInt
@@ -13,6 +14,8 @@ ActivityKind = Literal["sleep", "rest", "meal", "wash", "study", "work", "leisur
 
 
 class ActionType(StrEnum):
+    PICK_UP = "PICK_UP"
+    PLACE = "PLACE"
     MOVE = "MOVE"
     TALK = "TALK"
     WAIT = "WAIT"
@@ -126,8 +129,8 @@ class ActionSegment(ContractModel):
 class CurrentMoveAction(ContractModel):
     action_id: Identifier
     type: Literal["MOVE"] = "MOVE"
-    from_location_id: Identifier
-    to_location_id: Identifier
+    from_location_id: Identifier | None
+    to_location_id: Identifier | None
     segments: tuple[ActionSegment, ...] = Field(min_length=1)
     started_at_ms: NonNegativeInt
     ends_at_ms: NonNegativeInt
@@ -193,6 +196,8 @@ class DecisionContext(ContractModel):
     arena_name: StrictStr | None = None
     tile: tuple[int, int] | None = None
     nearby_agents: tuple[NearbyAgentView, ...] = ()
+    object_settings: ObjectSettings | None = None
+    world_objects: tuple[ObjectView, ...] = ()
     nearby_notes: tuple[StrictStr, ...] = ()
     arena_environment_info: tuple[StrictStr, ...] = ()
     known_activities: tuple[KnownActivityView, ...] = ()
@@ -202,6 +207,7 @@ class DecisionContext(ContractModel):
     trigger_event_id: Identifier | None = None
     trigger_summary: StrictStr | None = None
     simulation_mode: Literal["rule", "hybrid"] = "rule"
+    player_id: Identifier | None = None
     agent_tier: Literal["core", "background"] = "core"
     dialogue_max_turns: PositiveInt = 4
     dialogue_max_message_chars: PositiveInt = 160
@@ -264,13 +270,24 @@ class DecisionContext(ContractModel):
         return pending[0] if pending else None
 
 
+class PlayerObject(ContractModel):
+    name: StrictStr = Field(min_length=1, max_length=40)
+    description: StrictStr = Field(default="", max_length=240)
+    portable: StrictBool = True
+    visibility: Literal["public", "room"] = "public"
+
+
 class ActionProposal(ContractModel):
     # Carried to the job store only. Never serialize private annotations into the world command.
     personal_notes: tuple[PersonalNote, ...] = Field(default=(), exclude=True)
     agent_id: Identifier
     action: ActionType
     target: Identifier | None
-    source: Literal["model", "rule"]
+    object_version: PositiveInt | None = None
+    hide: StrictBool = False
+    source: Literal["model", "rule", "human"]
+    target_tile: tuple[NonNegativeInt, NonNegativeInt] | None = None
+    new_object: PlayerObject | None = None
     summary: StrictStr
     memory_refs: tuple[Identifier, ...] = ()
     # --- v3 optional fields (defaults preserve full W2 compatibility) ---

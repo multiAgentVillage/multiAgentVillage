@@ -1,13 +1,18 @@
 """GoF Command receiver: the sole owner of authoritative runtime changes."""
 from collections.abc import Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime, timezone
 from math import hypot
-from uuid import uuid4
+from uuid import NAMESPACE_URL, uuid4, uuid5
 
+from app.domain.player import PLAYER_GRACE_MS, player_id
+from app.domain.world_objects import WorldObject, settings_for
+from app.domain.world_objects.events import Change, apply_object_event
+from app.domain.world_objects.service import Actor, ObjectService
 from app.domain.commands import (
     ChangeActivityTimeCommand, CloseLocationCommand, CommandKind,
     CompleteActionCommand, PauseRunCommand, PROPOSAL_VALIDITY_MS, ProposeActionCommand,
+    PlaceObjectCommand, RemoveObjectCommand,
     PublishNoticeCommand, ResumeRunCommand, StartRunCommand, StopRunCommand,
     ValidateConfigCommand, WorldCommand,
 )
@@ -219,6 +224,8 @@ class CampusWorld:
     recovery_reason: str | None = None
     has_started: bool = False
     activities: dict[str, ActivityRuntime] = field(default_factory=dict)
+    world_objects: dict[str, WorldObject] = field(default_factory=dict)
+    objects_dirty: bool = field(default=False, init=False, repr=False)
     result_reason: str | None = field(default=None, init=False)
     execution_context: ExecutionContext | None = field(default=None, init=False, repr=False)
     _clock_drafts: list[EventDraft] = field(default_factory=list, init=False, repr=False)
@@ -240,6 +247,7 @@ class CampusWorld:
         self.dirty_agent_ids.clear()
         self.dirty_location_ids.clear()
         self.dirty_activity_ids.clear()
+        self.objects_dirty = False
 
     def __post_init__(self) -> None:
         if not self.activities and self.config_snapshot.get("activities"):
@@ -399,7 +407,9 @@ class CampusWorld:
                 self.mark_agent_dirty(actor.agent_id)
         # Refresh pairwise encounter cooldowns in hybrid v3 so newly separated partners
         # don't immediately re-trigger AgentObserved spam after saying goodbye.
-        if agent_a is not None and agent_b is not None and self._is_hybrid_v3():
+        if agent_a is not None and agent_b is not None and (
+            self._is_hybrid_v3() or player_id(self.config_snapshot) in (agent_a.agent_id, agent_b.agent_id)
+        ):
             cooldown_ms = int(self._perception_config().get("encounter_cooldown_ms", 0))
             if cooldown_ms > 0:
                 until = self.sim_time_ms + cooldown_ms
@@ -635,6 +645,25 @@ class CampusWorld:
         agent = self.agents.get(proposal.agent_id)
         if agent is None:
             return "invalid_target"
+        human = proposal.source == "human"
+        if human != (agent.agent_id == player_id(self.config_snapshot)):
+            return "invalid_actor"
+        if human:
+            if command.schedule_id or proposal.schedule_updates or proposal.routine_step or proposal.continue_current:
+                return "invalid_action"
+            if self._active_conversation(agent) and proposal.action != ActionType.TALK:
+                return "actor_busy"
+            if proposal.action == ActionType.MOVE and proposal.target_tile is None:
+                return "invalid_target"
+        if proposal.target_tile is not None and (
+            not human or proposal.action != ActionType.MOVE or proposal.target is not None
+        ):
+            return "invalid_action"
+        if proposal.new_object is not None and (
+            not human or proposal.action != ActionType.PLACE or proposal.target is not None
+            or proposal.object_version is not None or proposal.hide
+        ):
+            return "invalid_action"
         if command.agent_plan_version != agent.plan_version:
             return "stale_plan"
         if command.expires_at_sim_time_ms < self.sim_time_ms:
@@ -648,6 +677,20 @@ class CampusWorld:
             return "invalid_action"
         if proposal.activity_description is not None and len(proposal.activity_description) > MAX_ACTIVITY_DESCRIPTION_CHARS:
             return "invalid_action"
+
+        if proposal.action in (ActionType.PICK_UP, ActionType.PLACE):
+            if version != 3 or command.schedule_id or proposal.continue_current or proposal.routine_step:
+                return "invalid_action"
+            if proposal.duration_ms or proposal.until_sim_time_ms or proposal.activity_kind or proposal.location_note:
+                return "invalid_action"
+            if command.observed_action_id:
+                return "actor_busy"
+            if proposal.message or proposal.conversation_id or proposal.end_conversation:
+                return "invalid_action"
+            return self._object_error(command)
+        if proposal.object_version is not None or proposal.hide:
+            return "invalid_action"
+
         clock = clock_for(self.config_snapshot)
         if proposal.deferred_join is not None and (
             not clock or proposal.action != ActionType.WAIT or proposal.source != "model"
@@ -817,6 +860,20 @@ class CampusWorld:
             if proposal.source == "rule" or active_conv.get("last_speaker_id") == agent.agent_id:
                 return "actor_busy"
 
+        if proposal.target_tile is not None:
+            grid = self._grid_manifest()
+            tile = proposal.target_tile
+            if not grid or not grid.in_bounds(*tile) or not grid.is_walkable(*tile):
+                return "invalid_target"
+            destination = self._tile_location(grid, tile)
+            if destination and not self.locations[destination].is_open:
+                return "invalid_target"
+            if self._proposed_route(agent, destination, tile) is None:
+                return "no_route"
+            if agent.action_type != "MOVE" and tile == self._agent_arena_and_tile(agent)[1]:
+                return "already_here"
+            return None
+
         if proposal.source == "rule" and not proposal.routine_step:
             replacing_stationary_v3 = (self._is_hybrid_v3() or bool(self.config_snapshot.get("campus_clock"))) and agent.action_type in ("WAIT", "JOIN_ACTIVITY")
             if agent.action_id and not replacing_stationary_v3 and (
@@ -894,6 +951,18 @@ class CampusWorld:
         target_conv = self._active_conversation(target_agent)
         if target_conv is not None and target_conv.get("partner_agent_id") != agent.agent_id:
             return "target_busy"
+
+        if player_id(self.config_snapshot) in (agent.agent_id, target_agent.agent_id):
+            if proposal.conversation_id and (
+                not actor_conv or proposal.conversation_id != actor_conv.get("conversation_id")
+            ):
+                return "stale_conversation"
+            if proposal.source == "human" and actor_conv and not proposal.conversation_id:
+                return "stale_conversation"
+            if actor_conv and actor_conv.get("last_speaker_id") == agent.agent_id and not proposal.end_conversation:
+                return "waiting_for_reply"
+            if target_agent.action_type == "TALK":
+                return "target_busy"
 
         # Conversation turn limit & ownership check
         max_turns = dialogue["max_turns"]
@@ -1025,12 +1094,17 @@ class CampusWorld:
         )
         return slot_coords[best_idx]
 
-    def _proposed_route(self, agent: AgentRuntime, target: str) -> list[dict] | None:
+    def _tile_location(self, grid: GridMapManifest, tile: tuple[int, int]) -> str | None:
+        return next((spot.location_id for spot in grid.spots if spot.location_id in self.locations
+                     and any((slot.x, slot.y) == tile for slot in spot.effective_slots())), None)
+
+    def _proposed_route(self, agent: AgentRuntime, target: str | None,
+                        tile_goal: tuple[int, int] | None = None) -> list[dict] | None:
         if self._schema_version() == 3:
             manifest = self._grid_manifest()
             if manifest is None:
                 return None
-            target_tile = self._select_target_slot(agent, target, manifest)
+            target_tile = tile_goal or self._select_target_slot(agent, target, manifest)
             if target_tile is None:
                 return None
             if agent.action_id and agent.action_type == "MOVE":
@@ -1088,6 +1162,9 @@ class CampusWorld:
         if self.state.classify(command.kind) != Disposition.EXECUTE:
             reason = f"运行状态{self.status.value}不允许发布通知" if isinstance(command, PublishNoticeCommand) else "invalid_run_state"
             return ValidationResult(allowed=False, reason=reason)
+        if isinstance(command, (PlaceObjectCommand, RemoveObjectCommand)):
+            reason = self._object_error(command)
+            return ValidationResult(allowed=reason is None, reason=reason)
         if isinstance(command, (ValidateConfigCommand, ResumeRunCommand)):
             if not (isinstance(command, ResumeRunCommand) and self.status == RunStatus.RUNNING):
                 if not self._snapshot_valid():
@@ -1110,6 +1187,83 @@ class CampusWorld:
         validation = self.validate(command)
         if not validation.allowed:
             raise CommandRejected(validation.reason or "invalid_run_state")
+
+    def _objects(self) -> ObjectService:
+        options = settings_for(self.config_snapshot)
+        return ObjectService(options, self.world_objects, self._grid_manifest() if options.enabled else None,
+                             self._perception_config()["vision_radius_tiles"])
+
+    def _object_actor(self, agent: AgentRuntime, *, observing: bool = False) -> Actor:
+        return Actor(agent.agent_id, self._agent_arena_and_tile(agent)[1], not sleeping(agent),
+                     not observing and self._is_observer_eligible(agent),
+                     automated=agent.agent_id != player_id(self.config_snapshot))
+
+    def _plan_object(self, command: PlaceObjectCommand | RemoveObjectCommand | ProposeActionCommand) -> Change:
+        service = self._objects()
+        if isinstance(command, PlaceObjectCommand):
+            oid = uuid5(NAMESPACE_URL, f"{self.run_id}/objects/{command.command_id}")
+            return service.place_object(
+                oid=f"obj-{oid.hex}", tile=(command.tile_x, command.tile_y), name=command.name,
+                description=command.description, portable=command.portable, visibility=command.visibility,
+            )
+        if isinstance(command, RemoveObjectCommand):
+            return service.remove_object(command.object_id, command.version)
+        p = command.proposal
+        actor = self._object_actor(self.agents[p.agent_id])
+        if p.new_object:
+            if actor.automated or not actor.awake or not actor.idle or not actor.tile:
+                raise CommandRejected("actor_busy")
+            oid = uuid5(NAMESPACE_URL, f"{self.run_id}/objects/{command.command_id}")
+            change = service.place_object(oid=f"obj-{oid.hex}", tile=actor.tile, **p.new_object.model_dump())
+            return replace(change, agent_id=actor.agent_id)
+        return service.interact(actor, action=p.action.value,
+                                oid=p.target or "", version=p.object_version, hide=p.hide)
+
+    def _object_error(self, command: PlaceObjectCommand | RemoveObjectCommand | ProposeActionCommand) -> str | None:
+        try:
+            self._plan_object(command)
+        except CommandRejected as error:
+            return str(error)
+        return None
+
+    def _commit_object(self, change: Change, command_id: str | None) -> EventDraft:
+        payload = change.payload()
+        apply_object_event(self.world_objects, change.kind, payload)
+        self.objects_dirty = True
+        return self._draft(change.kind, payload, command_id)
+
+    def _scan_objects(self, command_id: str | None = None) -> list[EventDraft]:
+        if not self.world_objects or self.status != RunStatus.RUNNING:
+            return []
+        service = self._objects()
+        if not service.settings.reacts and not player_id(self.config_snapshot):
+            return []
+        actors = (self._object_actor(self.agents[aid], observing=True) for aid in sorted(self.agents))
+        return [self._commit_object(change, command_id) for change in service.observations(actors)]
+
+    def place_object(self, command: PlaceObjectCommand) -> tuple[EventDraft, ...]:
+        self._require(command)
+        placed = self._commit_object(self._plan_object(command), command.command_id)
+        return (placed, *self._scan_objects(command.command_id))
+
+    def remove_object(self, command: RemoveObjectCommand) -> tuple[EventDraft, ...]:
+        self._require(command)
+        return (self._commit_object(self._plan_object(command), command.command_id),)
+
+    def _execute_object_action(self, agent: AgentRuntime, command: ProposeActionCommand) -> tuple[EventDraft, ...]:
+        change = self._plan_object(command)
+        self._apply_dynamic_schedule_updates(agent, command.proposal.schedule_updates)
+        self.mark_agent_dirty(agent.agent_id)
+        agent.plan_version += 1
+        decision = self._build_decision_record(command.proposal)
+        due = None if command.proposal.source == "human" else self.sim_time_ms + 1
+        agent.plan.update(last_decision=decision, last_proposal_command_id=command.command_id,
+                          next_evaluation_at_sim_time_ms=due)
+        record = self._draft(EventType.DECISION_RECORDED, {
+            "agent_id": agent.agent_id, **decision, "next_evaluation_at_sim_time_ms": due,
+        }, command.command_id)
+        event = self._commit_object(change, command.command_id)
+        return (record, event, *self._scan_objects(command.command_id))
 
     def publish_notice(self, command: PublishNoticeCommand) -> tuple[EventDraft, ...]:
         self._require(command)
@@ -1242,7 +1396,9 @@ class CampusWorld:
         *,
         command_id: str | None = None,
     ) -> list[EventDraft]:
-        if not self._is_hybrid_v3() or self.status != RunStatus.RUNNING:
+        human = player_id(self.config_snapshot)
+        hybrid = self._is_hybrid_v3()
+        if (not hybrid and not human) or self.status != RunStatus.RUNNING:
             return []
         perception = self._perception_config()
         radius = perception["vision_radius_tiles"]
@@ -1279,6 +1435,8 @@ class CampusWorld:
             cooldowns = dict(observer.state.get("encounter_cooldowns") or {})
             visible_neighbors: list[tuple[float, str]] = []
             for other_id, other in self.agents.items():
+                if not hybrid and other_id != human:
+                    continue
                 if other_id == agent_id or sleeping(other) or not self._is_neighbor_interactable(agent_id, other):
                     continue
                 other_arena, other_tile = positions.get(other_id, (None, None))
@@ -1296,7 +1454,7 @@ class CampusWorld:
             for note_id, note_text in arena_notes.get(arena_id, []):
                 if note_id not in seen_set:
                     new_notes.append((note_id, note_text))
-            selected_notes = new_notes[-bandwidth:]
+            selected_notes = new_notes[-bandwidth:] if hybrid else []
 
             if not selected_neighbors and not selected_notes:
                 continue
@@ -1336,6 +1494,7 @@ class CampusWorld:
                 self.mark_agent_dirty(agent.agent_id)
         self._clock_drafts.clear()
         self._clock_drafts.extend(self._expire_stale_conversations())
+        self._clock_drafts.extend(self._scan_objects())
         if self.sim_time_ms // PERCEPTION_SCAN_INTERVAL_MS > prev_bucket:
             self._clock_drafts.extend(self._scan_perception())
         return True
@@ -1465,6 +1624,8 @@ class CampusWorld:
                         break
             if remaining and not (current and remaining[0]["at_sim_time_ms"] <= self.sim_time_ms):
                 candidates["schedule"] = remaining[0]["at_sim_time_ms"]
+            if proposal.source != "human" and proposal.action in (ActionType.PICK_UP, ActionType.PLACE):
+                candidates["reevaluate"] = self.sim_time_ms + 1
             if not proposal.release_turn and not agent.action_id and proposal.source == "rule" and self._active_conversation(agent) is None:
                 candidates["reevaluate"] = self.sim_time_ms + 1
         due, reasons = next_evaluation(candidates)
@@ -1488,7 +1649,11 @@ class CampusWorld:
             return self._execute_join_activity(agent, command)
         if proposal.action == ActionType.WAIT:
             return self._execute_wait(agent, command)
-        return self._execute_move(agent, command)
+        if proposal.action in (ActionType.PICK_UP, ActionType.PLACE):
+            return self._execute_object_action(agent, command)
+        if proposal.action == ActionType.MOVE:
+            return self._execute_move(agent, command)
+        raise CommandRejected("invalid_action")
 
     def _build_decision_record(self, proposal, *, default_emoji: str | None = None) -> dict:
         decision = {
@@ -1535,7 +1700,11 @@ class CampusWorld:
         schedule_id = getattr(command, "schedule_id", None)
         previous_action = agent.current_action()
         previous_moving = previous_action is not None and previous_action.get("type") == "MOVE"
-        same_destination = previous_moving and proposal.target == previous_action["to_location_id"]
+        destination = proposal.target
+        if proposal.target_tile is not None:
+            destination = self._tile_location(self._grid_manifest(), proposal.target_tile)
+        same_destination = (previous_moving and proposal.target_tile is None
+                            and destination == previous_action["to_location_id"])
 
         # Apply dynamic schedule updates BEFORE settling due items or computing next wake point.
         self._apply_dynamic_schedule_updates(agent, proposal.schedule_updates)
@@ -1594,7 +1763,7 @@ class CampusWorld:
                 agent.action_payload["schedule_id"] = schedule_id
             return tuple(events)
 
-        segments = self._proposed_route(agent, proposal.target)
+        segments = self._proposed_route(agent, destination, proposal.target_tile)
         replaced_id = None
         if previous_moving:
             agent.position = self._position_for_world(action_position(previous_action, self.sim_time_ms))
@@ -1604,7 +1773,7 @@ class CampusWorld:
                 **self._experience(agent),
                 "reason": "schedule_changed" if proposal.source == "rule" else "redirected",
                 "position": dict(agent.position),
-                "target_location_id": proposal.target,
+                "target_location_id": destination,
             }, command.command_id))
         elif previous_action is not None:
             replaced_id = previous_action["action_id"]
@@ -1613,7 +1782,7 @@ class CampusWorld:
                 events.append(interrupted)
 
         if not segments:
-            agent.location_id = proposal.target
+            agent.location_id = destination
             self._clear_action(agent)
             if schedule_id is not None and schedule_id not in completed:
                 completed.append(schedule_id)
@@ -1625,6 +1794,7 @@ class CampusWorld:
                     "agent_id": agent.agent_id, "action_id": f"action-{uuid4().hex}",
                     "location_id": agent.location_id, "schedule_id": schedule_id,
                 }, command.command_id))
+            events.extend(self._scan_objects(command.command_id))
             return tuple(events)
 
         duration = sum(segment["duration_ms"] for segment in segments)
@@ -1632,7 +1802,7 @@ class CampusWorld:
         agent.action_type = "MOVE"
         agent.action_payload = {
             "from_location_id": agent.location_id,
-            "to_location_id": proposal.target,
+            "to_location_id": destination,
             "segments": segments,
             "schedule_id": schedule_id,
         }
@@ -1645,6 +1815,7 @@ class CampusWorld:
         started_payload = {
             "agent_id": agent.agent_id,
             **agent.current_action(),
+            **({"target_tile": list(proposal.target_tile)} if proposal.target_tile is not None else {}),
             "schedule_id": schedule_id,
         }
         if proposal.emoji is not None:
@@ -1663,7 +1834,7 @@ class CampusWorld:
         schedule_id = getattr(command, "schedule_id", None)
         previous_action = agent.current_action()
         replacing_stationary = (
-            proposal.source == "model"
+            proposal.source in ("model", "human")
             and agent.action_id is not None
             and agent.action_type in ("WAIT", "JOIN_ACTIVITY")
         )
@@ -1813,7 +1984,9 @@ class CampusWorld:
         actor_arena, _ = self._agent_arena_and_tile(agent)
         action_id = f"action-{uuid4().hex}"
         ends_at_ms = self.sim_time_ms + turn_duration_ms
-        locked_until_ms = ends_at_ms if ended else ends_at_ms + CONVERSATION_REPLY_GRACE_MS
+        with_player = player_id(self.config_snapshot) in (agent.agent_id, target_agent.agent_id)
+        grace = PLAYER_GRACE_MS if with_player else CONVERSATION_REPLY_GRACE_MS
+        locked_until_ms = ends_at_ms if ended else ends_at_ms + grace
 
         agent.action_id = action_id
         agent.action_type = "TALK"
@@ -1866,6 +2039,7 @@ class CampusWorld:
             "conversation_id": conv_id,
             "turn": turn,
             "end_conversation": ended,
+            **({"locked_until_ms": locked_until_ms} if with_player else {}),
             "description": proposal.message,
             "emoji": emoji,
             "started_at_ms": self.sim_time_ms,
@@ -2048,9 +2222,12 @@ class CampusWorld:
             events: list[EventDraft] = [self._draft(EventType.AGENT_ARRIVED, {
                 "agent_id": agent.agent_id, "action_id": command.action_id,
                 "location_id": agent.location_id, "schedule_id": schedule_id, **experience,
+                **({"arena_id": agent.position.get("arena_id")}
+                   if agent.agent_id == player_id(self.config_snapshot) else {}),
             }, command.command_id)]
+            events.extend(self._scan_objects(command.command_id))
             arrived_arena, _ = self._agent_arena_and_tile(agent)
-            if arrived_arena is not None and self._is_hybrid_v3():
+            if arrived_arena is not None and (self._is_hybrid_v3() or player_id(self.config_snapshot)):
                 same_arena_ids = tuple(sorted(
                     aid for aid, other in self.agents.items()
                     if self._agent_arena_and_tile(other)[0] == arrived_arena
@@ -2107,8 +2284,8 @@ class CampusWorld:
             })
         events = (self._draft(EventType.ACTION_COMPLETED, completed_payload, command.command_id),)
         if payload.get("activity_role") == "host":
-            return self._host_exit(self.activities[payload["activity_id"]], events, command.command_id)
-        return events
+            events = self._host_exit(self.activities[payload["activity_id"]], events, command.command_id)
+        return (*events, *self._scan_objects(command.command_id))
 
     def create_memento(self) -> WorldMemento:
         return serialize_world_entities(
@@ -2122,6 +2299,7 @@ class CampusWorld:
             agents=self.agents,
             locations=self.locations,
             activities=self.activities,
+            world_objects=self.world_objects,
         )
 
     @classmethod
@@ -2146,6 +2324,7 @@ class CampusWorld:
             recovery_reason=decoded["recovery_reason"],
             has_started=decoded["has_started"],
             activities=decoded["activities"],
+            world_objects=decoded["world_objects"],
         )
         world._read_only = bool(read_only)
         return world
@@ -2163,6 +2342,7 @@ class CampusWorld:
             agents=self.agents,
             locations=self.locations,
             activities=self.activities,
+            world_objects=self.world_objects,
         )
         DEFAULT_REPLAY_PROJECTOR.apply(projected, event)
         self.status = projected.status

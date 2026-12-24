@@ -75,10 +75,13 @@ def test_alembic_revision_chain_and_0004_parity_with_orm():
     cfg.set_main_option("script_location", str(backend_dir / "alembic"))
 
     script = ScriptDirectory.from_config(cfg)
-    assert script.get_heads() == ["0006_cognitive_memory"]
+    assert script.get_heads() == ["0007_world_objects"]
+    siblings = {"0006_cognitive_memory", "0006_world_objects"}
+    assert set(script.get_revision("0007_world_objects").down_revision) == siblings
     revisions = [rev.revision for rev in script.walk_revisions("base", "heads")]
-    assert revisions == [
-        "0006_cognitive_memory",
+    assert revisions[0] == "0007_world_objects"
+    assert set(revisions[1:3]) == siblings
+    assert revisions[3:] == [
         "0005_memory_embeddings",
         "0004_v3_interaction",
         "0003_w2_runtime",
@@ -103,6 +106,8 @@ def test_alembic_revision_chain_and_0004_parity_with_orm():
     command.upgrade(cfg, "0003_w2_runtime:head", sql=True)
     up_sql = up_buf.getvalue()
     assert "CREATE TABLE cognitive_entries" in up_sql
+    assert "ADD COLUMN world_objects JSONB" in up_sql
+    assert all(value in up_sql for value in ("PlaceObject", "RemoveObject", "ObjectPlaced", "ObjectMoved", "ObjectObserved", "ObjectRemoved"))
     assert "ActionCompleted" in up_sql
     assert "ix_decision_jobs_run_status" in up_sql
     assert "ix_memories_agent_importance" in up_sql
@@ -114,10 +119,27 @@ def test_alembic_revision_chain_and_0004_parity_with_orm():
     command.downgrade(cfg, "head:0003_w2_runtime", sql=True)
     down_sql = down_buf.getvalue()
     assert "DROP TABLE cognitive_entries" in down_sql
+    assert "DROP COLUMN world_objects" in down_sql
     assert "DROP COLUMN embedding_model" in down_sql
     assert "DROP COLUMN embedding" in down_sql
     assert "DROP INDEX ix_decision_jobs_run_status" in down_sql
     assert "DROP INDEX ix_memories_agent_importance" in down_sql
+
+
+@pytest.mark.parametrize("start,missing,applied", [
+    ("0006_cognitive_memory", "ADD COLUMN world_objects JSONB", "CREATE TABLE cognitive_entries"),
+    ("0006_world_objects", "CREATE TABLE cognitive_entries", "ADD COLUMN world_objects JSONB"),
+])
+def test_upgrade_either_published_branch_applies_only_missing_schema(start, missing, applied):
+    backend_dir = Path(__file__).resolve().parents[1]
+    sql = StringIO()
+    cfg = Config(str(backend_dir / "alembic.ini"), output_buffer=sql)
+    cfg.set_main_option("script_location", str(backend_dir / "alembic"))
+    command.upgrade(cfg, f"{start}:head", sql=True)
+    text = sql.getvalue()
+    assert text.count(missing) == 1 and applied not in text
+    assert "0007_world_objects" in text
+    assert "DROP TABLE" not in text and "DROP COLUMN" not in text
 
 
 class V3Store:

@@ -2,9 +2,10 @@
 from typing import Annotated, Literal
 from uuid import uuid4
 
-from fastapi import APIRouter, Depends, Header, Path, Query, Request, WebSocket, WebSocketDisconnect
+from fastapi import APIRouter, Depends, Header, HTTPException, Path, Query, Request, WebSocket, WebSocketDisconnect
 from pydantic import Field, ValidationInfo, field_validator
 
+from app.application.player import PlayerRequest
 from app.application.replay_service import ReplayService
 from app.api.model_session import guard
 from app.application.simulation_facade import SimulationFacade
@@ -30,6 +31,7 @@ AgentID = Annotated[str, Path(min_length=1, max_length=128)]
 PUBLIC_COMMANDS = frozenset({
     CommandKind.VALIDATE_CONFIG, CommandKind.START, CommandKind.PAUSE,
     CommandKind.RESUME, CommandKind.STOP, CommandKind.PUBLISH_NOTICE,
+    CommandKind.PLACE_OBJECT, CommandKind.REMOVE_OBJECT,
 })
 
 
@@ -59,6 +61,10 @@ class CommandSubmission(ContractModel):
         kind = info.data.get("type")
         if kind is CommandKind.PUBLISH_NOTICE:
             allowed = {"content", "recipient_agent_ids"}
+        elif kind is CommandKind.PLACE_OBJECT:
+            allowed = {"name", "description", "portable", "tile_x", "tile_y", "visibility"}
+        elif kind is CommandKind.REMOVE_OBJECT:
+            allowed = {"object_id", "version"}
         elif kind in PUBLIC_COMMANDS:
             allowed = set()
         else:
@@ -136,6 +142,19 @@ async def state(run_id: RunID, reads: Annotated[WorkbenchQueries, Depends(querie
 @router.get("/runs/{run_id}/metrics", response_model=RunMetricsView)
 async def metrics(run_id: RunID, reads: Annotated[WorkbenchQueries, Depends(queries)]) -> RunMetricsView:
     return await reads.metrics(run_id)
+
+
+@router.post("/runs/{run_id}/player-actions", response_model=CommandReceipt, status_code=202)
+async def player_action(
+    run_id: RunID, body: PlayerRequest, service: Annotated[SimulationFacade, Depends(facade)],
+    reads: Annotated[WorkbenchQueries, Depends(queries)],
+) -> CommandReceipt:
+    view = await reads.state(run_id)
+    try:
+        command = body.command(view)
+    except ValueError as error:
+        raise HTTPException(status_code=409, detail=str(error)) from error
+    return await service.submit(command)
 
 
 @router.post("/runs/{run_id}/commands", response_model=CommandReceipt, status_code=202)

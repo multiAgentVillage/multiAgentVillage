@@ -69,8 +69,8 @@ export function ActivityEditor({ config, agents: liveAgents, locked, readOnly = 
           <label>名称<Input value={a.name} readOnly={readOnly} onChange={e => patch({ name: e.target.value })} /></label>
           <label>简介<Input.TextArea maxLength={300} readOnly={readOnly} autoSize={{ minRows: 2 }} value={a.description ?? ''} onChange={e => patch({ description: e.target.value })} /></label>
           <label>活动性质<Select disabled={writeLocked} value={a.activity_type ?? '历史规则（选择性质后升级）'}
-            options={[{ value: 'hosted', label: '主持型' }, { value: 'open', label: '自由参与' }]}
-            onChange={value => patch({ activity_type: value === 'hosted' ? 'hosted' : 'open', host_agent_id: value === 'hosted' ? agents[0].value : undefined,
+            options={[{ value: 'hosted', label: '主持型', disabled: !agents.length }, { value: 'open', label: '自由参与' }]}
+            onChange={value => patch({ activity_type: value === 'hosted' ? 'hosted' : 'open', host_agent_id: value === 'hosted' ? agents[0]?.value : undefined,
               participant_location_ids: a.participant_location_ids ?? [a.location_id] })} /></label>
           {a.activity_type === 'hosted' && <label>主持人<Select options={agents} disabled={writeLocked} value={a.host_agent_id}
             onChange={host_agent_id => patch({ host_agent_id })} /></label>}

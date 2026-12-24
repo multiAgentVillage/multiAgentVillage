@@ -27,6 +27,10 @@ class EventType(StrEnum):
     MESSAGE_DELIVERED = "MessageDelivered"
     ACTION_INTERRUPTED = "ActionInterrupted"
     ACTION_REJECTED = "ActionRejected"
+    OBJECT_PLACED = "ObjectPlaced"
+    OBJECT_MOVED = "ObjectMoved"
+    OBJECT_OBSERVED = "ObjectObserved"
+    OBJECT_REMOVED = "ObjectRemoved"
 
 
 class EventDraft(ContractModel):

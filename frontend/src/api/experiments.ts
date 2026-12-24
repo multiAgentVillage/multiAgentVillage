@@ -15,7 +15,7 @@ export interface AgentConfig {
   goals: string[];
   initial_location_id: string;
   schedule: ScheduleItem[];
-  tier?: 'core' | 'background';
+  tier?: 'core' | 'background' | 'player';
   sprite_key?: string;
   initial_memories?: string[];
   relationships?: Record<string, string>;
@@ -52,6 +52,7 @@ export interface CampusConfigV2 {
 
 export interface CampusConfigV3 {
   cognition?: { version: 1; budget_days: number };
+  world_objects?: import('../features/world-objects/types').ObjectSettings;
   campus_clock?: import('./simulation').CampusClock | null;
   meal_hours?: Record<'breakfast' | 'lunch' | 'dinner', [string, string]> | null;
   schema_version: 3;
