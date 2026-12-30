@@ -1,0 +1,15 @@
+#!/bin/bash
+set -euo pipefail
+cd /home/ubuntu/campus-releases/v41-709389a/public-8080
+if sudo -n docker inspect campus-public-https >/dev/null 2>&1; then
+    sudo -n docker stop -t 4 campus-public-https >/dev/null
+fi
+sudo -n docker start campus-readonly-gateway >/dev/null
+for i in $(seq 1 12); do
+    if curl --noproxy '*' --max-time 2 -fsS http://127.0.0.1:8080/access-mode.json 2>/dev/null | grep -q '"read_only":true'; then
+        echo 'Original HTTP service restored'
+        exit 0
+    fi
+    sleep 1
+done
+exit 1

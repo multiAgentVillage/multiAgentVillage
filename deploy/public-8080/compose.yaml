@@ -1,0 +1,16 @@
+name: campus-public-https
+services:
+  gateway:
+    image: nginx:1.28.0-alpine
+    container_name: campus-public-https
+    network_mode: host
+    restart: unless-stopped
+    volumes:
+      - ./nginx.conf:/etc/nginx/conf.d/default.conf:ro
+      - /home/ubuntu/campus-releases/web-tls/certs:/certs:ro
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "--max-time", "4", "--connect-to", "62.234.148.122:8080:127.0.0.1:8080", "https://62.234.148.122:8080/healthz"]
+      interval: 30s
+      timeout: 6s
+      retries: 3
+      start_period: 5s

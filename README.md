@@ -2,14 +2,20 @@
 
 基于 [总体架构计划书 2.1](docs/project-plan-v2.md) 与 [v3 冻结技术契约](docs/v3-contracts.md) 构建的多智能体校园仿真 Monorepo 工程。前端采用 React 19、TypeScript、Vite、Phaser 3、Ant Design、TanStack Query 与 Zustand；后端采用 FastAPI、Pydantic v2、SQLAlchemy 2.0 asyncio、asyncpg、Alembic、redis-py asyncio 及 OpenAI 兼容 LLM / Embedding 网关。
 
-**当前进度**：在完成前期 **W1 工程底座与纵向闭环**、**W2 规则工作台闭环**的基础上，已按 v3 路线图完成全部 **Stage 0 → Stage 4**（25 人并发优化、`/metrics` 观测与 11 分钟 DeepSeek 稳态压测均已独立验收并合入 `main`；历史 Stage 3.5 基线保留于分支 `v3-stage3.5`）。下一代 **v4 演进规划（Stage 5 → Stage 10）** 见 [GitHub Roadmap #8](https://github.com/multiAgentVillage/multiAgentVillage/issues/8)。
+## v4.1 课程交付
+
+[打开公网工作台](https://62.234.148.122:8080/) · [交付报告 PDF](deliverables/v4.1/report.pdf) · [可编辑 Word](deliverables/v4.1/report.docx) · [测试附件](deliverables/v4.1/test-evidence.zip)
+
+访客可以直接查看 [25 人校园小镇](https://62.234.148.122:8080/#replay/fbba6ad2-5340-4930-a315-e4b7f778ee58) 和 [清华园惊喜生日会](https://62.234.148.122:8080/#replay/aff52541-d89f-4108-8865-5c79cad2bf27)。管理员和助教从主菜单的「管理员登录」进入，网页密码单独提供。助教默认仅能运行纯规则实验，不能删除共享存档。
+
+本次交付基于应用提交 [709389a](https://github.com/multiAgentVillage/multiAgentVillage/commit/709389a65d12c275d61cd8f0e122a5a32b70aed2)，包含历史回放、清华园日程、智能体记忆、动态物体与独立玩家。部署和验收资料见 [交付索引](deliverables/v4.1/) 与 [课程服务器 HTTPS 网关](deploy/public-8080/)。
 
 ## 核心文档导航
 
 - **v4.1 管理员登录与助教权限**：[账号初始化、每局模型限额、删除权限、HTTPS 部署与验收](docs/v4.1-web-auth.md)。本机默认沿用开发模式，公开部署可写工作台前须启用认证。
 
 - **路线图与分阶段验收记录**：[docs/current-roadmap.md](docs/current-roadmap.md)
-- **v4 未来施工规划（Stage 5 → Stage 10）**：[GitHub Roadmap #8](https://github.com/multiAgentVillage/multiAgentVillage/issues/8)
+- **v4 阶段规划（Stage 5 → Stage 10）**：[GitHub Roadmap #8](https://github.com/multiAgentVillage/multiAgentVillage/issues/8)
 - **v3 冻结技术契约（地图、动作/事件、感知记忆、Prompt、动态日程与 25 人并发）**：[docs/v3-contracts.md](docs/v3-contracts.md)
 - **项目级开发与协作红线**：[AGENTS.md](AGENTS.md)
 - **DeepSeek 混合仿真体验指南**：[docs/deepseek-quickstart.md](docs/deepseek-quickstart.md)

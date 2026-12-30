@@ -1,0 +1,14 @@
+#!/bin/bash
+set -euo pipefail
+if [[ "$(sudo -n docker inspect -f '{{.State.Running}}' campus-public-https 2>/dev/null || true)" != "true" ]]; then exit 0; fi
+cd /home/ubuntu/campus-releases/web-tls
+wanted=$(openssl x509 -in certs/fullchain.pem -noout -serial)
+served() { timeout 8 openssl s_client -connect 127.0.0.1:8080 -verify_ip 62.234.148.122 -verify_return_error </dev/null 2>/dev/null | openssl x509 -noout -serial 2>/dev/null; }
+if [[ "$(served || true)" != "$wanted" || "${1:-}" == "--reload" ]]; then
+    sudo -n docker exec campus-public-https nginx -t
+    sudo -n docker exec campus-public-https nginx -s reload
+    sleep 2
+    [[ "$(served)" == "$wanted" ]]
+fi
+curl --noproxy '*' --max-time 6 --connect-to 62.234.148.122:8080:127.0.0.1:8080 -fsS https://62.234.148.122:8080/healthz | grep -qx ok
+echo 'HTTPS 8080 verified'
