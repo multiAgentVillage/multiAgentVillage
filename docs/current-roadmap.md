@@ -1,5 +1,7 @@
 # 校园涌现：当前开发路线图（v3 / v4 演进真源）
 
+**v4.1 独立开发分支**　[工作台登录与助教权限](v4.1-web-auth.md)已在本机通过角色、预算、删除权限、只读网关与 HTTPS 验证。正式服务器发布单独安排。本项不改变 Stage 10B 的交付状态。
+
 > **本文档与 [v3 冻结技术契约](v3-contracts.md)、[v4 演进技术契约](v4-contracts.md) 是当前项目开发的唯一权威依据。**
 > 历史阶段文档已归档至 [docs/archive/](archive/README.md)，仅供复盘与答辩存证，不再约束当前实现。
 > 原始系统分层与立项基线保留在 [project-plan-v2.md](project-plan-v2.md) 与 [uml-v2/](uml-v2/README.md)；当前 v3 核心 UML 建模图集见 [agent小镇-UML建模图集-v3.pdf](uml-v3/agent小镇-UML建模图集-v3.pdf)；v4 施工任务追踪见 [GitHub Roadmap #8](https://github.com/multiAgentVillage/multiAgentVillage/issues/8)。

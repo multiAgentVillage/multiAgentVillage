@@ -5,6 +5,7 @@ import { ExperimentEditor } from './features/workbench/ExperimentEditor';
 import { RunArchiveDrawer } from './features/workbench/RunArchiveDrawer';
 import { readSession, writeSession } from './features/workbench/session';
 import { useAccessMode } from './features/workbench/useAccessMode';
+import { AccountMenu, useAccessSync } from './features/auth/AccountMenu';
 import { Workbench } from './features/workbench/Workbench';
 import { MenuVista } from './features/workbench/MenuVista';
 import { useUiStore, type WorkbenchMode } from './stores/ui-store';
@@ -20,7 +21,9 @@ function route() {
 export default function App() {
   const [view,setView]=useState(route);
   const [archive,setArchive]=useState<'archive'|'history'>();
-  const { readOnly } = useAccessMode();
+  const access = useAccessMode();
+  const { readOnly } = access;
+  useAccessSync(access);
   const dirty=useRef(false);
   const restoring=useRef(false);
   const client=useQueryClient();
@@ -82,7 +85,11 @@ export default function App() {
     <MenuVista/>
     <section className="menu-board">
       <h1>校园涌现</h1>
-      {readOnly && <p className="readonly-pill" data-testid="readonly-mode-badge">只读演示入口 · 可浏览配置与历史回放</p>}
+      {readOnly && access.loaded && <p className="readonly-pill" data-testid="readonly-mode-badge">
+        {access.unavailable ? '权限服务暂不可用 · 仅可浏览' : access.wrongOrigin ? '请通过指定的工作台地址登录' :
+          access.loginEnabled ? '访客模式 · 可浏览配置与历史回放' : '只读演示入口 · 可浏览配置与历史回放'}
+      </p>}
+      <AccountMenu access={access} />
       <nav>{['新建实验','继续实验','历史回放','实验管理'].map((label,i)=>
         <button className="wood" key={label} disabled={i===1&&!current}
           onClick={()=>[()=>navigate('setup'),()=>choose(current.run_id,readOnly&&current.last_seq>0?'replay':'live'),()=>setArchive('history'),()=>navigate('manage')][i]()}>

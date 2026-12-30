@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   changeDecisionSettings,
+  limitTeacherDraft,
   memoryControl,
   createNewAgentDraft,
   experimentInput,
@@ -186,6 +187,20 @@ test('v3 relationship editor helpers normalize legacy names, sync bidirectionall
   assert.equal('relationships' in experimentInput(w2).config.agents[0], false);
 });
 
+
+test('teacher budgets never raise a template ceiling or edit the original', () => {
+  const cfg = { schema_version: 3, agents: [], simulation_mode: 'hybrid', campus_clock: {},
+    cognition: {version:1,budget_days:2}, budget:{max_model_requests:37} } as unknown as CampusConfigV3;
+  const start = makeDraft(cfg, '清华园');
+  const copy = (limit: number) => limitTeacherDraft(start, limit).config as CampusConfigV3;
+  assert.equal(copy(0).simulation_mode,'rule');
+  assert.equal(copy(0).cognition,undefined);
+  assert.equal(copy(0).budget.max_model_requests,0);
+  assert.equal(copy(12).budget.max_model_requests,12);
+  assert.equal(copy(44).budget.max_model_requests,37);
+  assert.equal(limitTeacherDraft(start,undefined),start);
+  assert.equal(cfg.budget.max_model_requests,37);
+});
 
 test('cognition toggles omit the property from requests and preserve days within this draft only', () => {
   const cfg = { schema_version: 3, agents: [], simulation_mode: 'hybrid', campus_clock: {},

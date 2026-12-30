@@ -1,14 +1,33 @@
+export interface TeacherPolicy {
+  max_requests: number;
+  can_delete: boolean;
+}
+
 export interface AccessMode {
   readOnly: boolean;
+  loginEnabled?: boolean;
+  role?: 'admin' | 'teacher';
+  policy?: TeacherPolicy;
+  unavailable?: boolean;
+  wrongOrigin?: boolean;
 }
 
 export const READ_ONLY_REASON = '当前为只读演示入口，不支持保存、修改、删除或运行实验。';
 
 export function parseAccessModePayload(raw: unknown): AccessMode {
-  if (raw && typeof raw === 'object' && 'read_only' in raw) {
-    return { readOnly: (raw as { read_only?: unknown }).read_only === true };
-  }
-  return { readOnly: false };
+  const blocked = { readOnly: true, unavailable: true };
+  if (!raw || typeof raw !== 'object') return blocked;
+  const data = raw as Record<string, unknown>;
+  if (data.wrong_origin === true) return { readOnly: true, wrongOrigin: true };
+  if (typeof data.read_only !== 'boolean') return blocked;
+  if (!('auth_enabled' in data)) return { readOnly: data.read_only };
+  if (data.auth_enabled !== true) return blocked;
+  if (data.read_only) return { readOnly: true, loginEnabled: true };
+  if (data.role !== 'admin' && data.role !== 'teacher') return blocked;
+  const policy = data.teacher_policy as TeacherPolicy | undefined;
+  if (!policy || !Number.isInteger(policy.max_requests) || policy.max_requests < 0 ||
+      policy.max_requests > 100000 || typeof policy.can_delete !== 'boolean') return blocked;
+  return { readOnly: false, loginEnabled: true, role: data.role, policy };
 }
 
 export interface AccessPermissions {
@@ -22,16 +41,16 @@ export interface AccessPermissions {
   canConfigurePersonalModel: boolean;
 }
 
-export function resolveAccessPermissions(readOnly: boolean): AccessPermissions {
+export function resolveAccessPermissions(readOnly: boolean, teacher?: TeacherPolicy): AccessPermissions {
   return {
     canBrowseConfig: true,
     canWatchReplay: true,
     canSaveExperiment: !readOnly,
     canCreateRun: !readOnly,
-    canDeleteRun: !readOnly,
+    canDeleteRun: !readOnly && (!teacher || teacher.can_delete),
     canControlRun: !readOnly,
     canPublishNotice: !readOnly,
-    canConfigurePersonalModel: !readOnly,
+    canConfigurePersonalModel: !readOnly && !teacher,
   };
 }
 
@@ -49,11 +68,11 @@ export async function fetchAccessMode(signal?: AbortSignal): Promise<AccessMode>
       headers: { Accept: 'application/json' },
       signal,
     });
-    if (!response.ok) return { readOnly: false };
+    if (!response.ok) return { readOnly: true, unavailable: true };
     const body: unknown = await response.json();
     return parseAccessModePayload(body);
   } catch {
-    return { readOnly: false };
+    return { readOnly: true, unavailable: true };
   }
 }
 

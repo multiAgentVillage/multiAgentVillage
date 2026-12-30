@@ -58,7 +58,7 @@ export function RunArchiveDrawer({
   onOpenRun,
   onRunDeleted, historyOnly,
 }: RunArchiveDrawerProps) {
-  const { readOnly } = useAccessMode();
+  const { readOnly, canDeleteRun } = useAccessMode();
   const client = useQueryClient();
   const [searchText, setSearchText] = useState('');
   const [statusFilter, setStatusFilter] = useState<RunStatus | 'all'>('all');
@@ -257,14 +257,14 @@ export function RunArchiveDrawer({
                 {copied ? '已复制' : '复制链接'}
               </Button>
             </Tooltip>
-            {!historyOnly && <Tooltip title={readOnly ? READ_ONLY_REASON : (isRunning ? '运行中的仿真不可删除，请先暂停或停止' : '删除本次仿真记录（不影响实验模板）')}>
+            {!historyOnly && <Tooltip title={readOnly ? READ_ONLY_REASON : !canDeleteRun ? '管理员未授权助教删除存档' : (isRunning ? '运行中的仿真不可删除，请先暂停或停止' : '删除本次仿真记录（不影响实验模板）')}>
               <Button
                 size="small"
                 danger
-                disabled={readOnly || isRunning}
+                disabled={!canDeleteRun || isRunning}
                 data-testid={`archive-delete-${record.run_id}`}
                 onClick={() => {
-                  if (!readOnly) setDeleteTarget(record);
+                  if (canDeleteRun) setDeleteTarget(record);
                 }}
               >
                 删除
@@ -392,7 +392,7 @@ export function RunArchiveDrawer({
       </Drawer>
 
       <Modal
-        open={Boolean(deleteTarget)}
+        open={canDeleteRun && Boolean(deleteTarget)}
         title="确认删除这次仿真存档？"
         okText="确认删除"
         cancelText="取消"
@@ -405,7 +405,7 @@ export function RunArchiveDrawer({
           if (!deleteMutation.isPending) setDeleteTarget(null);
         }}
         onOk={() => {
-          if (!readOnly && deleteTarget) deleteMutation.mutate(deleteTarget.run_id);
+          if (canDeleteRun && deleteTarget) deleteMutation.mutate(deleteTarget.run_id);
         }}
       >
         {deleteTarget && (

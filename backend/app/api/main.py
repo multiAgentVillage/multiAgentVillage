@@ -3,7 +3,7 @@ import asyncio
 import logging
 from contextlib import asynccontextmanager
 
-from fastapi import FastAPI
+from fastapi import Depends, FastAPI
 from fastapi.responses import JSONResponse
 from fastapi.exceptions import RequestValidationError
 from sqlalchemy.exc import SQLAlchemyError
@@ -13,6 +13,7 @@ from app.api.health import router
 from app.api.model_session import Vault, router as personal_router
 from app.api.maps import router as maps_router
 from app.api.workbench import router as workbench_router
+from app.api.web_auth import WebAuth, authorize, router as auth_router
 from app.bootstrap import build_resources
 from app.config import Settings
 
@@ -37,6 +38,7 @@ def create_app(settings: Settings | None = None, *, start_consumers: bool = True
             yield
         finally:
             stop.set()
+            app.state.web_auth.active.clear()
             cleaner.cancel()
             await asyncio.gather(cleaner, return_exceptions=True)
             await vault.client.aclose()
@@ -51,10 +53,12 @@ def create_app(settings: Settings | None = None, *, start_consumers: bool = True
             await resources.close()
 
     app = FastAPI(
-        title="Campus Emergence API", version="0.4.0",
+        title="Campus Emergence API", version="0.4.1",
         description="Campus experiments, simulation controls, and authoritative events.",
-        lifespan=lifespan,
+        lifespan=lifespan, dependencies=[Depends(authorize)],
     )
+    app.state.web_auth = WebAuth(settings)
+    app.include_router(auth_router)
     app.include_router(router)
     app.include_router(personal_router)
     app.include_router(maps_router)
@@ -62,6 +66,7 @@ def create_app(settings: Settings | None = None, *, start_consumers: bool = True
     app.include_router(workbench_router)
 
     from app.application.replay_service import ReplayAgentNotFound
+    from app.application.runs import RequestLimitExceeded
     from app.domain.configuration import ConfigurationError
     from app.domain.maps import MapNotFoundError
     from app.infrastructure.postgres.experiments import ExperimentNotFound
@@ -73,6 +78,10 @@ def create_app(settings: Settings | None = None, *, start_consumers: bool = True
     @app.exception_handler(RequestConflict)
     async def conflict(request, exc):
         return JSONResponse(status_code=409, content={"detail": "同一请求标识已对应不同内容，请使用新的请求标识"})
+
+    @app.exception_handler(RequestLimitExceeded)
+    async def restricted_budget(request, exc):
+        return JSONResponse(status_code=403, content={"detail": str(exc)})
 
     @app.exception_handler(RunRunningDeleteForbidden)
     async def delete_running_forbidden(request, exc):

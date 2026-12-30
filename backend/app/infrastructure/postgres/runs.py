@@ -5,7 +5,7 @@ from sqlalchemy import select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from app.application.runs import CreateRunResult, CreationRunSummary, RunCreationService
+from app.application.runs import CreateRunResult, CreationRunSummary, RunCreationService, check_request_limit
 from app.domain.configuration import validate_config
 from app.domain.maps import assign_initial_agent_positions, load_map_manifest
 from app.infrastructure.postgres.experiments import ExperimentNotFound, validate_identifier
@@ -43,7 +43,8 @@ class PostgresRunCreationStore:
     def __init__(self, sessions: async_sessionmaker[AsyncSession]):
         self.sessions = sessions
 
-    async def create(self, run_id: str, experiment_id: str, *, access: dict | None = None) -> CreateRunResult:
+    async def create(self, run_id: str, experiment_id: str, *, access: dict | None = None,
+                     request_limit: int | None = None) -> CreateRunResult:
         validate_identifier(run_id, "run_id")
         validate_identifier(experiment_id, "experiment_id")
         async with self.sessions() as session, session.begin():
@@ -52,6 +53,7 @@ class PostgresRunCreationStore:
                 Run.run_id == run_id,
             ).with_for_update())).one_or_none()
             if existing is not None:
+                check_request_limit(existing.config_snapshot, request_limit)
                 if existing.experiment_id != experiment_id or existing.config_snapshot.get("model_access") != access:
                     raise RequestConflict("运行标识已用于其他实验")
                 return CreateRunResult(created=False, run=creation_summary(existing))
@@ -61,6 +63,8 @@ class PostgresRunCreationStore:
             if experiment is None:
                 raise ExperimentNotFound(experiment_id)
             config = validate_config(deepcopy(experiment.config))
+            # Apply the teacher's ceiling to the locked version being copied, not an earlier read.
+            check_request_limit(config, request_limit)
             if access is not None:
                 config = validate_config({**config, "model_access": access})
             run_values = dict(

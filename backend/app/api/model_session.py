@@ -17,6 +17,7 @@ from app.infrastructure.postgres.models import Run, ModelCall, DecisionJob
 from app.infrastructure.providers.model import OpenAICompatibleProviderAdapter
 from app.infrastructure.providers.personal import PRESETS
 from app.ports.model_gateway import ModelRequest, ModelUnavailable, InvalidModelOutput
+from app.application.runs import check_request_limit
 
 router = APIRouter()
 COOKIE = "campus_personal"
@@ -283,6 +284,12 @@ async def access(run_id: str, request: Request, response: Response):
 
 async def guard(request, run_id, starting=False):
     run = await run_access(request, run_id)
+    limit = getattr(request.state, "teacher_limit", None)
+    if limit is not None:
+        if run.config_snapshot.get("model_access"):
+            raise HTTPException(403, "助教账号不能操作个人模型会话。")
+        if request.method != "DELETE":
+            check_request_limit(run.config_snapshot, limit)
     meta = run.config_snapshot.get("model_access")
     if not meta:
         return

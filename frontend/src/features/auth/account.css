@@ -1,0 +1,27 @@
+.account-strip {
+  display: flex; align-items: center; gap: 12px; flex-wrap: wrap;
+  margin-top: 16px; font: 18px/1.4 var(--pixel);
+}
+.account-strip > span { color: var(--moss); }
+.account-strip button {
+  background: #273f40; color: var(--cream); cursor: pointer;
+  padding: 4px 12px; border: 1px solid #82a795; font: inherit;
+  box-shadow: 0 3px #142b2a;
+}
+.account-strip button:hover,.account-strip button:focus-visible {
+  color: #192b28; background: #bedcab;
+}
+.account-note { color: #f5df99; font-size: 17px; margin: 10px 0 0; }
+.menu-board:has(.account-strip) { max-height: 92dvh; overflow: auto; padding: 5px; }
+.menu-board:has(.account-strip) nav { margin-top: 3vh; }
+.account-modal .ant-modal-container { border: 2px solid #829d86; box-shadow: 0 5px 0 #1b2725; }
+.account-form { display: grid; gap: 15px; margin-top: 14px; }
+.account-form p { font-size: 17px; line-height: 1.5; margin: 0; color: #c7d9ce; }
+.account-form label { display: grid; gap: 6px; }
+.account-form input[name] {
+  border: 1px solid #64827c; background: #1b2c2e; color: var(--cream);
+  width: 100%; min-width: 0; box-sizing: border-box; padding: 9px; font: 17px/1.4 system-ui;
+}
+.account-form input:focus-visible { outline: 2px solid var(--moss); }
+.account-form .ant-input-number { width: 100%; }
+.account-switch { display: flex; justify-content: space-between; align-items: center; }

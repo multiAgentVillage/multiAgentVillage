@@ -45,6 +45,24 @@ async def sandbox():
         await engine.dispose()
 
 
+async def test_web_budget_checked_against_locked_template_and_existing_run(sandbox):
+    from app.application.runs import RequestLimitExceeded
+    from app.domain.configuration import default_v3_config
+    config = default_v3_config(preset="tsinghua17_hybrid")
+    experiment_id = sandbox.prefix + "-budget"
+    run_id = sandbox.prefix + "-limited"
+    await sandbox.experiments.create(experiment_id, config["name"], config)
+    ceiling = config["budget"]["max_model_requests"]
+    with pytest.raises(RequestLimitExceeded):
+        await sandbox.runs.create(run_id, experiment_id, request_limit=ceiling - 1)
+    async with sandbox.sessions() as db:
+        assert await db.get(Run, run_id) is None
+    result = await sandbox.runs.create(run_id, experiment_id, request_limit=ceiling)
+    assert result.run.max_model_requests == ceiling
+    with pytest.raises(RequestLimitExceeded):
+        await sandbox.runs.create(run_id, experiment_id, request_limit=0)
+
+
 async def test_parallel_creation_reuses_ids_and_rejects_different_intent(sandbox):
     exp_id = sandbox.prefix + "-exp"
     results = await asyncio.gather(*[

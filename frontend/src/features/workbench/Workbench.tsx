@@ -17,7 +17,7 @@ import { NoticeComposer } from './NoticeComposer';
 import { ReplayPlayerBar } from './replay/ReplayPlayerBar';
 import { useReplayController } from './replay/useReplayController';
 import { RunControls } from './RunControls';
-import { useAccessMode } from './useAccessMode';
+import { RestrictedRun, useAccessMode } from './useAccessMode';
 import { useEventFeed, useRunUpdates } from './useEventFeed';
 import type { ConnectionState } from './useEventFeed';
 
@@ -404,7 +404,8 @@ function RunMetricsCard({ metrics, loading }: { metrics?: RunMetrics; loading: b
 }
 
 export function Workbench({runId,home,switchMode:setWorkbenchMode}: {runId:string;home:()=>void;switchMode:(mode:WorkbenchMode)=>void}) {
-  const { readOnly, loaded: accessLoaded } = useAccessMode();
+  const access = useAccessMode();
+  const accessLoaded = access.loaded;
   const workbenchMode = useUiStore((value) => value.workbenchMode);
 
   const isReplay = workbenchMode === 'replay';
@@ -636,6 +637,9 @@ export function Workbench({runId,home,switchMode:setWorkbenchMode}: {runId:strin
   }
 
   const run = activeRun!;
+  const overBudget = !!access.teacher && run.simulation_mode === 'hybrid' &&
+    (!access.teacher.max_requests || !run.budget || run.budget.max > access.teacher.max_requests);
+  const readOnly = access.readOnly || overBudget;
   const active = isReplay ? true : (connected && !state.isError);
   const eventItems = isReplay ? replay.visibleEvents : (events.data?.items ?? []);
   const confirmationEvents = isReplay ? [] : confirmationEventsFromFeed(events.data);
@@ -664,7 +668,7 @@ export function Workbench({runId,home,switchMode:setWorkbenchMode}: {runId:strin
         }
       : {}),
   };
-  return <main className={'game '+(night?'night ':'')+(panel?(folioPos?'with-panel panel-floating ':'with-panel '):'')+(isReplay?'historical ':'')+['standard','light','clean'][density]}>
+  return <RestrictedRun.Provider value={overBudget}><main className={'game '+(night?'night ':'')+(panel?(folioPos?'with-panel panel-floating ':'with-panel '):'')+(isReplay?'historical ':'')+['standard','light','clean'][density]}>
     <CampusMap run={run} cleanView={density === 2} allowActions={accessLoaded && !readOnly && !isReplay} events={eventItems} connected={active} selected={selected?.agent_id}
       onSelect={inspect} replayDrive={isReplay?replay.replayDrive:undefined} destination={location}
       onGroup={ids=>{setGroup(ids);pick('同处人物')}}
@@ -689,13 +693,13 @@ export function Workbench({runId,home,switchMode:setWorkbenchMode}: {runId:strin
         <RunControls runId={runId} status={run.status} events={confirmationEvents} connected={active} home={home}/>}
       <strong ref={clockNode} data-testid="campus-clock">{run.campus_clock?campusStamp(run.campus_clock,displaySimTimeMs)+'　×'+run.campus_clock.time_multiplier:simTime(displaySimTimeMs)}</strong>
       <span>{isReplay?'只读回放':statusNames[run.status]}</span>
-      {readOnly && !isReplay && <span className="readonly-pill" data-testid="hud-readonly-badge">只读演示</span>}
+      {readOnly && !isReplay && <span className="readonly-pill" data-testid="hud-readonly-badge">{overBudget ? '超过助教限额 · 只读' : '只读演示'}</span>}
       {!isReplay && <span className={'signal '+(active?'online':'')} role="status"
         title={connectionNames[connection]}>{active?'● 已连接':'○ 同步中断'}</span>}
       {!isReplay&&run.simulation_mode==='hybrid'&&run.budget&&<span>预算 {run.budget.used} / {run.budget.max}</span>}
       <Button onClick={()=>{pick('');setDensity((density+1)%3)}}>{['标准','轻量','纯净'][density]}</Button>
     </header>
-    {!isReplay&&run.simulation_mode==='hybrid'&&panel!=='监控'&&<div className="key-warning"><ModelStatus runId={runId} expanded={false}/></div>}
+    {!isReplay&&!readOnly&&!access.teacher&&run.simulation_mode==='hybrid'&&panel!=='监控'&&<div className="key-warning"><ModelStatus runId={runId} expanded={false}/></div>}
     <div className="warnings">
       {!isReplay&&!active&&<Alert type="warning" title={connectionNames[connection]+' · 画面已冻结'}/>}
       {!isReplay&&run.budget&&run.simulation_mode==='hybrid'&&run.budget.used>=run.budget.max&&<Alert type="warning" title="模型预算已用尽"/>}
@@ -754,7 +758,7 @@ export function Workbench({runId,home,switchMode:setWorkbenchMode}: {runId:strin
         <Button onClick={()=>pick('事件')}>查看事件记录</Button>
       </>}
       {panel==='监控'&&<>
-        {!isReplay&&run.simulation_mode==='hybrid'&&<ModelStatus runId={runId} expanded/>}
+        {!isReplay&&!readOnly&&!access.teacher&&run.simulation_mode==='hybrid'&&<ModelStatus runId={runId} expanded/>}
         <h3>{run.name}</h3><small data-testid="current-run-id">{run.run_id}</small>
         <Button disabled={replaySwitchDisabled} onClick={()=>setWorkbenchMode(isReplay?'live':'replay')}>{isReplay?'返回实时':'查看历史回放'}</Button>
         <div data-testid="stream-status" data-connection={isReplay?'replay':connection}>{isReplay?'只读':connectionNames[connection]}</div>
@@ -1028,5 +1032,5 @@ export function Workbench({runId,home,switchMode:setWorkbenchMode}: {runId:strin
       </>}
       </div>
     </aside>}
-  </main>;
+  </main></RestrictedRun.Provider>;
 }

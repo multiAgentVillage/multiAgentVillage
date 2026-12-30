@@ -1,5 +1,6 @@
 """Shared process settings; container values are supplied by Compose."""
 import ipaddress
+from urllib.parse import urlsplit
 from typing import Literal
 
 from pydantic import Field, SecretStr, field_validator, model_validator
@@ -12,6 +13,10 @@ class Settings(BaseSettings):
         env_file=("../.env", ".env"), env_file_encoding="utf-8", extra="ignore"
     )
     app_env: str = "development"
+    web_auth_enabled: bool = False
+    web_auth_origin: str = "http://127.0.0.1:5173"
+    web_admin_hash: SecretStr = SecretStr("")
+    web_teacher_hash: SecretStr = SecretStr("")
     postgres_host: str = "127.0.0.1"
     postgres_port: int = Field(default=5432, ge=1, le=65535)
     postgres_user: str = "campus"
@@ -96,6 +101,16 @@ class Settings(BaseSettings):
 
     @model_validator(mode="after")
     def validate_llm_and_embedding_settings(self) -> "Settings":
+        if self.web_auth_enabled:
+            from app.web_password import valid_hash
+            origin = urlsplit(self.web_auth_origin)
+            local = origin.scheme == "http" and origin.hostname in {"127.0.0.1", "localhost", "::1"}
+            if (not origin.hostname or origin.username is not None or origin.password is not None
+                    or (not local and origin.scheme != "https")
+                    or self.web_auth_origin != f"{origin.scheme}://{origin.netloc}"):
+                raise ValueError("WEB_AUTH_ORIGIN must be an exact HTTPS origin or local loopback")
+            if not all(valid_hash(h.get_secret_value()) for h in (self.web_admin_hash, self.web_teacher_hash)):
+                raise ValueError("Run scripts/setup_web_accounts.py before enabling web authentication")
         if self.byok_enabled and len(self.byok_service_token.get_secret_value()) < 32:
             raise ValueError("BYOK requires an independent service token (at least 32 characters)")
         min_lease = self.llm_timeout_seconds * (1 + self.llm_max_retries)

@@ -6,6 +6,8 @@
 
 ## 核心文档导航
 
+- **v4.1 管理员登录与助教权限**：[账号初始化、每局模型限额、删除权限、HTTPS 部署与验收](docs/v4.1-web-auth.md)。本机默认沿用开发模式，公开部署可写工作台前须启用认证。
+
 - **路线图与分阶段验收记录**：[docs/current-roadmap.md](docs/current-roadmap.md)
 - **v4 未来施工规划（Stage 5 → Stage 10）**：[GitHub Roadmap #8](https://github.com/multiAgentVillage/multiAgentVillage/issues/8)
 - **v3 冻结技术契约（地图、动作/事件、感知记忆、Prompt、动态日程与 25 人并发）**：[docs/v3-contracts.md](docs/v3-contracts.md)

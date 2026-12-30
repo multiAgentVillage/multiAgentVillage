@@ -19,6 +19,7 @@ import {
 import type { Experiment, ExperimentCreation, RunCreation } from '../../api/experiments';
 import {
   changeDecisionSettings,
+  limitTeacherDraft,
   memoryControl,
   createNewAgentDraft,
   experimentInput,
@@ -53,7 +54,8 @@ function uncertain(error: unknown) {
 }
 
 export function ExperimentEditor({ onRunCreated, onDirty }: { onDirty: {current:boolean}; onRunCreated: (run: RunSummary) => void }) {
-  const { readOnly, loaded: accessLoaded } = useAccessMode();
+  const { readOnly, teacher, loaded: accessLoaded } = useAccessMode();
+  const requestCeiling = teacher?.max_requests ?? 100000;
   const client = useQueryClient();
   const experiments = useQuery({ queryKey: ['experiments'], queryFn: ({ signal }) => listExperiments(signal) });
   const [createAttempt, setCreateAttempt] = useState(() => readSession<ExperimentCreation>(createExperimentKey));
@@ -76,8 +78,10 @@ export function ExperimentEditor({ onRunCreated, onDirty }: { onDirty: {current:
   }
 
   const hybrid=draft?.config.schema_version===3&&draft.config.simulation_mode==='hybrid';
-  const model=usePersonal(hybrid);
-  const personal = override ?? (!!model.session?.preset || !!readSession<boolean>(intentKey));
+  const exceedsLimit = teacher && draft?.config.schema_version === 3 && hybrid &&
+    (requestCeiling === 0 || draft.config.budget.max_model_requests > requestCeiling);
+  const model=usePersonal(hybrid && !teacher && !readOnly);
+  const personal = !teacher && (override ?? (!!model.session?.preset || !!readSession<boolean>(intentKey)));
   useEffect(() => {
     if (hybrid && model.session?.configured && override !== false) writeSession(intentKey, true);
   }, [hybrid, model.session?.configured, override]);
@@ -115,13 +119,16 @@ export function ExperimentEditor({ onRunCreated, onDirty }: { onDirty: {current:
     setBusy(undefined);
   }
 
-  function populate(experiment: Experiment, selectedAgentIndex = 0) {
+  function populate(experiment: Experiment, selectedAgentIndex = 0, justSaved = false) {
     setShowTemplates(false);
     setSelectedId(experiment.experiment_id);
     setAgentIndex(selectedAgentIndex);
     setDirty(false);
     if (experiment.config.schema_version === 2 || experiment.config.schema_version === 3) {
-      setDraft(makeDraft(experiment.config, experiment.name, experiment.experiment_id));
+      const copy = Boolean(teacher && !justSaved);
+      setDraft(limitTeacherDraft(makeDraft(experiment.config, experiment.name,
+        copy ? undefined : experiment.experiment_id), teacher?.max_requests));
+      if (copy) setDirty(true);
     } else {
       setDraft(undefined);
       setMessage({ text: '旧版实验仅供查看。使用校园模板可创建新的规则实验。', type: 'warning' });
@@ -144,7 +151,7 @@ export function ExperimentEditor({ onRunCreated, onDirty }: { onDirty: {current:
               : kind === 'v3'
                 ? await getV3Template('demo8')
                 : await getTemplate();
-      setDraft(makeDraft(template.config, template.name));
+      setDraft(limitTeacherDraft(makeDraft(template.config, template.name), teacher?.max_requests));
       changeTab('实验设置');
       setShowTemplates(false);
       setSelectedId(undefined);
@@ -164,10 +171,10 @@ export function ExperimentEditor({ onRunCreated, onDirty }: { onDirty: {current:
   }
 
   async function save() {
-    if (readOnly || !draft || !begin('save')) return;
+    if (readOnly || exceedsLimit || !draft || !begin('save')) return;
     try {
       let experiment: Experiment;
-      if (draft.experimentId) {
+      if (draft.experimentId && !teacher) {
         experiment = await replaceExperiment(draft.experimentId, experimentInput(draft));
       } else {
         const attempt = createAttempt ?? { ...experimentInput(draft), experiment_id: newRequestId() };
@@ -175,7 +182,7 @@ export function ExperimentEditor({ onRunCreated, onDirty }: { onDirty: {current:
         experiment = await createExperiment(attempt);
       }
       rememberExperiment();
-      populate(experiment, agentIndex);
+      populate(experiment, agentIndex, true);
       void client.invalidateQueries({ queryKey: ['experiments'] });
       setMessage({ text: '实验已保存。新运行将使用这份配置。', type: 'success' });
       return experiment;
@@ -191,8 +198,8 @@ export function ExperimentEditor({ onRunCreated, onDirty }: { onDirty: {current:
   }
 
   async function launch() {
-    if (readOnly) return;
-    if(!runAttempt&&hybrid&&(model.pending||model.failed||(personal&&(pendingKey||!model.presets?.enabled||!model.session?.configured)))){
+    if (readOnly || exceedsLimit) return;
+    if(!runAttempt&&hybrid&&!teacher&&(model.pending||model.failed||(personal&&(pendingKey||!model.presets?.enabled||!model.session?.configured)))){
       changeTab('实验设置');setMessage({type:'warning',text:'请确认模型服务及个人密钥配置。'});return;
     }
     const saved = !runAttempt && (dirty || !draft?.experimentId) ? await save() : undefined;
@@ -371,6 +378,10 @@ export function ExperimentEditor({ onRunCreated, onDirty }: { onDirty: {current:
         {draft && tab==='实验设置' && <button className="wood" aria-expanded={showTemplates}
           onClick={()=>setShowTemplates(!showTemplates)}>{showTemplates?'收起模板':'切换模板或打开实验'}</button>}
       </header>
+      {teacher && <Alert type={exceedsLimit ? 'warning' : 'info'} className="editor-feedback" title={
+        '助教模式 · '+(requestCeiling ? '每局模型请求最多 '+requestCeiling+' 次' : '仅限纯规则')+
+        (exceedsLimit ? ' · 权限已变更，请调低预算或改用纯规则' : ' · 保存为新实验，原模板不变')
+      }/>}
       {readOnly && (
         <Alert
           className="editor-feedback"
@@ -386,7 +397,7 @@ export function ExperimentEditor({ onRunCreated, onDirty }: { onDirty: {current:
           type="primary"
           data-testid="new-tsinghua17-hybrid-experiment"
           onClick={() => void openTemplate('tsinghua17_hybrid')}
-          disabled={readLocked}
+          disabled={readLocked || requestCeiling === 0}
         >
           清华园 · 17 人混合
         </Button>
@@ -497,7 +508,7 @@ export function ExperimentEditor({ onRunCreated, onDirty }: { onDirty: {current:
                 disabled={writeLocked}
                 virtual={false}
                 options={[
-                  { value: 'hybrid', label: '混合模型 · 对话与自主决策' },
+                  { value: 'hybrid', label: '混合模型 · 对话与自主决策', disabled: requestCeiling === 0 },
                   { value: 'rule', label: '纯规则 · 零模型调用' },
                 ]}
                 onChange={(simulation_mode: 'rule' | 'hybrid') => {
@@ -513,12 +524,12 @@ export function ExperimentEditor({ onRunCreated, onDirty }: { onDirty: {current:
                 data-testid="v3-budget-max-requests"
                 type="number"
                 min={0}
-                max={100000}
+                max={requestCeiling}
                 value={draft.config.budget.max_model_requests}
                 disabled={writeLocked}
                 onChange={(event) => {
                   if (writeLocked || draft.config.schema_version !== 3) return;
-                  const parsed = Math.max(0, Math.min(100000, Number(event.target.value) || 0));
+                  const parsed = Math.max(0, Math.min(requestCeiling, Math.floor(Number(event.target.value) || 0)));
                   setDraft({
                     ...draft,
                     config: {
@@ -562,7 +573,7 @@ export function ExperimentEditor({ onRunCreated, onDirty }: { onDirty: {current:
                   setDirty(true);
                 }}/>
             </Form.Item>}
-            {hybrid&&<ModelSettings model={model} personal={personal} toggle={toggle} onPending={changeKey}/>}
+            {hybrid&&!teacher&&<ModelSettings model={model} personal={personal} toggle={toggle} onPending={changeKey}/>}
             </section>
           </div>
         )}
@@ -846,12 +857,12 @@ export function ExperimentEditor({ onRunCreated, onDirty }: { onDirty: {current:
         <p>{readOnly ? '只读演示入口仅供参数查看。' : '进入校园后等待你开始仿真。'}</p></details>
         <footer className="config-actions"><span>{readOnly ? '只读浏览 · 不可保存或运行' : (dirty?'尚未保存':'已保存')}</span>
           <Tooltip title={readOnly ? READ_ONLY_REASON : undefined}>
-            <Button data-testid="save-experiment" type="text" htmlType="submit" loading={busy === 'save'} disabled={readOnly || Boolean(runAttempt || busy)}>
+            <Button data-testid="save-experiment" type="text" htmlType="submit" loading={busy === 'save'} disabled={readOnly || exceedsLimit || Boolean(runAttempt || busy)}>
               {createAttempt ? '重试保存原请求' : '保存实验'}
             </Button>
           </Tooltip>
           <Tooltip title={readOnly ? READ_ONLY_REASON : undefined}>
-            <Button data-testid="create-run" loading={busy === 'run'} type="primary" disabled={writeLocked}
+            <Button data-testid="create-run" loading={busy === 'run'} type="primary" disabled={writeLocked || exceedsLimit}
               onClick={() => void launch()}>创建并进入校园</Button>
           </Tooltip>
         </footer>

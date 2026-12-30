@@ -18,8 +18,13 @@ export async function apiRequest(path: string, init?: RequestInit): Promise<Resp
   if (!path.startsWith('/')) throw new ApiError('API path must start with /');
   const headers = new Headers(init?.headers);
   if (!headers.has('Accept')) headers.set('Accept', 'application/json');
-  return fetch(`${API_PREFIX}${path}`, {
+  if (init?.method && !['GET','HEAD'].includes(init.method.toUpperCase())) headers.set('X-Campus-Web', '1');
+  const response = await fetch(`${API_PREFIX}${path}`, {
     ...init,
     headers,
   });
+  if ((response.status === 401 || response.status === 403) && typeof window !== 'undefined') {
+    window.dispatchEvent(new Event('campus:refresh-access'));
+  }
+  return response;
 }

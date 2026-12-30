@@ -1,0 +1,15 @@
+# Overlay only. Run with -f docker-compose.yml -f deploy/web-auth/compose.yaml.
+# The existing HTTP listener stays on loopback, with optional separate read-only gateway.
+services:
+  api:
+    environment:
+      WEB_AUTH_ENABLED: "true"
+      WEB_AUTH_ORIGIN: ${WEB_AUTH_ORIGIN:?Set the exact HTTPS origin}
+      WEB_ADMIN_HASH: ${WEB_ADMIN_HASH:?Provision the admin account first}
+      WEB_TEACHER_HASH: ${WEB_TEACHER_HASH:?Provision the teacher account first}
+  frontend:
+    ports:
+      - "${WEB_TLS_BIND:-127.0.0.1}:${WEB_TLS_PORT:-8443}:443"
+    volumes:
+      - ./deploy/web-auth/https.conf:/etc/nginx/conf.d/https.conf:ro
+      - ${WEB_TLS_DIR:?Use an external directory containing fullchain.pem and privkey.pem}:/etc/campus-tls:ro

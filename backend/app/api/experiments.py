@@ -1,11 +1,11 @@
 """HTTP endpoints for the W2 template, experiments and run creation."""
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, Path, Query, Request, Response
+from fastapi import APIRouter, Depends, HTTPException, Path, Query, Request, Response
 from pydantic import Field
 
 from app.application.experiments import ExperimentList, ExperimentService, ExperimentView, TemplateView
-from app.application.runs import RunCreationService
+from app.application.runs import RunCreationService, check_request_limit
 from app.application.workbench import RunSummary
 from app.domain.configuration import V3PresetName
 from app.domain.contract_types import ContractModel, FrozenJsonObject, Identifier
@@ -73,8 +73,10 @@ async def get_experiment(experiment_id: ExperimentID, service: Experiments) -> E
 
 @router.post("/experiments", response_model=ExperimentView, status_code=201,
              responses={200: {"model": ExperimentView}})
-async def create_experiment(body: ExperimentCreation, response: Response, service: Experiments) -> ExperimentView:
-    result = await service.create(body.experiment_id, body.name, body.config.to_dict())
+async def create_experiment(body: ExperimentCreation, request: Request, response: Response, service: Experiments) -> ExperimentView:
+    config = body.config.to_dict()
+    check_request_limit(config, getattr(request.state, "teacher_limit", None))
+    result = await service.create(body.experiment_id, body.name, config)
     response.status_code = 201 if result.created else 200
     return result.experiment
 
@@ -87,7 +89,12 @@ async def replace_experiment(experiment_id: ExperimentID, body: ExperimentInput,
 @router.post("/runs", response_model=RunSummary, status_code=201,
              responses={200: {"model": RunSummary}})
 async def create_run(body: RunCreation, request: Request, response: Response, service: Runs) -> RunSummary:
-    if body.personal:
+    limit = getattr(request.state, "teacher_limit", None)
+    if limit is not None:
+        if body.personal:
+            raise HTTPException(403, "助教账号不能绑定个人模型。")
+        result = await service.create(body.run_id, body.experiment_id, request_limit=limit)
+    elif body.personal:
         vault = request.app.state.vault
         owner = vault.owner(request)
         cred = vault.credential(owner, body.personal.preset, body.personal.version)

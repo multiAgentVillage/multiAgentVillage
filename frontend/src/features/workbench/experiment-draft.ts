@@ -53,6 +53,16 @@ export function changeDecisionSettings(
   };
 }
 
+/** Enforce the cap on a new copy, without changing a shared template. */
+export function limitTeacherDraft(draft: EditorDraft, limit: number | undefined): EditorDraft {
+  if (limit === undefined || draft.config.schema_version !== 3) return draft;
+  const next = limit === 0 ? changeDecisionSettings(draft, false, { mode: 'rule' }) : draft;
+  if (next.config.schema_version !== 3) return next;
+  const budget = next.config.budget;
+  return { ...next, config: { ...next.config,
+    budget: { ...budget, max_model_requests: Math.min(limit, budget.max_model_requests) } } };
+}
+
 const TSINGHUA_BED_CAPACITY: ReadonlyArray<readonly [string, number]> = [
   ['dorm-303-beds', 4],
   ['dorm-301-beds', 4],

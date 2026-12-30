@@ -73,7 +73,12 @@ services:
 
   api:
     <<: *backend
-    environment: *model-environment
+    environment:
+      <<: *model-environment
+      WEB_AUTH_ENABLED: ${WEB_AUTH_ENABLED:-false}
+      WEB_AUTH_ORIGIN: ${WEB_AUTH_ORIGIN:-http://127.0.0.1:5173}
+      WEB_ADMIN_HASH: ${WEB_ADMIN_HASH:-}
+      WEB_TEACHER_HASH: ${WEB_TEACHER_HASH:-}
     pull_policy: build
     build:
       context: ./backend

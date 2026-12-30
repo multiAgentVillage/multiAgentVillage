@@ -9,9 +9,20 @@ import {
 test('parseAccessModePayload recognizes read_only strictly and defaults safely', () => {
   assert.deepEqual(parseAccessModePayload({ read_only: true }), { readOnly: true });
   assert.deepEqual(parseAccessModePayload({ read_only: false }), { readOnly: false });
-  assert.deepEqual(parseAccessModePayload({ read_only: 'true' }), { readOnly: false });
-  assert.deepEqual(parseAccessModePayload(null), { readOnly: false });
-  assert.deepEqual(parseAccessModePayload({}), { readOnly: false });
+  for (const value of [{ read_only: 'true' }, null, {}, { read_only: false, auth_enabled: true }]) {
+    assert.deepEqual(parseAccessModePayload(value), { readOnly: true, unavailable: true });
+  }
+});
+
+test('authenticated access requires a role and a well-formed server policy', () => {
+  const policy = {max_requests: 12, can_delete: false};
+  const user = {read_only: false, auth_enabled: true, role: 'teacher', teacher_policy: policy};
+  assert.deepEqual(parseAccessModePayload(user), {readOnly:false, loginEnabled:true, role:'teacher', policy});
+  assert.equal(parseAccessModePayload({...user, teacher_policy: {...policy, can_delete:'true'}}).readOnly, true);
+  assert.equal(resolveAccessPermissions(false, policy).canDeleteRun, false);
+  assert.equal(resolveAccessPermissions(false, {...policy, can_delete:true}).canDeleteRun, true);
+  assert.equal(resolveAccessPermissions(false, policy).canConfigurePersonalModel, false);
+  assert.equal(resolveAccessPermissions(true, {...policy, can_delete:true}).canDeleteRun, false);
 });
 
 test('resolveAccessPermissions keeps config browsing and replay open while blocking all writes in read-only mode', () => {

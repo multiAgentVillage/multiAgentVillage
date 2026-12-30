@@ -34,9 +34,14 @@ export default defineConfig(({ mode }) => {
       port: 5173,
       strictPort: true,
       proxy: {
+        '/access-mode.json': {
+          target,
+          changeOrigin: false,
+          rewrite: () => '/auth/me',
+        },
         '/api': {
           target,
-          changeOrigin: true,
+          changeOrigin: false,
           headers: { 'X-Campus-Service': '' },
           bypass(req) {
             if (req.url?.startsWith('/api/_internal/')) return false;
